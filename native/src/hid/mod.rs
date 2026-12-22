@@ -2,6 +2,7 @@
 #[cfg(debug_assertions)]
 pub mod demo;
 pub mod hyperx;
+pub mod gear;
 pub mod logitech;
 pub mod registry;
 

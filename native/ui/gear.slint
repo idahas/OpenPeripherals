@@ -1,0 +1,142 @@
+import { Theme, Label, Pill, Slide } from "widgets.slint";
+
+export global Gear {
+    in property <string> mouse-id;
+    in property <string> name;
+    in property <string> battery;
+    in property <string> status;
+    in property <[int]> steps;
+    in property <int> dpi;
+    in property <int> current-index;
+    in property <int> rate;
+    in property <[int]> rates;
+    in property <int> count;
+    in property <bool> g733;
+    in property <string> mic;
+    in property <string> last;
+    in property <bool> listening;
+    in property <int> keys;
+    in property <[int]> actions;
+    in-out property <bool> headset;
+    in-out property <int> selected;
+    in-out property <bool> learning;
+    callback apply(int,int);
+    callback open-buttons(bool);
+    callback assign(int,int);
+    callback learn(bool);
+}
+
+export component MousePanel inherits Rectangle {
+    in property <string> device-id;
+    in property <string> model;
+    private property <bool> online: device-id == Gear.mouse-id && Gear.name != "";
+    private property <int> pending: -1;
+    private property <int> target: pending >= 0 && pending < Gear.steps.length ? Gear.steps[pending] : Gear.dpi;
+    private property <int> pending-rate;
+    property <int> actual: Gear.dpi;
+    property <int> polling: Gear.rate;
+    changed actual => { pending = -1; }
+    changed polling => { pending-rate = 0; }
+    changed device-id => { pending = -1; pending-rate = 0; }
+    VerticalLayout {
+        x: 556px; width: 455px; height: self.preferred-height; y: 310px - self.height / 2;
+        spacing: 16px;
+        Label { text: root.online ? Gear.name : root.model; font-size: 28px; font-weight: 300; wrap: word-wrap; }
+        if !root.online: Label { text: Gear.status == "" ? "Looking for your mouse…" : Gear.status; color: Theme.muted; wrap: word-wrap; }
+        if root.online: VerticalLayout {
+            spacing: 14px;
+            Label { text: Gear.battery; color: Theme.led; font-size: 17px; }
+            HorizontalLayout {
+                height: 48px;
+                Label { text: "Sensitivity"; color: Theme.muted; }
+                Label { text: root.target + " DPI"; font-size: 32px; font-weight: 300; horizontal-alignment: right; }
+            }
+            if Gear.steps.length > 1: HorizontalLayout {
+                spacing: 10px;
+                Pill { text: "−"; clicked => { root.pending = max(0, (root.pending < 0 ? Gear.current-index : root.pending) - 1); } }
+                Slide {
+                    label: "Sensitivity step"; minimum: 0; maximum: Gear.steps.length - 1;
+                    value: root.pending < 0 ? Gear.current-index : root.pending;
+                    changed-to(v) => { root.pending = round(v); }
+                }
+                Pill { text: "+"; clicked => { root.pending = min(Gear.steps.length - 1, (root.pending < 0 ? Gear.current-index : root.pending) + 1); } }
+            }
+            Label { text: "Polling rate"; color: Theme.muted; }
+            HorizontalLayout {
+                spacing: 5px; alignment: start;
+                for hz in Gear.rates: Pill {
+                    text: hz + " Hz"; on: (root.pending-rate > 0 ? root.pending-rate : Gear.rate) == hz;
+                    clicked => { root.pending-rate = hz; }
+                }
+            }
+            Label { text: "Live settings can change when an onboard profile loads."; color: Theme.muted; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Pill {
+                    text: "Apply"; strong: true;
+                    enabled: root.target != Gear.dpi || (root.pending-rate > 0 && root.pending-rate != Gear.rate);
+                    clicked => {
+                        Gear.apply(root.target != Gear.dpi ? root.target : 0, root.pending-rate != Gear.rate ? root.pending-rate : 0);
+                        root.pending = -1; root.pending-rate = 0;
+                    }
+                }
+                if root.pending >= 0 || root.pending-rate > 0: Pill { text: "Cancel"; clicked => { root.pending = -1; root.pending-rate = 0; } }
+            }
+        }
+    }
+    Rectangle {
+        y: 616px; height: 46px; width: 238px; border-radius: 23px; background: Theme.panel;
+        HorizontalLayout {
+            padding: 5px; spacing: 4px;
+            Pill { width: 112px; text: "Mouse"; strong: true; }
+            Pill { width: 112px; text: "Buttons"; enabled: root.online && Gear.count >= 3; clicked => { Gear.open-buttons(false); } }
+        }
+    }
+}
+
+export component ButtonControls inherits VerticalLayout {
+    spacing: 14px;
+    property <int> action: Gear.actions[Gear.selected];
+    property <[string]> names: ["Wheel", "Back", "Forward", "DPI shift", "G7", "G8", "G9", "Tilt right", "Tilt left"];
+    HorizontalLayout {
+        spacing: 8px; alignment: start;
+        if Gear.headset: Label { text: "G733"; font-size: 20px; }
+        if Gear.headset: Pill { text: "G1"; on: Gear.selected == 1; clicked => { Gear.selected = 1; } }
+        if Gear.headset && Gear.keys > 1: Pill { text: "G2"; on: Gear.selected == 2; clicked => { Gear.selected = 2; } }
+        if !Gear.headset: Label { text: Gear.name; font-size: 18px; overflow: elide; }
+        Pill { text: Gear.learning ? "Press a button…" : "Identify button"; on: Gear.learning;
+            clicked => { Gear.learn(!Gear.learning); } }
+    }
+    if !Gear.headset: VerticalLayout {
+        spacing: 6px;
+        for row in 2: HorizontalLayout {
+            alignment: start; spacing: 4px;
+            for col in 5: Rectangle {
+                property <int> button: row * 5 + col + 3;
+                width: 108px; height: 36px;
+                if button <= Gear.keys: Pill {
+                    text: root.names[button - 3]; on: Gear.selected == button;
+                    clicked => { Gear.selected = button; }
+                }
+            }
+        }
+    }
+    Label { text: "On press"; color: Theme.muted; }
+    for row in 2: HorizontalLayout {
+        alignment: start; spacing: 6px;
+        for col in 3: Pill {
+            property <int> value: row * 3 + col;
+            text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers"][value];
+            width: 174px; strong: root.action == value;
+            clicked => { Gear.assign(Gear.selected, value); }
+        }
+    }
+    if action == 1: Label { text: "Windows input · " + Gear.mic; wrap: word-wrap; }
+    if action == 3: Label { text: "In Discord desktop, add a Toggle Mute keybind. Start recording the keybind and press this button to assign F13."; wrap: word-wrap; }
+    Label {
+        text: Gear.headset ? "Shortcuts replace the headset’s built-in G-key actions while the app runs. Clear both shortcuts to restore normal operation."
+            : "Shortcuts run alongside the original mouse actions. Left and right click stay untouched.";
+        color: Theme.muted; wrap: word-wrap;
+    }
+    Label { text: Gear.last != "" ? Gear.last : Gear.listening ? "Listening for button presses" : "No active listener"; color: Theme.led; wrap: word-wrap; }
+}

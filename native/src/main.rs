@@ -3,6 +3,9 @@
 
 slint::include_modules!();
 mod app;
+mod endpoint;
+mod picker;
+mod mouse;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
