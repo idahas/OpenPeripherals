@@ -395,9 +395,16 @@ pub fn apo_setup(dir: &Path) -> io::Result<()> {
 
 thread_local! {
     static AT_THE_END: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+    static HOTKEY: std::cell::Cell<Option<fn(i32, u32)>> = const { std::cell::Cell::new(None) };
 }
 
 unsafe extern "system" fn session(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if message == windows_sys::Win32::UI::WindowsAndMessaging::WM_HOTKEY {
+        if let Some(f) = HOTKEY.get() {
+            f(w as i32, l as u32);
+        }
+        return 0;
+    }
     if message == WM_ENDSESSION && w != 0 {
         // Windows ends the program right after this, without its own way out.
         if let Some(f) = AT_THE_END.get() {
@@ -409,8 +416,9 @@ unsafe extern "system" fn session(window: HWND, message: u32, w: WPARAM, l: LPAR
 }
 
 /// `f` runs when the user signs out or Windows shuts down. For the thread with the windows.
-pub fn at_session_end(f: fn()) {
+pub fn session_window(f: fn(), hotkey: fn(i32, u32)) -> HWND {
     AT_THE_END.set(Some(f));
+    HOTKEY.set(Some(hotkey));
     let name = wide("OpenPeripheralsSession");
     unsafe {
         let mut class: WNDCLASSW = std::mem::zeroed();
@@ -418,7 +426,7 @@ pub fn at_session_end(f: fn()) {
         class.lpszClassName = name.as_ptr();
         RegisterClassW(&class);
         // Never shown. Windows tells only real windows, not those made for messages alone.
-        CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null());
+        CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null())
     }
 }
 

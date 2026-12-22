@@ -111,6 +111,7 @@ pub struct Reading {
     pub hz: u16,
     pub rates: Vec<u16>,
     pub battery: String,
+    pub percent: Option<u8>,
     pub count: u8,
 }
 
@@ -204,7 +205,7 @@ fn report_hz(ext: bool, code: u8) -> u16 {
 }
 
 impl Link {
-    fn battery(&mut self) -> Result<String> {
+    fn battery(&mut self) -> Result<(Option<u8>, String)> {
         for id in [0x1004, 0x1000, 0x1001] {
             if self.feature(id)? == 0 {
                 continue;
@@ -220,10 +221,13 @@ impl Link {
                 } else {
                     "Wireless"
                 };
-                return Ok(format!(
-                    "≈{}%  ·  {state}  ·  {:.2} V",
-                    estimate(mv),
-                    mv as f32 / 1000.
+                return Ok((
+                    Some(estimate(mv) as u8),
+                    format!(
+                        "≈{}%  ·  {state}  ·  {:.2} V",
+                        estimate(mv),
+                        mv as f32 / 1000.
+                    ),
                 ));
             }
             if r[0] <= 100 {
@@ -232,10 +236,10 @@ impl Link {
                     3 => "Full",
                     _ => "Battery",
                 };
-                return Ok(format!("{}%  ·  {state}", r[0]));
+                return Ok((Some(r[0]), format!("{}%  ·  {state}", r[0])));
             }
         }
-        Ok("Battery unavailable".into())
+        Ok((None, "Battery unavailable".into()))
     }
     fn levels(&mut self) -> Result<Vec<u16>> {
         if self.feature(EXT_DPI)? == 0 {
@@ -325,15 +329,17 @@ impl Link {
             self.call(RATE, 0, &[])?[0] as u16
         };
         let count = self.call(BUTTONS, 0, &[]).map_or(0, |r| r[0].min(11));
+        let (percent, battery) = self
+            .battery()
+            .unwrap_or_else(|_| (None, "Battery unavailable".into()));
         Ok(Reading {
             name,
             steps: levels,
             dpi: self.dpi()?,
             rates: rates(ext, mask),
             hz: self.hz()?,
-            battery: self
-                .battery()
-                .unwrap_or_else(|_| "Battery unavailable".into()),
+            percent,
+            battery,
             count,
         })
     }
@@ -520,9 +526,9 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, emit: impl Fn(Event)) {
                         state.dpi = dpi;
                         state.hz = hz;
                         if last.elapsed() >= Duration::from_secs(30) {
-                            state.battery = link
+                            (state.percent, state.battery) = link
                                 .battery()
-                                .unwrap_or_else(|_| "Battery unavailable".into());
+                                .unwrap_or_else(|_| (None, "Battery unavailable".into()));
                             last = Instant::now();
                         }
                         emit(Event::Update(state.clone()));

@@ -12,21 +12,35 @@ export global Gear {
     in property <[int]> rates;
     in property <int> count;
     in property <bool> g733;
+    in property <int> headset-keys;
     in property <string> mic;
-    in property <string> last;
+    in-out property <string> last;
     in property <bool> listening;
     in property <int> keys;
     in property <[int]> actions;
     in-out property <bool> headset;
     in-out property <int> selected;
     in-out property <bool> learning;
+    in property <bool> keyboard;
+    in property <[string]> labels;
+    in property <[string]> triggers;
+    in property <[bool]> active;
+    in property <[string]> outputs;
+    in-out property <int> editing;
+    changed selected => { last = ""; }
+    changed editing => { if (editing != 0) { last = ""; } }
+    in-out property <int> seed: -1;
+    in-out property <string> modifier;
+    callback open-keyboard(string);
+    callback save-keys(int,int,int,bool);
     callback apply(int,int);
-    callback open-buttons(bool);
+    callback open-buttons(bool, int);
     callback assign(int,int);
     callback learn(bool);
 }
 
 export component MousePanel inherits Rectangle {
+    callback lights();
     in property <string> device-id;
     in property <string> model;
     private property <bool> online: device-id == Gear.mouse-id && Gear.name != "";
@@ -85,58 +99,141 @@ export component MousePanel inherits Rectangle {
         }
     }
     Rectangle {
-        y: 616px; height: 46px; width: 238px; border-radius: 23px; background: Theme.panel;
+        y: 616px; height: 46px; width: 354px; border-radius: 23px; background: Theme.panel;
         HorizontalLayout {
             padding: 5px; spacing: 4px;
             Pill { width: 112px; text: "Mouse"; strong: true; }
-            Pill { width: 112px; text: "Buttons"; enabled: root.online && Gear.count >= 3; clicked => { Gear.open-buttons(false); } }
+            Pill { width: 112px; text: "Buttons"; enabled: root.online && Gear.count >= 3; clicked => { Gear.open-buttons(false, min(4,Gear.count)); } }
+            Pill { width: 112px; text: "Lighting"; clicked => { root.lights(); } }
+        }
+    }
+}
+
+component KeyPicker inherits VerticalLayout {
+    spacing: 7px;
+    property <bool> trigger: Gear.editing == 1;
+    property <bool> ctrl;
+    property <bool> alt;
+    property <bool> shift;
+    property <bool> win;
+    property <int> index: -1;
+    init => {
+        if (root.trigger) {
+            root.index = Gear.seed;
+            root.ctrl = Gear.modifier == "Ctrl" || Gear.seed >= 0;
+            root.alt = Gear.modifier == "Alt";
+            root.shift = Gear.modifier == "Shift";
+            Gear.seed = -1;
+            Gear.modifier = "";
+        }
+    }
+    Label {
+        text: root.trigger ? "Choose a trigger · Ctrl or Alt with a key, or a function key" : "Choose the key or combination to send";
+        color: Theme.muted;
+    }
+    HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Pill { text: "Ctrl"; on: root.ctrl; clicked => { root.ctrl = !root.ctrl; } }
+        Pill { text: "Alt"; on: root.alt; clicked => { root.alt = !root.alt; } }
+        Pill { text: "Shift"; on: root.shift; clicked => { root.shift = !root.shift; } }
+        if !root.trigger: Pill { text: "Win"; on: root.win; clicked => { root.win = !root.win; } }
+    }
+    for row in 7: HorizontalLayout {
+        spacing: 4px; alignment: start;
+        for col in 12: Rectangle {
+            property <int> idx: row * 12 + col;
+            width: 49px; height: 34px;
+            border-radius: 17px;
+            background: root.index == idx ? Theme.led : area.has-hover ? Theme.text : Theme.track;
+            accessible-role: button;
+            accessible-label: Gear.labels[idx];
+            accessible-action-default => { root.index = idx; }
+            Label { text: Gear.labels[parent.idx]; color: root.index == parent.idx || area.has-hover ? Theme.bg : Theme.text; font-size: 13px; horizontal-alignment: center; }
+            area := TouchArea { mouse-cursor: pointer; clicked => { root.index = parent.idx; } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Label { horizontal-stretch: 1; text: (root.ctrl ? "Ctrl + " : "") + (root.alt ? "Alt + " : "") + (root.shift ? "Shift + " : "") + (root.win ? "Win + " : "") + (root.index < 0 ? "…" : Gear.labels[root.index]); }
+        Pill { text: "Cancel"; clicked => { Gear.editing = 0; } }
+        Pill {
+            text: root.trigger ? "Set trigger" : "Save shortcut"; strong: true; enabled: root.index >= 0;
+            clicked => { Gear.save-keys(Gear.selected, root.index, (root.ctrl ? 2 : 0) + (root.alt ? 1 : 0) + (root.shift ? 4 : 0) + (root.win ? 8 : 0), root.trigger); }
         }
     }
 }
 
 export component ButtonControls inherits VerticalLayout {
-    spacing: 14px;
+    spacing: 12px;
     property <int> action: Gear.actions[Gear.selected];
     property <[string]> names: ["Wheel", "Back", "Forward", "DPI shift", "G7", "G8", "G9", "Tilt right", "Tilt left"];
-    HorizontalLayout {
-        spacing: 8px; alignment: start;
-        if Gear.headset: Label { text: "G733"; font-size: 20px; }
-        if Gear.headset: Pill { text: "G1"; on: Gear.selected == 1; clicked => { Gear.selected = 1; } }
-        if Gear.headset && Gear.keys > 1: Pill { text: "G2"; on: Gear.selected == 2; clicked => { Gear.selected = 2; } }
-        if !Gear.headset: Label { text: Gear.name; font-size: 18px; overflow: elide; }
-        Pill { text: Gear.learning ? "Press a button…" : "Identify button"; on: Gear.learning;
-            clicked => { Gear.learn(!Gear.learning); } }
-    }
-    if !Gear.headset: VerticalLayout {
-        spacing: 6px;
-        for row in 2: HorizontalLayout {
-            alignment: start; spacing: 4px;
-            for col in 5: Rectangle {
-                property <int> button: row * 5 + col + 3;
-                width: 108px; height: 36px;
-                if button <= Gear.keys: Pill {
-                    text: root.names[button - 3]; on: Gear.selected == button;
-                    clicked => { Gear.selected = button; }
+    if Gear.editing != 0: KeyPicker {}
+    if Gear.editing == 0: VerticalLayout {
+        spacing: 12px;
+        if Gear.keyboard: HorizontalLayout {
+            spacing: 6px; alignment: start;
+            Label { text: "Slot"; color: Theme.muted; }
+            for i in 6: Pill {
+                text: (i + 1) + (Gear.active[i+1] ? " •" : "");
+                width: 56px; on: Gear.selected == i+1;
+                clicked => { Gear.selected = i+1; }
+            }
+        }
+        if Gear.keyboard: HorizontalLayout {
+            spacing: 8px;
+            Label {
+                text: Gear.triggers[Gear.selected] == "" ? "Choose a trigger to start" : Gear.triggers[Gear.selected];
+                font-size: 21px; horizontal-stretch: 1;
+            }
+            Pill { text: Gear.triggers[Gear.selected] == "" ? "Set trigger" : "Change trigger"; on: true; clicked => { Gear.editing = 1; } }
+        }
+        if !Gear.keyboard: HorizontalLayout {
+            spacing: 8px; alignment: start;
+            Label { text: Gear.headset ? "G733" : Gear.name; font-size: 18px; overflow: elide; }
+            if Gear.headset: Pill { text: "G1"; on: Gear.selected == 1; clicked => { Gear.selected = 1; } }
+            if Gear.headset && Gear.keys > 1: Pill { text: "G2"; on: Gear.selected == 2; clicked => { Gear.selected = 2; } }
+            Pill { text: Gear.learning ? "Press a button…" : "Identify button"; on: Gear.learning; clicked => { Gear.learn(!Gear.learning); } }
+        }
+        if !Gear.headset && !Gear.keyboard: VerticalLayout {
+            spacing: 4px;
+            for row in 2: HorizontalLayout {
+                alignment: start; spacing: 4px;
+                for col in 5: Rectangle {
+                    property <int> button: row * 5 + col + 3;
+                    width: 118px; height: 36px;
+                    if button <= Gear.keys: Pill {
+                        text: root.names[button - 3]; on: Gear.selected == button;
+                        clicked => { Gear.selected = button; }
+                    }
                 }
             }
         }
-    }
-    Label { text: "On press"; color: Theme.muted; }
-    for row in 2: HorizontalLayout {
-        alignment: start; spacing: 6px;
-        for col in 3: Pill {
-            property <int> value: row * 3 + col;
-            text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers"][value];
-            width: 174px; strong: root.action == value;
-            clicked => { Gear.assign(Gear.selected, value); }
+        Label { text: "On press"; color: Theme.muted; }
+        for row in 3: HorizontalLayout {
+            alignment: start; spacing: 6px;
+            for col in 4: Rectangle {
+                property <int> value: row * 4 + col;
+                width: 152px; height: 36px;
+                if value < 11: Pill {
+                    text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers", "Volume down", "Volume up", "Previous track", "Next track", "Custom keys"][parent.value];
+                    width: 152px; strong: root.action == parent.value;
+                    enabled: !Gear.keyboard || Gear.triggers[Gear.selected] != "" || parent.value == 0;
+                    clicked => { if (parent.value == 10) { Gear.learn(false); Gear.editing = 2; } else { Gear.assign(Gear.selected, parent.value); } }
+                }
+            }
+        }
+        if root.action == 10: Label { text: "Sends   " + Gear.outputs[Gear.selected]; color: Theme.led; }
+        if root.action == 1: Label { text: "Windows input · " + Gear.mic; wrap: word-wrap; }
+        if root.action == 3: Label { text: "In Discord desktop, record this shortcut as Toggle Mute. It sends F13."; wrap: word-wrap; }
+        Label {
+            text: Gear.keyboard ? "Active slots reserve their triggers across all keyboards while the app runs. Choose “No shortcut” to clear a slot."
+                : Gear.headset ? "Shortcuts replace the headset’s built-in G-key actions while the app runs. Clear both shortcuts to restore normal operation."
+                : "Shortcuts run alongside original mouse actions. Left and right click stay untouched.";
+            color: Theme.muted; wrap: word-wrap;
         }
     }
-    if action == 1: Label { text: "Windows input · " + Gear.mic; wrap: word-wrap; }
-    if action == 3: Label { text: "In Discord desktop, add a Toggle Mute keybind. Start recording the keybind and press this button to assign F13."; wrap: word-wrap; }
     Label {
-        text: Gear.headset ? "Shortcuts replace the headset’s built-in G-key actions while the app runs. Clear both shortcuts to restore normal operation."
-            : "Shortcuts run alongside the original mouse actions. Left and right click stay untouched.";
-        color: Theme.muted; wrap: word-wrap;
+        text: Gear.last != "" ? Gear.last : Gear.keyboard ? (Gear.active[Gear.selected] ? "Shortcut active" : root.action != 0 ? "Inactive · Choose another trigger" : "") : Gear.listening ? "Listening for button presses" : "No active listener";
+        color: Theme.led; wrap: word-wrap;
     }
-    Label { text: Gear.last != "" ? Gear.last : Gear.listening ? "Listening for button presses" : "No active listener"; color: Theme.led; wrap: word-wrap; }
 }

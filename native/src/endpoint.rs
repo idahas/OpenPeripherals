@@ -90,7 +90,10 @@ pub fn show_fx(ui: &MainWindow, fx: Option<&EndpointFx>) {
         Some(f) if f.bypass => 1,
         Some(_) => 2,
     });
-    let Some(fx) = fx else { return };
+    endpoint.set_voicing(fx.and_then(|f| f.pebble_preset).map_or(-1, i32::from));
+    let defaults = EndpointFx::default();
+    let fx = fx.unwrap_or(&defaults);
+    endpoint.set_character(openperipherals::model::VoicePreset::ALL.iter().position(|v| *v == fx.character).unwrap_or(0) as i32);
     endpoint.set_corrected(fx.pebble_v3);
     endpoint.set_trim(fx.voice_level.map_or(0, i32::from));
     endpoint.set_imported(fx.imported.is_some());

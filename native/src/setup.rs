@@ -1,9 +1,7 @@
 //! Installs what the sound needs: the free Equalizer APO, and this app's own voice changer as an
 //! add-on for it. Both are then switched on for the devices in use.
 //!
-//! The window downloads Equalizer APO from its maker. This program then runs once more as
-//! administrator, checks the file against a known checksum, starts the maker's own installer and
-//! puts the add-on, which is part of this program, beside it.
+//! The elevated copy verifies its own embedded installer before staging it under Program Files.
 use crate::{
     apo, apo_device,
     sound::{self, Device},
@@ -11,35 +9,20 @@ use crate::{
 };
 use std::{
     fs,
-    io::Read,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
-pub struct Package {
-    pub name: &'static str,
-    url: &'static str,
-    /// Where to get it by hand if the download changed.
-    pub page: &'static str,
-    size: usize,
-    sha256: &'static str,
-}
-
-pub const EQUALIZER: Package = Package {
-    name: "Equalizer APO",
-    url: "https://downloads.sourceforge.net/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe",
-    page: "https://sourceforge.net/projects/equalizerapo/",
-    size: 11_980_366,
-    sha256: "7403be7427bbe1936a40dded082829b6e217fc4f5990fee5cba501f0ae055afa",
-};
+static INSTALLER: &[u8] = include_bytes!("../vendor/EqualizerAPO/EqualizerAPO-x64-1.4.2.exe");
+const INSTALLER_SHA256: &str = "7403be7427bbe1936a40dded082829b6e217fc4f5990fee5cba501f0ae055afa";
 
 /// The voice changer, made by build.rs from the folder `addon`.
 static ADDON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/addon.dll"));
 
 pub const ADMIN: &str = "--setup-as-admin";
-const EQUALIZER_ARG: &str = "--equalizer=";
+const EQUALIZER_ARG: &str = "--install-equalizer";
 const VOICE_ARG: &str = "--voice";
 const ON_ARG: &str = "--on=";
 
@@ -66,48 +49,8 @@ fn sha256(data: &[u8]) -> String {
     out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-impl Package {
-    /// Only the exact file that was checked when this version of the app was made.
-    fn genuine(&self, data: &[u8]) -> bool {
-        data.len() == self.size && sha256(data) == self.sha256
-    }
-
-    fn download(&self, progress: &dyn Fn(String)) -> Result<Vec<u8>, String> {
-        let explain = |e| match e {
-            ureq::Error::StatusCode(_) => {
-                format!("{} is no longer at its usual address. Get it from {}", self.name, self.page)
-            }
-            _ => format!("{} could not be downloaded. Check your internet connection.", self.name),
-        };
-        let agent: ureq::Agent =
-            ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(600))).build().into();
-        // SourceForge sends a web page instead of the file to anything that looks like a browser.
-        let mut answer = agent.get(self.url).header("User-Agent", "OpenPeripherals").call().map_err(explain)?;
-        let mut reader = answer.body_mut().as_reader().take(self.size as u64 + 1);
-        let mut data = Vec::with_capacity(self.size);
-        let mut shown = usize::MAX;
-        loop {
-            let n = (&mut reader)
-                .take(128 * 1024)
-                .read_to_end(&mut data)
-                .map_err(|_| format!("The download of {} was interrupted.", self.name))?;
-            let percent = data.len() * 100 / self.size;
-            if percent != shown {
-                shown = percent;
-                progress(format!("Downloading {}, {}%", self.name, percent.min(100)));
-            }
-            if n == 0 {
-                break;
-            }
-        }
-        if !self.genuine(&data) {
-            return Err(format!(
-                "The download of {} is not the file this app expects, so it was not used. Get it from {}",
-                self.name, self.page
-            ));
-        }
-        Ok(data)
-    }
+fn genuine(data: &[u8]) -> bool {
+    data.len() == 11_980_366 && sha256(data) == INSTALLER_SHA256
 }
 
 /// What the user asked for. Equalizer APO is installed first if it is missing.
@@ -130,7 +73,7 @@ pub fn installed() -> Installed {
     Installed { equalizer: apo::install_dir().is_some(), voice: apo::addon().is_some_and(|f| f.is_file()) }
 }
 
-/// Download, install and switch on, reporting each step. Takes minutes; not for the window's
+/// Install and switch on, reporting each step. Takes minutes; not for the window's
 /// thread. The text is what the user should know at the end.
 pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> {
     let devices: Vec<&Device> = [&wanted.on, &wanted.voice].into_iter().flatten().collect();
@@ -144,25 +87,20 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
     if wanted.voice.is_some() {
         arguments += &format!(" {VOICE_ARG}");
     }
-    let dir = std::env::temp_dir().join("OpenPeripherals-setup");
-    // Left over if the app was closed half-way.
-    let _ = fs::remove_dir_all(&dir);
     let fresh = !installed().equalizer;
-    let result = (|| {
-        if fresh {
-            let file = dir.join(EQUALIZER.name);
-            let data = EQUALIZER.download(progress)?;
-            fs::create_dir_all(&dir)
-                .and_then(|_| fs::write(&file, data))
-                .map_err(|e| format!("The download could not be saved: {e}"))?;
-            arguments += &format!(" \"{EQUALIZER_ARG}{}\"", file.display());
+    if fresh {
+        progress("Checking the bundled Equalizer APO installer…".into());
+        if !genuine(INSTALLER) {
+            return Err("The bundled Equalizer APO installer failed verification. Get a fresh copy of OpenPeripherals.".into());
         }
-        progress("Say yes when Windows asks for permission. The sound stops for a moment.".into());
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        win::elevated(&exe, &arguments)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    result?;
+        arguments += &format!(" {EQUALIZER_ARG}");
+    }
+    progress("Windows will ask for permission. Audio may pause briefly.".into());
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let code = win::elevated(&exe, &arguments)?;
+    if code & EQUALIZER_FAILED as u32 != 0 {
+        return Err("Equalizer APO setup failed. Try again from Settings → Sound setup.".into());
+    }
     let there = installed();
     if !there.equalizer {
         return Err("Equalizer APO was not installed.".into());
@@ -218,16 +156,16 @@ pub fn allow() -> Result<(), String> {
 
 /// Runs as administrator. Without anything to do it only prepares Equalizer APO's folder.
 pub fn admin(arguments: &[String]) -> i32 {
-    let equalizer = arguments.iter().find_map(|a| a.strip_prefix(EQUALIZER_ARG)).map(PathBuf::from);
+    let equalizer = arguments.iter().any(|a| a == EQUALIZER_ARG);
     let voice = arguments.iter().any(|a| a == VOICE_ARG);
     let on = arguments.iter().filter_map(|a| a.strip_prefix(ON_ARG)).filter(|g| apo_device::is_guid(g));
     let on: Vec<&str> = on.take(2).collect();
     let mut code = 0;
-    if equalizer.as_ref().is_some_and(|f| in_safe_folder(&EQUALIZER, f, install_equalizer).is_none()) {
-        code |= EQUALIZER_FAILED;
+    if equalizer && !on.is_empty() && apo::install_dir().is_none() && in_safe_folder(INSTALLER, install_equalizer).is_none() {
+        return EQUALIZER_FAILED;
     }
     let there = apo::install_dir().is_some();
-    let only_allow = equalizer.is_none() && !voice && on.is_empty();
+    let only_allow = !equalizer && !voice && on.is_empty();
     if only_allow && !(there && win::apo_setup(&apo::config_dir()).is_ok()) {
         code |= EQUALIZER_FAILED;
     }
@@ -291,13 +229,14 @@ fn switch_on(guids: &[&str]) {
 
 /// Check the file and copy it to a folder that only administrators can change, so that nothing can
 /// be swapped or added between the check and the start.
-fn in_safe_folder(p: &Package, file: &Path, install: fn(&Path, &[u8]) -> Option<()>) -> Option<()> {
-    let data = fs::read(file).ok().filter(|d| p.genuine(d))?;
-    let dir = win::program_files()?.join(format!("OpenPeripherals setup {}", p.name));
-    let _ = fs::remove_dir_all(&dir);
+fn in_safe_folder(data: &[u8], install: fn(&Path, &[u8]) -> Option<()>) -> Option<()> {
+    if !genuine(data) {
+        return None;
+    }
+    let dir = win::program_files()?.join(format!("OpenPeripherals setup {}", std::process::id()));
     // Fails if the folder is still there, because then its content is not known.
     fs::create_dir(&dir).ok()?;
-    let done = install(&dir, &data);
+    let done = install(&dir, data);
     let _ = fs::remove_dir_all(&dir);
     done
 }
@@ -315,15 +254,18 @@ fn install_equalizer(dir: &Path, data: &[u8]) -> Option<()> {
     // devices. They were chosen in this app already, so that window is ended when it starts.
     let mut installer = program(dir, "EqualizerAPO.exe").arg("/S").spawn().ok()?;
     let end = Instant::now() + Duration::from_secs(300);
-    while installer.try_wait().ok()?.is_none() {
+    loop {
+        if let Some(status) = installer.try_wait().ok()? {
+            return status.success().then(apo::install_dir).flatten().map(|_| ());
+        }
         win::end_child(installer.id(), "DeviceSelector.exe");
         if Instant::now() > end {
             let _ = installer.kill();
-            break;
+            let _ = installer.wait();
+            return None;
         }
         std::thread::sleep(Duration::from_millis(30));
     }
-    apo::install_dir().map(|_| ())
 }
 
 #[cfg(test)]
@@ -338,10 +280,9 @@ mod tests {
 
     #[test]
     fn a_changed_file_is_never_run() {
-        let d = temp_dir("setup");
-        let f = d.join("x.exe");
-        fs::write(&f, vec![0u8; EQUALIZER.size]).unwrap();
-        assert_eq!(in_safe_folder(&EQUALIZER, &f, |_, _| panic!("must not start")), None);
+        let mut changed = INSTALLER.to_vec();
+        changed[0] ^= 1;
+        assert_eq!(in_safe_folder(&changed, |_, _| panic!("must not start")), None);
     }
 
     #[test]
@@ -374,10 +315,14 @@ mod tests {
         assert!(win::program_files().unwrap().is_dir());
     }
 
-    /// Needs the internet: `cargo test -- --ignored official`
     #[test]
-    #[ignore]
-    fn official_downloads_are_the_expected_files() {
-        assert!(EQUALIZER.download(&|_| {}).is_ok());
+    fn embedded_installer_matches_official_release() {
+        assert!(genuine(INSTALLER));
+        assert!(INSTALLER.starts_with(b"MZ"));
+    }
+
+    #[test]
+    fn no_selected_devices_skips_installation() {
+        assert!(run(Wanted::default(), &|_| panic!("no setup expected")).is_ok());
     }
 }

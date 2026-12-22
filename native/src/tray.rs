@@ -1,4 +1,5 @@
 //! The icon next to the clock and its menu.
+pub mod battery;
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
@@ -27,6 +28,7 @@ pub struct State {
 }
 
 pub struct Tray {
+    batteries: std::collections::BTreeMap<String,battery::Entry>,
     icon: TrayIcon,
     shown: State,
 }
@@ -99,7 +101,18 @@ impl Tray {
                 }
             }
         })));
-        Ok(Tray { icon, shown })
+        Ok(Tray { icon, shown, batteries: Default::default() })
+    }
+
+    pub fn batteries(&mut self, devices: Vec<battery::Battery>) {
+        self.batteries.retain(|id,_| devices.iter().any(|d| d.id == *id));
+        for device in devices {
+            if let Some(entry) = self.batteries.get_mut(&device.id) {
+                entry.update(device);
+            } else if let Some(entry) = battery::Entry::new(device) {
+                self.batteries.insert(entry.battery.id.clone(),entry);
+            }
+        }
     }
 
     /// Build the menu again at the next update. Windows ticks or unticks an item when it is

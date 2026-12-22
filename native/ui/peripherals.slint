@@ -1,4 +1,5 @@
-import { Theme } from "widgets.slint";
+import { Theme, Label } from "widgets.slint";
+import { Gear } from "gear.slint";
 
 // The same rounded outlines, highlights and recessed details as HeadsetShape.
 component Bubble inherits Rectangle {
@@ -7,8 +8,36 @@ component Bubble inherits Rectangle {
     animate background { duration: Theme.fast; }
 }
 
+export component MapButton inherits Rectangle {
+    in property <int> number;
+    in property <string> caption;
+    in property <string> hint;
+    in property <bool> headset;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    callback hover(string);
+    border-radius: min(self.width, self.height) / 2;
+    border-width: 2px;
+    border-color: #1b414d;
+    background: area.pressed || selected ? Theme.led : area.has-hover ? Theme.text : #6394a0;
+    animate background { duration: Theme.fast; }
+    accessible-role: button;
+    accessible-label: hint;
+    accessible-action-default => { if (root.enabled) { Gear.open-buttons(root.headset, root.number); } }
+    Label { text: root.caption; horizontal-alignment: center; font-size: 13px; font-weight: 600; color: parent.background == #6394a0 ? #102e37 : Theme.bg; }
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { Gear.open-buttons(root.headset, root.number); }
+        changed has-hover => { root.hover(self.has-hover ? root.hint : ""); }
+    }
+}
+
 component Mouse inherits Rectangle {
     in property <int> part;
+    in property <bool> interactive;
+    in property <int> selected;
+    property <string> hint;
     width: 300px;
     height: 384px;
     Bubble { x: 8px; y: 138px; width: 134px; height: 202px; background: #2c5563; }
@@ -28,12 +57,34 @@ component Mouse inherits Rectangle {
         background: root.part == 2 ? Theme.led : #93b5b8;
         for i in 5: Bubble { y: 13px + i * 11px; width: 22px; height: 4px; background: #2c5563; }
     }
-    for i in 2: Bubble {
+    for i in (root.interactive ? 0 : 2): Bubble {
         x: 37px; y: 156px + i * 54px; width: 21px; height: 46px;
         background: root.part == 1 ? Theme.led : #4a7c8a;
     }
-    Bubble { x: 154px; y: 179px; width: 20px; height: 33px; background: #1b414d; }
-    Bubble { x: 159px; y: 188px; width: 10px; height: 15px; background: Theme.led; }
+    for item in [
+        { n: 3, x: 146, y: 53, w: 36, h: 74, label: "≡", hint: "Wheel click" },
+        { n: 4, x: 23, y: 226, w: 45, h: 35, label: "‹", hint: "Back" },
+        { n: 5, x: 23, y: 185, w: 45, h: 35, label: "›", hint: "Forward" },
+        { n: 6, x: 15, y: 141, w: 46, h: 38, label: "G6", hint: "DPI shift" },
+        { n: 7, x: 62, y: 103, w: 38, h: 34, label: "G7", hint: "G7" },
+        { n: 8, x: 62, y: 65, w: 38, h: 34, label: "G8", hint: "G8" },
+        { n: 9, x: 142, y: 174, w: 44, h: 34, label: "G9", hint: "G9" },
+        { n: 11, x: 108, y: 75, w: 34, h: 34, label: "←", hint: "Tilt left" },
+        { n: 10, x: 186, y: 75, w: 34, h: 34, label: "→", hint: "Tilt right" }
+    ]: Rectangle {
+        x: item.x * 1px; y: item.y * 1px; width: item.w * 1px; height: item.h * 1px;
+        if root.interactive && Gear.count >= item.n: MapButton {
+            number: item.n; caption: item.label; hint: item.hint;
+            selected: root.selected == item.n;
+            hover(t) => { root.hint = t; }
+        }
+    }
+    Bubble { x: 159px; y: 220px; width: 10px; height: 15px; background: Theme.led; }
+    if root.interactive: Label {
+        y: 399px; width: 360px; horizontal-alignment: center;
+        text: root.hint == "" ? "Click a button to customize it" : root.hint;
+        color: root.hint == "" ? Theme.muted : Theme.led;
+    }
 }
 
 component Keyboard inherits Rectangle {
@@ -47,29 +98,37 @@ component Keyboard inherits Rectangle {
     }
     // Key widths in units of one standard key, with a 15-unit row.
     for row[r] in [
-        { sizes: [1,1,1,1,1,1,1,1,1,1,1,1,1,2.0] },
-        { sizes: [1.5,1,1,1,1,1,1,1,1,1,1,1,1,1.5] },
-        { sizes: [1.75,1,1,1,1,1,1,1,1,1,1,1,2.25] },
-        { sizes: [2.25,1,1,1,1,1,1,1,1,1,1,2.75] },
-        { sizes: [1.25,1.25,1.25,6.25,1.25,1.25,1.25,1.25] }
+        { sizes: [1,1,1,1,1,1,1,1,1,1,1,1,1,2.0], keys: ["Esc","1","2","3","4","5","6","7","8","9","0","-","=","Back"] },
+        { sizes: [1.5,1,1,1,1,1,1,1,1,1,1,1,1,1.5], keys: ["Tab","Q","W","E","R","T","Y","U","I","O","P","[","]","\\"] },
+        { sizes: [1.75,1,1,1,1,1,1,1,1,1,1,1,2.25], keys: ["Caps","A","S","D","F","G","H","J","K","L",";","'","Enter"] },
+        { sizes: [2.25,1,1,1,1,1,1,1,1,1,1,2.75], keys: ["Shift","Z","X","C","V","B","N","M",",",".","/","Shift"] },
+        { sizes: [1.25,1.25,1.25,6.25,1.25,1.25,1.25,1.25], keys: ["Ctrl","Win","Alt","Space","Alt","Fn","Ctrl","Del"] }
     ]: HorizontalLayout {
         x: 25px; y: 22px + r * 46px; height: 44px;
         spacing: 6px;
         for units[c] in row.sizes: Rectangle {
+            property <string> key: row.keys[c];
+            property <bool> available: key != "Win" && key != "Fn";
+            accessible-role: button;
+            accessible-label: key;
+            accessible-action-default => { if (available) { Gear.open-keyboard(key); } }
             width: units * 46px - 6px; height: 44px;
             border-radius: 11px; background: #2c5563;
             Rectangle {
-                y: 0px; height: 39px; border-radius: 11px;
-                background: (root.part == 1 && ((r == 1 && c == 2) || (r == 2 && c >= 1 && c <= 3)))
+                y: key-area.pressed ? 4px : 0px; height: 39px; border-radius: 11px;
+                background: key-area.has-hover ? Theme.text : (root.part == 1 && ((r == 1 && c == 2) || (r == 2 && c >= 1 && c <= 3)))
                     || (root.part == 2 && r == 4 && c == 3) ? Theme.led
                     : r == 0 && c == 0 ? #93b5b8 : units > 1 ? #376472 : #4a7c8a;
                 animate background { duration: Theme.fast; }
+                Label { text: row.keys[c]; horizontal-alignment: center; color: key-area.has-hover || parent.background == Theme.led ? Theme.bg : (r == 0 && c == 0) ? #102e37 : #ffffff; font-size: 14px; }
             }
+            key-area := TouchArea { enabled: parent.available; mouse-cursor: pointer; clicked => { Gear.open-keyboard(parent.key); } }
         }
     }
 }
 
 component Orb inherits Rectangle {
+    callback customize(bool);
     in property <int> part;
     width: 320px;
     height: 396px;
@@ -90,9 +149,12 @@ component Orb inherits Rectangle {
     }
     Bubble { y: 258px; width: 72px; height: 16px; background: #1b414d; }
     Bubble { y: 262px; width: 56px; height: 8px; background: Theme.led; }
+    TouchArea { y: 15px; width: 270px; height: 250px; mouse-cursor: pointer; clicked => { root.customize(true); } }
+    TouchArea { y: 315px; width: 220px; height: 80px; mouse-cursor: pointer; clicked => { root.customize(false); } }
 }
 
 component Pebble inherits Rectangle {
+    callback customize(bool);
     in property <bool> lit;
     in property <bool> right;
     width: 268px;
@@ -100,29 +162,34 @@ component Pebble inherits Rectangle {
     Bubble { y: 246px; width: 170px; height: 32px; background: #1b414d; }
     Bubble { y: 0px; width: 268px; height: 266px; background: #2c5563; }
     Bubble { y: 4px; width: 252px; height: 242px; }
-    Bubble { y: 22px; width: 206px; height: 184px; background: root.lit ? Theme.led : #4a7c8a; }
+    Bubble { y: 22px; width: 206px; height: 184px; background: root.lit || cone.has-hover ? Theme.led : #4a7c8a; }
     Bubble { y: 32px; width: 186px; height: 164px; background: #1b414d; }
     Bubble { y: 49px; width: 152px; height: 132px; background: #2c5563; }
     Bubble { y: 80px; width: 80px; height: 70px; background: root.lit ? Theme.led : #93b5b8; }
+    cone := TouchArea { y: 22px; width: 206px; height: 184px; mouse-cursor: pointer; clicked => { root.customize(true); } }
     if right: Bubble {
         x: 155px; y: 208px; width: 46px; height: 46px; background: #1b414d;
-        Bubble { width: 34px; height: 34px; background: #4a7c8a; }
+        Bubble { width: 34px; height: 34px; background: knob.has-hover ? Theme.led : #4a7c8a; }
         Bubble { y: 7px; width: 4px; height: 12px; background: Theme.text; }
+        knob := TouchArea { mouse-cursor: pointer; clicked => { root.customize(false); } }
     }
     if right: Bubble { x: 132px; y: 226px; width: 9px; height: 9px; background: Theme.led; }
 }
 
 export component PeripheralShape inherits Rectangle {
+    callback customize(bool);
     in property <string> kind;
     in property <int> part;
     width: 800px;
     height: 420px;
-    if kind == "Mouse": Mouse { part: root.part; }
+    in property <bool> interactive;
+    in property <int> selected;
+    if kind == "Mouse": Mouse { part: root.part; interactive: root.interactive; selected: root.selected; }
     if kind == "Keyboard": Keyboard { part: root.part; }
-    if kind == "Microphone": Orb { part: root.part; }
+    if kind == "Microphone": Orb { part: root.part; customize(v) => { root.customize(v); } }
     if kind == "Speakers": HorizontalLayout {
         width: 590px; height: 278px; spacing: 54px;
-        Pebble { lit: root.part == 1; }
-        Pebble { right: true; lit: root.part == 2; }
+        Pebble { lit: root.part == 1; customize(v) => { root.customize(v); } }
+        Pebble { right: true; lit: root.part == 2; customize(v) => { root.customize(v); } }
     }
 }

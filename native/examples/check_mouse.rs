@@ -55,6 +55,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.set_has_eq(true);
                     app.set_has_sidetone(true);
                     g.set_g733(true);
+                    g.set_headset_keys(2);
                 }
                 2 => {
                     g.set_keys(2);

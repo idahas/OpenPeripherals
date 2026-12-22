@@ -183,13 +183,8 @@ pub fn inventory(usb: &[Device], audio: Option<&Sound>) -> Vec<Device> {
     }
     devices.sort_by_key(|d| {
         (
-            match d.kind {
-                "Mouse" => 0,
-                "Keyboard" => 1,
-                "Microphone" => 2,
-                _ => 3,
-            },
-            d.name.clone(),
+            d.kind,
+            d.name.to_lowercase(),
             d.id.clone(),
         )
     });

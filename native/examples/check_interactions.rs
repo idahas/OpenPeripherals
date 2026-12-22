@@ -1,0 +1,235 @@
+//! Exercise Slint hit targets without injecting OS input or touching devices.
+slint::include_modules!();
+#[allow(dead_code)]
+#[path = "../src/picker.rs"]
+mod picker;
+use openperipherals::{discovery::Device, tray::battery};
+use slint::{
+    ComponentHandle, ModelRc, SharedString,
+    platform::{PointerEventButton, WindowEvent},
+};
+use std::{cell::RefCell, rc::Rc};
+
+fn click(ui: &MainWindow, x: f32, y: f32) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+fn main() -> Result<(), slint::PlatformError> {
+    let ui = MainWindow::new()?;
+    let devices = [
+        ("Mouse", "G502 LIGHTSPEED"),
+        ("Keyboard", "QK61HE-AL"),
+        ("Microphone", "Yeti Orb"),
+        ("Speakers", "Pebble V3"),
+    ]
+    .map(|(kind, name)| Device {
+        id: name.into(),
+        kind,
+        name: name.into(),
+        receiver: kind == "Mouse",
+    });
+    picker::update(&ui, &devices);
+    ui.global::<Theme>().set_still(true);
+    let a = ui.global::<App>();
+    a.set_connected(true);
+    a.set_online(true);
+    a.set_headset("Logitech G733".into());
+    a.set_battery("84%".into());
+    a.set_short_battery("84%".into());
+    a.set_has_battery(true);
+    a.set_has_eq(true);
+    a.set_output_kind("speakers".into());
+    a.set_output_name("Speakers (Pebble V3)".into());
+    a.set_show_headset(true);
+    a.set_show_mouse(true);
+    let images: Vec<_> = (0..6)
+        .map(|i| {
+            let p = battery::pixels(i / 2, i % 2 == 1, if i % 2 == 1 { 62 } else { 84 });
+            slint::Image::from_rgba8(
+                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&p, 32, 32),
+            )
+        })
+        .collect();
+    a.set_samples(ModelRc::from(images.as_slice()));
+    let g = ui.global::<Gear>();
+    g.set_g733(true);
+    g.set_headset_keys(2);
+    g.set_mouse_id("G502 LIGHTSPEED".into());
+    g.set_count(11);
+    g.set_name("G502 LIGHTSPEED".into());
+    g.set_battery("≈62%  ·  Wireless".into());
+    g.set_dpi(800);
+    g.set_steps([400, 800, 1200].as_slice().into());
+    g.set_rate(1000);
+    g.set_rates([125, 250, 500, 1000].as_slice().into());
+    let pressed = Rc::new(RefCell::new(Vec::<String>::new()));
+    let keys = pressed.clone();
+    g.on_open_keyboard(move |k: SharedString| keys.borrow_mut().push(k.to_string()));
+    let buttons = pressed.clone();
+    g.on_open_buttons(move |headset, b| buttons.borrow_mut().push(format!("{headset}-{b}")));
+    let e = ui.global::<Endpoint>();
+    e.set_ready(true);
+    e.set_installed(true);
+    e.set_mode(2);
+    e.set_character(3);
+    let weak = ui.as_weak();
+    e.on_presets(move || {
+        weak.unwrap()
+            .global::<App>()
+            .set_sheet("endpoint-presets".into())
+    });
+    ui.invoke_select_device(2);
+    ui.show()?;
+    let timer = slint::Timer::default();
+    let step = std::cell::Cell::new(0);
+    let weak = ui.as_weak();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(450),
+        move || {
+            let ui = weak.unwrap();
+            let a = ui.global::<App>();
+            let e = ui.global::<Endpoint>();
+            let i = step.get();
+            let frame = ui.window().take_snapshot().unwrap();
+            std::fs::write(format!("target/interactive-{i}.rgba"), frame.as_bytes()).unwrap();
+            match i {
+                0 => {
+                    click(&ui, 330., 220.);
+                    ui.invoke_select_device(1);
+                }
+                1 => {
+                    for (x, y) in [
+                        (309., 212.),
+                        (190., 366.),
+                        (190., 325.),
+                        (183., 280.),
+                        (226., 243.),
+                        (226., 204.),
+                        (309., 314.),
+                        (348., 215.),
+                        (270., 215.),
+                    ] {
+                        click(&ui, x, y);
+                    }
+                    ui.invoke_select_device(0);
+                    a.set_page("device".into());
+                }
+                2 => {
+                    click(&ui, 96., 346.);
+                    click(&ui, 96., 400.);
+                    a.set_page("settings".into());
+                }
+                3 => {
+                    ui.invoke_select_device(3);
+                    e.set_id("Yeti Orb".into());
+                    click(&ui, 140., 30.);
+                }
+                4 => {
+                    assert_eq!(a.get_sheet(), "peripherals");
+                    a.set_sheet("".into());
+                    click(&ui, 295., 255.);
+                }
+                5 => {
+                    assert!(ui.get_effects());
+                    ui.invoke_select_device(4);
+                    assert!(ui.get_speaker_eq());
+                    click(&ui, 598., 639.);
+                    assert!(!ui.get_speaker_eq());
+                    e.set_pebble(true);
+                    e.set_id("Pebble V3".into());
+                    e.set_voicing(4);
+                    click(&ui, 165., 295.);
+                }
+                6 => {
+                    assert_eq!(a.get_sheet(), "endpoint-presets");
+                    a.set_sheet("".into());
+                    let fx = openperipherals::endpoint_fx::pebble_preset(4).unwrap();
+                    let eq = openperipherals::endpoint_fx::speaker_eq(&fx);
+                    let mut scene = openperipherals::stage::Scene::default();
+                    let target = openperipherals::stage::Target {
+                        eq: &eq,
+                        light: None,
+                        voice: None,
+                        still: true,
+                    };
+                    scene.step(1, &target);
+                    let (line, area) = scene.paths(&target);
+                    a.set_line(line.into());
+                    a.set_area(area.into());
+                    let nodes: Vec<_> = openperipherals::model::FREQS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| {
+                            let (x, y) = scene.speaker_node(i);
+                            Node {
+                                x,
+                                y,
+                                freq: format!("{f}").into(),
+                                gain: format!("{:+.1}", (330. - y) / 14.).into(),
+                                on: true,
+                                active: false,
+                            }
+                        })
+                        .collect();
+                    a.set_nodes(nodes.as_slice().into());
+                }
+                7 => {
+                    assert!(ui.get_speaker_eq());
+                    assert_eq!(
+                        pressed.borrow().as_slice(),
+                        [
+                            "W", "false-3", "false-4", "false-5", "false-6", "false-7", "false-8",
+                            "false-9", "false-10", "false-11", "true-1", "true-2"
+                        ]
+                    );
+                    let drag = Rc::new(std::cell::Cell::new(-1));
+                    let result = drag.clone();
+                    e.on_band(move |i, _| result.set(i));
+                    let button = PointerEventButton::Left;
+                    let position = slint::LogicalPosition::new(590., 330.);
+                    ui.window()
+                        .dispatch_event(WindowEvent::PointerPressed { position, button });
+                    let position = slint::LogicalPosition::new(590., 280.);
+                    ui.window()
+                        .dispatch_event(WindowEvent::PointerMoved { position });
+                    ui.window()
+                        .dispatch_event(WindowEvent::PointerReleased { position, button });
+                    assert_eq!(drag.get(), 5);
+                    println!(
+                        "Clicked {:?}, speaker EQ {}",
+                        pressed.borrow(),
+                        ui.get_speaker_eq()
+                    );
+                    ui.invoke_select_device(2);
+                    assert_eq!(ui.get_light_kind(), 3);
+                    ui.global::<Theme>().set_daylight(true);
+                    ui.global::<Theme>().set_palette(1);
+                    a.set_sheet("performance".into());
+                }
+                8 => {
+                    a.set_sheet("lighting".into());
+                    ui.global::<Theme>().set_palette(2);
+                }
+                9 => {
+                    a.set_sheet("".into());
+                    a.set_page("settings".into());
+                }
+                10 => {
+                    ui.invoke_select_device(3);
+                    assert_eq!(ui.get_light_kind(), 2);
+                    a.set_sheet("lighting".into());
+                }
+                _ => slint::quit_event_loop().unwrap(),
+            }
+            step.set(i + 1);
+        },
+    );
+    slint::run_event_loop()
+}

@@ -266,6 +266,11 @@ pub struct UserPreset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    pub palette: u8,
+    pub daylight: bool,
+    pub battery_style: u8,
+    pub headset_icon: bool,
+    pub mouse_icon: bool,
     pub start_with_windows: bool,
     pub reduce_motion: bool,
     pub tray_tip_shown: bool,
@@ -275,13 +280,22 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false }
+        Prefs { palette: 0, daylight: false, battery_style: 0, headset_icon: true, mouse_icon: true,
+            start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chord {
+    pub key: u16,
+    pub modifiers: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub hotkeys: BTreeMap<u8, Chord>,
+    pub custom_keys: BTreeMap<String, BTreeMap<u8, Chord>>,
     pub button_maps: BTreeMap<String, BTreeMap<u8, u8>>,
     /// No entry means the endpoint follows the original system-wide filters.
     pub endpoint_fx: BTreeMap<String, EndpointFx>,
@@ -297,8 +311,12 @@ pub struct Settings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EndpointFx {
+    pub character: VoicePreset,
+    pub speaker_trim: [i8; 10],
     /// Keep the trusted correction separate from arbitrary imported filters.
     pub pebble_v3: bool,
+    /// Optional listening curve, separate from the measured correction.
+    pub pebble_preset: Option<u8>,
     /// Optional Find My Voice output trim, in percent.
     pub voice_level: Option<u8>,
     pub imported: Option<EqState>,
@@ -321,6 +339,8 @@ impl Default for Settings {
         };
         Settings {
             button_maps: BTreeMap::new(),
+            hotkeys: BTreeMap::new(),
+            custom_keys: BTreeMap::new(),
             endpoint_fx: BTreeMap::new(),
             prefs: Prefs::default(),
             voice: VoiceSettings::default(),
@@ -339,6 +359,7 @@ impl Default for Settings {
 impl Settings {
     pub fn sanitize(&mut self) {
         for fx in self.endpoint_fx.values_mut() {
+            fx.speaker_trim = fx.speaker_trim.map(|v| v.clamp(-12,12));
             fx.voice_level = fx.voice_level.map(|v| v.clamp(60, 150));
             if let Some(eq) = &mut fx.imported { eq.sanitize(); }
             fx.tone = fx.tone.map(|v| v.clamp(-12, 12));

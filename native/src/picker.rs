@@ -33,7 +33,7 @@ pub fn update(ui: &MainWindow, devices: &[Device]) {
     for d in devices {
         let (first, second) = match d.kind {
             "Mouse" => ("Side buttons", "Wheel"),
-            "Keyboard" => ("WASD", "Spacebar"),
+            "Keyboard" => ("WASD", "Shortcuts"),
             "Microphone" => ("Grille", "Stand"),
             "Speakers" => ("Left", "Right"),
             _ => continue,
@@ -42,9 +42,11 @@ pub fn update(ui: &MainWindow, devices: &[Device]) {
             index = rows.len() as i32;
         }
         rows.push(Peripheral {
+            orb: d.kind == "Microphone" && d.name.to_ascii_lowercase().contains("yeti orb"),
             g502: d.kind == "Mouse" && d.name.to_ascii_uppercase().contains("G502"),
             id: d.id.as_str().into(),
             kind: d.kind.into(),
+            icon: d.kind.to_ascii_lowercase().into(),
             model: d.name.as_str().into(),
             receiver: d.receiver,
             first: first.into(),

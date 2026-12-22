@@ -1,13 +1,16 @@
 // Colours and small controls shared by every page.
 
 export global Theme {
-    out property <color> bg: #0f2c36;
-    out property <color> text: #e6f3f1;
-    out property <color> muted: #93b5b8;
-    out property <color> track: #2b525e;
-    out property <color> panel: #1a3e4a;
-    out property <color> warn: #ffcf8a;
-    in property <color> led: #ffb02e;
+    in property <int> palette;
+    in property <bool> daylight;
+    in property <color> glow-color: #ffb02e;
+    out property <color> bg: daylight ? [#eff9fc,#faf5ff,#f0faf3][palette] : [#0f2c36,#241f39,#112e29][palette];
+    out property <color> text: daylight ? #17303c : #f3f7fa;
+    out property <color> muted: daylight ? [#416171,#695578,#426757][palette] : [#a1c2c6,#c6b8dc,#a3cbbd][palette];
+    out property <color> track: daylight ? [#b7d3de,#d4c6e7,#b1d6c6][palette] : [#2b525e,#504369,#29574b][palette];
+    out property <color> panel: daylight ? [#dbeef6,#eee4fa,#def2e7][palette] : [#1a3e4a,#362c50,#1a4037][palette];
+    out property <color> warn: daylight ? #933a14 : #ffcf8a;
+    out property <color> led: daylight ? [#975100,#7139ac,#006552][palette] : palette == 0 ? glow-color : palette == 1 ? #d1a5ff : #6ee1b3;
     in property <bool> still: false;
     // Multiplied into every duration, so "reduce motion" switches them all off.
     out property <duration> fast: still ? 0ms : 180ms;
@@ -308,6 +311,8 @@ export component Icon inherits Path {
         : kind == "microphone" ? "M 9 6 A 3 3 0 0 1 15 6 V 11 A 3 3 0 0 1 9 11 Z M 5 11 A 7 7 0 0 0 19 11 M 12 18 V 21 M 9 21 H 15"
         : kind == "equalizer" ? "M 6 4 V 20 M 12 4 V 20 M 18 4 V 20 M 4 9 H 8 M 10 15 H 14 M 16 8 H 20"
         : kind == "voice" ? "M 4 10 V 14 M 8 6 V 18 M 12 3 V 21 M 16 7 V 17 M 20 10 V 14"
+        : kind == "mouse" ? "M 5 9 A 7 7 0 0 1 19 9 V 15 A 7 7 0 0 1 5 15 Z M 12 2 V 6 M 12 8 V 10 M 5 12 H 19"
+        : kind == "keyboard" ? "M 2 6 H 22 V 18 H 2 Z M 5 9 H 6 M 9 9 H 10 M 13 9 H 14 M 17 9 H 18 M 5 12 H 6 M 9 12 H 10 M 13 12 H 14 M 17 12 H 18 M 8 15 H 16"
         : kind == "check" ? "M 5 12.5 L 10 17.5 L 19 7"
         : "M 3 12 H 6 L 9 5 L 14 19 L 17 12 H 21";
 }

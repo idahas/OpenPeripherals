@@ -1,11 +1,21 @@
 # OpenPeripherals for Windows
 
-Manage headsets, speakers, microphones and supported mice from one Windows app.
+Manage headsets, speakers, microphones, keyboards and supported mice from one Windows app.
 The native interface uses Rust and Slint and runs without G HUB or NGENUITY.
 
 Start `OpenPeripherals.exe`. Closing the window keeps it running next to the clock; quit it from that
 icon's menu or from Settings. It starts with Windows, in the background, unless you switch that off
 in Settings.
+
+## Keyboard hardware
+
+On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. **Apply to WASD** replaces the trigger settings for all four movement keys, including any differences between them. Rapid Trigger uses the same reset distance in both directions. Use [QwertyKey Studio](https://he.qwertykey.eu/) for finer or per-key changes. Close Studio before using OpenPeripherals.
+
+**Apply A + D** changes how the keyboard handles simultaneous presses. Last wins favors the most recent press, Neutral cancels both and A wins or D wins gives one key priority. Off removes the pair. Check game rules before enabling SOCD. The app declines changes that would activate unrelated rules or conflict with another pair.
+
+**Lighting** offers solid, breathe, wave and ripple effects. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
+
+The G502 and Yeti Orb use [Windows Dynamic Lighting](https://learn.microsoft.com/en-us/uwp/api/windows.devices.lights.lamparray.isavailable?view=winrt-26100). Color applies across all zones while Windows grants control. **Release** drops the app's lighting handle. Windows may change priority when another app comes to the foreground.
 
 ## What it does
 
@@ -33,7 +43,8 @@ and sent again when the headset reconnects.
 
 ## Device picker
 
-Select the device name beside Settings to browse peripherals. Windows checks for changes every
+Select the device name at the upper left to browse peripherals. **Output** at the upper right
+opens the Windows playback and microphone choices. Windows checks for changes every
 two seconds while the app runs. Browsing leaves your default audio devices unchanged. If a
 selected device disappears, the app returns to the headset view.
 
@@ -43,7 +54,40 @@ can differ from the paired device, and the peripheral may be asleep or switched 
 multi-device receivers may be skipped. **Audio only** means Windows exposes headset playback
 but the headset engine has no hardware connection.
 
-Keyboards and other unsupported mice have illustration previews.
+Unsupported mice have illustration previews.
+
+Click an illustrated G733 G-key, supported G502 secondary button or keyboard key to edit
+its shortcut. The keyboard opens an existing slot for that key or suggests a new combination
+in a free slot. Win and Fn are reserved. Click the mic grille to open Voice or its base to
+return to Level. A speaker cone opens presets and its knob returns to Volume.
+
+### Battery icons
+
+**Settings → Battery icons** has separate headset and mouse switches. Choose **Numbers**
+for a percentage, **Rings** for a device silhouette with a charge arc or **Bars** for a
+horizontal gauge. The preview uses example values. Live icons appear when a device reports
+a percentage and disappear when the reading becomes unavailable. Hover for the model and
+reading, including an ≈ for estimates. Windows may put the icons in the tray overflow.
+
+## Shortcuts
+
+Open **Keyboard → Shortcuts** or **Settings → Keyboard shortcuts**. Pick one of six slots,
+choose **Set trigger**, select a combination, then pick an action. For example, assign
+**Ctrl + Alt + M** to **Mute active mic**. A dot marks each active slot. Choose
+**No shortcut** to release the trigger and clear the slot.
+
+Windows reserves each active trigger across all keyboards while the app runs, including
+in the tray. The original combination is unavailable to other apps during that time.
+Use Ctrl or Alt with a key, or a function key. F12 and plain F13 are reserved. If another
+program owns a combination, choose a different one. The app registers only the chosen
+combinations and leaves keyboard firmware unchanged.
+
+The same action picker appears under **Mouse → Buttons** and **Headset → Button mapping**.
+Choose volume, media controls, microphone or speaker mute, or **Custom keys**. To send
+Ctrl + Shift + M to the foreground app, select **Ctrl**, **Shift**, **M**, then
+**Save shortcut**. Release physical modifiers promptly so Windows can send the selected
+combination. A custom output cannot also be a keyboard trigger. Windows may block
+shortcuts sent to elevated applications. Each press sends one action.
 
 ## Logitech mouse and headset buttons
 
@@ -85,7 +129,9 @@ program is using that input. This view does not start recording.
 
 Choose **Equalizer** for speakers or **Voice** for microphones. **Shared** follows the original
 system-wide settings. **Off** bypasses this app's processing on that device. **Custom** saves
-separate bass, mids and treble for that Windows endpoint. Microphones also support pitch
+edits for that Windows endpoint. Choose **Voice changer** on a standalone mic for Normal,
+Deep, Chipmunk, Robot, Radio, Megaphone, Echo or Cave. This switches the mic to Custom
+and starts with the character's default pitch. Microphones also support pitch
 in semitones and noise reduction. Custom microphone effects resume on app launch and stop
 on normal quit. The speaker curve stays in the Equalizer APO configuration.
 If needed, choose **Sound setup** and confirm the named device before enabling effects.
@@ -96,11 +142,24 @@ preset as JSON and import it on another device of the same type. Presets omit de
 volume, mute and Windows routing. Importing replaces the device's custom settings.
 
 Speaker presets also accept supported Equalizer APO text filters. The importer keeps up to
-ten bands, recalculates headroom and ignores plug-ins and includes. Reset to return to the
-three tone sliders. Look for an exact speaker match on [Spinorama](https://www.spinorama.org/)
+ten bands, recalculates headroom and ignores plug-ins and includes. Choose **Custom** or
+a preset to drag the ten points. Adjustments layer over the underlying curve. Double-click
+a band to clear its adjustment, or use **Reset** for flat EQ. Look for an exact speaker match on [Spinorama](https://www.spinorama.org/)
 or explore [Sound of the Future](https://sotf.spinorama.org/). For the Yeti Orb, the
 [BLUE VO!CE guide](https://www.logitechg.com/en-us/software/guides/blue-voice) explains
 how to browse presets inside G HUB. G HUB presets cannot be imported directly here.
+
+### Pebble V3 listening presets
+
+Try **Balanced** for everyday use, **Music** for warmth, **Dialogue** for voices or
+**Late night** for softer bass and highs. **Gaming** retains impact and reduces low-mid
+congestion. **Footsteps** attenuates rumble and emphasizes details around 2 kHz. Compare
+them with **Off** in a familiar scene. Choosing another preset replaces band adjustments.
+
+These are original listening curves. The bass choices reflect [Creative's specifications](https://support.creative.com/kb/ShowArticle.aspx?c=&sid=200327)
+and [TechBros' single-unit measurements](https://techbros.co.kr/creative-pebble-v3/).
+The cue emphasis follows [SteelSeries' gaming EQ guidance](https://steelseries.com/blog/best-eq-settings-for-gaming).
+Results depend on speaker placement and the game's mix.
 
 ### Pebble V3 measured EQ
 
@@ -108,7 +167,7 @@ Select **Pebble V3 → Equalizer → Measured EQ**. The nine parametric cuts com
 [a June 2021 community measurement](https://gall.dcinside.com/mgallery/board/view/?id=speakers&no=181872).
 They target the speaker model, not your room. The built-in curve preserves the 17 dB cut at
 11,397 Hz. Other imports and sliders keep their usual limits. Applying replaces this endpoint's
-custom EQ. Choose **Off** to compare without it or **Reset** to return to flat tone controls.
+custom EQ. Choose **Off** to compare without it or **Reset** to return to flat EQ.
 
 ### Find My Voice
 
@@ -128,8 +187,10 @@ is held only in memory. Closing the panel discards it. No audio is uploaded or w
 
 Two features cannot work in Windows without a helper, Equalizer APO: the system-wide equalizer and the
 voice changer. The setup opens once by itself, and later under Settings, Sound setup. You choose what
-you listen with, your microphone and what to add. The app downloads the official file, accepts only the
-exact file it knows (SHA-256), and installs it after one Windows permission prompt. The voice changer is
+you listen with, your microphone and what to add. The Windows x64 build includes the official Equalizer APO
+1.4.2 installer. Choose **Install Equalizer APO** to install offline after Windows asks for permission.
+The app verifies the embedded file against a pinned SHA-256 digest before running it. It reuses existing
+installations. Choose **Not now** to skip setup or reopen it through **Settings → Sound setup**. The voice changer is
 the app's own add-on for Equalizer APO. It is inside `OpenPeripherals.exe` and is put into Equalizer APO's
 `VSTPlugins` folder.
 
@@ -177,7 +238,8 @@ For a read-only list of the additional devices, run `cargo run --example list_de
 Use `cargo run --example check_stage -- --live` to exercise the picker with real Windows names
 and simulated removal. This opens a temporary test window without the headset engine.
 
-`cargo test -- --ignored official` also checks that the download is still the expected file.
+The tests verify the embedded Equalizer APO installer offline. To package a release with its matching
+source and license, run `./package.ps1` from this folder. See [credits](THIRD_PARTY.md).
 
 The program is then `target\release\OpenPeripherals.exe`. Its version, shown in Settings and in the
 file's properties, is the one in `Cargo.toml`: raise it for every release.

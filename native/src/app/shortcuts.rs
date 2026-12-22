@@ -1,5 +1,8 @@
+mod keys;
 use super::{State, post, with};
 use crate::{Gear, mouse};
+use keys::{CUSTOM, Hotkeys, KEYBOARD};
+use openperipherals::model::Chord;
 use openperipherals::{
     engine,
     hid::gear::{Command, Event, HEADSET, Reading, Worker},
@@ -24,6 +27,7 @@ pub(super) struct Manager {
     generation: u64,
     shown: String,
     mapping: String,
+    hotkeys: Hotkeys,
 }
 
 fn mapped(map: Option<&BTreeMap<u8, u8>>, headset: bool, button: u8) -> u8 {
@@ -36,39 +40,8 @@ fn enabled(map: Option<&BTreeMap<u8, u8>>, headset: bool) -> bool {
     (1..=if headset { 2 } else { 11 }).any(|b| mapped(map, headset, b) != 0)
 }
 
-fn send_key(key: u16) -> Result<(), String> {
-    let events = [0, KEYEVENTF_KEYUP].map(|flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: key,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    });
-    // SAFETY: two initialized keyboard records, press followed by release.
-    if unsafe { SendInput(2, events.as_ptr(), size_of::<INPUT>() as i32) } == 2 {
-        Ok(())
-    } else {
-        Err("Windows blocked this shortcut.".into())
-    }
-}
-
 fn run_action(action: u8) -> Result<String, String> {
     match action {
-        3 => {
-            send_key(VK_F13)?;
-            return Ok("Sent F13 to the Discord keybind".into());
-        }
-        4 => {
-            send_key(VK_MEDIA_PLAY_PAUSE)?;
-            return Ok("Play / pause".into());
-        }
-        5 => {
-            send_key(VK_VOLUME_MUTE)?;
-            return Ok("Toggled output mute".into());
-        }
         1 | 2 => {}
         _ => return Err("Unknown shortcut".into()),
     }
@@ -101,7 +74,282 @@ fn run_action(action: u8) -> Result<String, String> {
     ))
 }
 
+// A diagram click revisits a binding or starts on an unused slot. Never replace
+// another key just because all six slots are occupied.
+fn slot_for(map: &BTreeMap<u8, Chord>, key: u16) -> Option<(u8, bool)> {
+    (1..=6)
+        .find(|i| map.get(i).is_some_and(|c| c.key == key))
+        .map(|i| (i, true))
+        .or_else(|| (1..=6).find(|i| !map.contains_key(i)).map(|i| (i, false)))
+}
+
 impl State {
+    pub(super) fn refresh_batteries(&mut self) {
+        use openperipherals::tray::battery::Battery;
+        if self.leaving || engine::demo() {
+            return;
+        }
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        let p = &self.s.prefs;
+        let style = p.battery_style.min(2);
+        let mut devices = vec![];
+        if p.headset_icon
+            && self.status.online
+            && let (Some(level), Some(name)) = (self.status.battery, &self.name)
+        {
+            let charging = if self.status.charging {
+                " · Charging"
+            } else {
+                ""
+            };
+            devices.push(Battery {
+                id: "headset".into(),
+                mouse: false,
+                level,
+                style,
+                tooltip: format!("{name} · {level}%{charging}"),
+            });
+        }
+        if p.mouse_icon {
+            for (id, d) in &self.gear.devices {
+                if id != HEADSET
+                    && let Some(level) = d.reading.percent
+                {
+                    devices.push(Battery {
+                        id: id.clone(),
+                        mouse: true,
+                        level,
+                        style,
+                        tooltip: format!("{} · {}", d.reading.name, d.reading.battery),
+                    });
+                }
+            }
+        }
+        tray.batteries(devices);
+    }
+    pub(super) fn start_hotkeys(&mut self, window: windows_sys::Win32::Foundation::HWND) {
+        self.gear.hotkeys.window = window;
+        if engine::demo() {
+            return;
+        }
+        for slot in 1..=6 {
+            let action = mapped(self.s.button_maps.get(KEYBOARD), false, slot);
+            if !(1..=CUSTOM).contains(&action) {
+                continue;
+            }
+            if let Some(&c) = self.s.hotkeys.get(&slot)
+                && let Err(e) = self.gear.hotkeys.replace(slot, Some(c))
+            {
+                self.say(e);
+            }
+        }
+    }
+
+    pub(super) fn hotkey_pressed(&mut self, id: i32, data: u32) {
+        if let Some(slot) = self.gear.hotkeys.pressed(id, data) {
+            self.fire(KEYBOARD, slot);
+        }
+    }
+
+    fn fire(&mut self, key: &str, b: u8) {
+        if self.leaving {
+            return;
+        }
+        let action = mapped(self.s.button_maps.get(key), key == HEADSET, b);
+        if action == 0 {
+            return;
+        }
+        let custom = self.s.custom_keys.get(key).and_then(|m| m.get(&b)).copied();
+        let output = match action {
+            3 => Some((VK_F13, "Discord · F13")),
+            4 => Some((VK_MEDIA_PLAY_PAUSE, "Play / pause")),
+            5 => Some((VK_VOLUME_MUTE, "Toggled output mute")),
+            6 => Some((VK_VOLUME_DOWN, "Volume down")),
+            7 => Some((VK_VOLUME_UP, "Volume up")),
+            8 => Some((VK_MEDIA_PREV_TRACK, "Previous track")),
+            9 => Some((VK_MEDIA_NEXT_TRACK, "Next track")),
+            _ => None,
+        };
+        if let Some((vk, label)) = output {
+            self.emit_keys(
+                key.to_owned(),
+                Chord {
+                    key: vk,
+                    modifiers: 0,
+                },
+                label.into(),
+                0,
+            );
+        } else if action == CUSTOM {
+            if let Some(c) = custom
+                && let Some(label) = keys::label(c)
+            {
+                self.emit_keys(key.to_owned(), c, label, 0);
+            }
+        } else {
+            let msg = run_action(action).unwrap_or_else(|e| e);
+            self.feedback(key, msg);
+        }
+    }
+
+    fn feedback(&mut self, key: &str, msg: String) {
+        if self.gear.mapping == key {
+            Gear::get(&self.ui).set_last(msg.as_str().into());
+        }
+        self.say(msg);
+    }
+
+    fn emit_keys(&mut self, key: String, chord: Chord, label: String, retry: u8) {
+        if self.leaving {
+            return;
+        }
+        // Wait for physical modifiers to be released so they cannot change the output.
+        if keys::held(chord) && retry < 60 {
+            slint::Timer::single_shot(std::time::Duration::from_millis(20), move || {
+                with(move |s| s.emit_keys(key, chord, label, retry + 1));
+            });
+            return;
+        }
+        let msg = if self.gear.hotkeys.conflicts(chord) {
+            "This output would trigger another shortcut.".into()
+        } else if keys::held(chord) {
+            "Release held keys before using this shortcut.".into()
+        } else {
+            keys::send(chord).map(|_| label).unwrap_or_else(|e| e)
+        };
+        self.feedback(&key, msg);
+    }
+
+    fn save_mapping(
+        &mut self,
+        button: i32,
+        action: u8,
+        edit: Option<Chord>,
+        trigger: bool,
+    ) -> Result<(), &'static str> {
+        let key = self.gear.mapping.clone();
+        let keyboard = key == KEYBOARD;
+        if self.ui().get_sheet() != "buttons" || action > CUSTOM {
+            return Err("Reopen shortcuts.");
+        }
+        let min = if keyboard || key == HEADSET { 1 } else { 3 };
+        let count = if keyboard {
+            6
+        } else {
+            self.gear
+                .devices
+                .get(&key)
+                .map(|d| d.reading.count)
+                .unwrap_or(0)
+        };
+        if !(min..=i32::from(count)).contains(&button) {
+            return Err("Select an available button.");
+        }
+        let b = button as u8;
+        let old = mapped(self.s.button_maps.get(&key), false, b);
+        let action = if trigger { old } else { action };
+        let input = if trigger {
+            edit
+        } else {
+            self.s.hotkeys.get(&b).copied()
+        };
+        let output = if action == CUSTOM {
+            let c = if trigger {
+                self.s
+                    .custom_keys
+                    .get(&key)
+                    .and_then(|m| m.get(&b))
+                    .copied()
+            } else {
+                edit
+            };
+            Some(
+                c.filter(|v| keys::label(*v).is_some())
+                    .ok_or("Choose a key.")?,
+            )
+        } else {
+            None
+        };
+        if keyboard {
+            if trigger && !input.is_some_and(keys::valid_trigger) {
+                return Err("Use Ctrl or Alt, or a function key. F12 and plain F13 are reserved.");
+            }
+            if action != 0 && input.is_none() {
+                return Err("Choose a trigger first.");
+            }
+            if let Some(c) = input
+                && (trigger || action != 0)
+            {
+                if self.s.hotkeys.iter().any(|(slot, v)| *slot != b && *v == c) {
+                    return Err("Another slot uses this combination.");
+                }
+                if output == Some(c) {
+                    return Err("Choose a different output key.");
+                }
+                if self.s.custom_keys.iter().any(|(id, m)| {
+                    m.iter()
+                        .any(|(slot, v)| *v == c && !(id == KEYBOARD && *slot == b))
+                }) {
+                    return Err("This combination is already a shortcut output.");
+                }
+            }
+        }
+        if let Some(c) = output
+            && self
+                .s
+                .hotkeys
+                .iter()
+                .any(|(slot, v)| *v == c && !(keyboard && *slot == b))
+        {
+            return Err("This combination is already a keyboard trigger.");
+        }
+        if keyboard {
+            self.gear
+                .hotkeys
+                .replace(b, input.filter(|_| action != 0))?;
+            if let Some(c) = input.filter(|_| trigger || action != 0) {
+                self.s.hotkeys.insert(b, c);
+            } else {
+                self.s.hotkeys.remove(&b);
+            }
+        }
+        if let Some(c) = output {
+            self.s
+                .custom_keys
+                .entry(key.clone())
+                .or_default()
+                .insert(b, c);
+        } else if let Some(m) = self.s.custom_keys.get_mut(&key) {
+            m.remove(&b);
+        }
+        self.s.button_maps.entry(key).or_default().insert(b, action);
+        self.learn(false);
+        self.dirty();
+        Ok(())
+    }
+
+    fn update_mapping(&mut self, b: i32, action: u8, chord: Option<Chord>, trigger: bool) {
+        let result = self.save_mapping(b, action, chord, trigger);
+        self.sync_buttons();
+        let panel = Gear::get(&self.ui);
+        match result {
+            Ok(()) => {
+                panel.set_editing(0);
+                panel.set_last(
+                    if trigger && !self.gear.hotkeys.active(b as u8) {
+                        "Choose an action to activate this shortcut."
+                    } else {
+                        "Shortcut saved"
+                    }
+                    .into(),
+                );
+            }
+            Err(e) => panel.set_last(e.into()),
+        }
+    }
+
     pub(super) fn refresh_gear(&mut self) {
         if engine::demo() || self.leaving {
             return;
@@ -118,6 +366,7 @@ impl State {
             ids.push(HEADSET.into());
         }
         self.gear.devices.retain(|key, _| ids.contains(key));
+        self.refresh_batteries();
         for id in ids {
             if self.gear.devices.contains_key(&id) {
                 continue;
@@ -179,17 +428,12 @@ impl State {
                     self.learn(false);
                     return;
                 }
-                let action = mapped(self.s.button_maps.get(&key), key == HEADSET, b);
-                if action == 0 {
-                    return;
-                }
-                let msg = run_action(action).unwrap_or_else(|e| e);
-                if self.gear.mapping == key {
-                    panel.set_last(msg.as_str().into());
-                }
-                self.say(msg);
+                self.fire(&key, b);
                 return;
             }
+        }
+        if key == HEADSET {
+            panel.set_headset_keys(d.reading.count.into());
         }
         if self.gear.shown == key {
             mouse::show(&self.ui, &key, &d.reading, &d.status);
@@ -197,16 +441,48 @@ impl State {
         if self.gear.mapping == key {
             self.sync_buttons();
         }
+        self.refresh_batteries();
     }
 
     fn sync_buttons(&self) {
         let key = &self.gear.mapping;
-        let Some(device) = self.gear.devices.get(key) else {
-            return;
-        };
         let panel = Gear::get(&self.ui);
-        panel.set_keys(device.reading.count.into());
-        panel.set_listening(device.listening);
+        if key == KEYBOARD {
+            let names: Vec<slint::SharedString> = (0..=6)
+                .map(|i| {
+                    self.s
+                        .hotkeys
+                        .get(&i)
+                        .and_then(|c| keys::label(*c))
+                        .unwrap_or_default()
+                        .into()
+                })
+                .collect();
+            panel.set_triggers(ModelRc::from(names.as_slice()));
+            panel.set_active(ModelRc::from(
+                (0..=6)
+                    .map(|i| self.gear.hotkeys.active(i))
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+            ));
+        } else if let Some(device) = self.gear.devices.get(key) {
+            panel.set_keys(device.reading.count.into());
+            panel.set_listening(device.listening);
+        } else {
+            return;
+        }
+        let names: Vec<slint::SharedString> = (0..=11)
+            .map(|b| {
+                self.s
+                    .custom_keys
+                    .get(key)
+                    .and_then(|m| m.get(&b))
+                    .and_then(|c| keys::label(*c))
+                    .unwrap_or_default()
+                    .into()
+            })
+            .collect();
+        panel.set_outputs(ModelRc::from(names.as_slice()));
         let actions: Vec<i32> = (0..=11)
             .map(|i| mapped(self.s.button_maps.get(key), key == HEADSET, i) as i32)
             .collect();
@@ -249,8 +525,9 @@ impl State {
         }
         if !self.gear.mapping.is_empty() {
             if self.ui().get_sheet() != "buttons"
-                || !self.gear.devices.contains_key(&self.gear.mapping)
-                || (self.gear.mapping != HEADSET && self.gear.mapping != id.as_str())
+                || (self.gear.mapping != KEYBOARD
+                    && (!self.gear.devices.contains_key(&self.gear.mapping)
+                        || (self.gear.mapping != HEADSET && self.gear.mapping != id.as_str())))
             {
                 self.learn(false);
                 self.gear.mapping.clear();
@@ -279,24 +556,24 @@ impl State {
                 }
             });
         });
-        panel.on_open_buttons(|headset| {
+        panel.on_open_buttons(|headset, button| {
             with(|s| {
                 let key = if headset {
                     HEADSET.into()
                 } else {
                     s.ui.get_selected_id().to_string()
                 };
-                if s.gear
-                    .devices
-                    .get(&key)
-                    .is_none_or(|d| d.reading.count == 0)
-                {
+                if s.gear.devices.get(&key).is_none_or(|d| {
+                    !((if headset { 1 } else { 3 })..=i32::from(d.reading.count)).contains(&button)
+                }) {
                     return s.say("Waiting for button support from the device.");
                 }
                 s.gear.mapping = key;
                 let panel = Gear::get(&s.ui);
-                panel.set_selected(if headset { 1 } else { 4 });
+                panel.set_selected(button);
                 panel.set_headset(headset);
+                panel.set_keyboard(false);
+                panel.set_editing(0);
                 panel.set_last("".into());
                 panel.set_learning(false);
                 s.sync_buttons();
@@ -306,33 +583,109 @@ impl State {
         panel.on_learn(|learn| {
             with(|s| s.learn(learn));
         });
-        panel.on_assign(|button, action| {
+        let labels: Vec<slint::SharedString> =
+            keys::choices().into_iter().map(|(_, n)| n.into()).collect();
+        panel.set_labels(ModelRc::from(labels.as_slice()));
+        panel.on_open_keyboard(|name| {
             with(|s| {
-                let key = s.gear.mapping.clone();
-                let Some(d) = s.gear.devices.get(&key) else {
-                    return;
-                };
-                let min = if key == HEADSET { 1 } else { 3 };
-                if !(min..=i32::from(d.reading.count)).contains(&button)
-                    || !(0..=5).contains(&action)
-                {
-                    return;
-                }
-                s.s.button_maps
-                    .entry(key)
-                    .or_default()
-                    .insert(button as u8, action as u8);
                 s.learn(false);
+                s.gear.mapping = KEYBOARD.into();
+                let p = Gear::get(&s.ui);
+                p.set_keyboard(true);
+                p.set_headset(false);
+                p.set_editing(0);
+                p.set_selected(1);
+                p.set_seed(-1);
+                p.set_modifier("".into());
+                p.set_last("".into());
+                if !name.is_empty() {
+                    let choices = keys::choices();
+                    let index = choices.iter().position(|(_, n)| n == name.as_str());
+                    let vk = index.map_or(0, |i| choices[i].0);
+                    if let Some((slot, existing)) = slot_for(&s.s.hotkeys, vk) {
+                        p.set_selected(slot.into());
+                        if !existing {
+                            p.set_seed(index.map_or(-1, |i| i as i32));
+                            if index.is_none() {
+                                p.set_modifier(name);
+                            }
+                            p.set_editing(1);
+                        }
+                    } else {
+                        p.set_last(
+                            "All slots are in use. Clear a slot with No shortcut first.".into(),
+                        );
+                    }
+                }
                 s.sync_buttons();
-                Gear::get(&s.ui).set_last("Shortcut saved".into());
-                s.dirty();
+                s.ui().set_sheet("buttons".into());
             });
+        });
+        panel.on_assign(|button, action| {
+            with(|s| s.update_mapping(button, action as u8, None, false));
+        });
+        panel.on_save_keys(|button, index, mods, trigger| {
+            if let Some((key, _)) = keys::choices().get(index as usize) {
+                let chord = Chord {
+                    key: *key,
+                    modifiers: mods as u32,
+                };
+                with(|s| s.update_mapping(button, CUSTOM, Some(chord), trigger));
+            }
         });
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn illustrated_keys_reuse_slots_without_overwriting_other_keys() {
+        let mut map = BTreeMap::new();
+        for i in 1..=6 {
+            let key = VK_A + i as u16;
+            assert_eq!(slot_for(&map, key), Some((i, false)));
+            map.insert(
+                i,
+                Chord {
+                    key,
+                    modifiers: MOD_CONTROL,
+                },
+            );
+            assert_eq!(slot_for(&map, key), Some((i, true)));
+        }
+        assert_eq!(slot_for(&map, VK_Z), None);
+        assert_eq!(keys::choices().len(), 84);
+    }
+
+    #[test]
+    fn bindings_survive_restart() {
+        let mut s = openperipherals::model::Settings::default();
+        let input = Chord {
+            key: VK_K,
+            modifiers: MOD_CONTROL | MOD_ALT,
+        };
+        let output = Chord {
+            key: VK_M,
+            modifiers: MOD_CONTROL | MOD_SHIFT,
+        };
+        s.hotkeys.insert(2, input);
+        for id in [KEYBOARD, HEADSET, "test-mouse"] {
+            s.button_maps
+                .entry(id.into())
+                .or_default()
+                .insert(2, CUSTOM);
+            s.custom_keys
+                .entry(id.into())
+                .or_default()
+                .insert(2, output);
+        }
+        let mut loaded: openperipherals::model::Settings =
+            serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        loaded.sanitize();
+        assert_eq!(loaded.hotkeys, s.hotkeys);
+        assert_eq!(loaded.button_maps, s.button_maps);
+        assert_eq!(loaded.custom_keys, s.custom_keys);
+    }
     #[test]
     fn headset_follows_windows_by_default() {
         assert_eq!(mapped(None, true, 1), 1);

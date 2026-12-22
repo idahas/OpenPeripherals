@@ -2,6 +2,7 @@
 use crate::{App, Choice, Dot, FoundEq, MainWindow, Node, SoundDevice, Theme};
 use crate::{Endpoint, endpoint};
 mod calibration;
+mod extras;
 mod shortcuts;
 use openperipherals::{
     apo::{self, ApoError},
@@ -368,12 +369,13 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
     }
     state.set_timer(if show { FRAME } else { IDLE });
     STATE.with(|s| *s.borrow_mut() = Some(state));
-    win::at_session_end(|| {
+    let window = win::session_window(|| {
         with(|s| {
             s.leave();
             s.sync();
         });
-    });
+    }, |id, data| post(move |s| s.hotkey_pressed(id, data)));
+    with(|s| s.start_hotkeys(window));
     let result = slint::run_event_loop_until_quit();
     // Dropped here so the tray icon ends before the process does.
     let state = STATE.with(|s| s.borrow_mut().take());
@@ -1074,7 +1076,9 @@ impl State {
 
     /// Equalizer APO is of no use to a headset with its own equalizer, unless the user says so.
     fn wants_apo(&self) -> bool {
-        self.want_apo.unwrap_or(!self.caps.eq)
+        self.want_apo.unwrap_or_else(|| {
+            self.listening().is_some_and(|d| !d.is_cable() && (!self.caps.eq || d.kind != Kind::Headset))
+        })
     }
 
     /// The microphone in use, unless it is only the end of a cable.
@@ -1224,11 +1228,21 @@ impl State {
             "mids" => fx.tone[1] = gain,
             "treble" => fx.tone[2] = gain,
             "preset" => {
-                let Some(preset) = openperipherals::endpoint_fx::preset(mic, value) else { return };
+                let preset = if !mic && openperipherals::endpoint_fx::is_pebble(&d.maker) {
+                    openperipherals::endpoint_fx::pebble_preset(value)
+                } else { openperipherals::endpoint_fx::preset(mic, value) };
+                let Some(preset) = preset else { return };
                 fx = preset;
                 self.ui().set_sheet("".into());
             }
             "pitch" if mic => fx.pitch = gain,
+            "character" if mic => {
+                let Some(&v) = VoicePreset::ALL.get(value as usize) else {return};
+                fx.character = v;
+                fx.pitch = v.pitch();
+                fx.shared = false;
+                fx.bypass = false;
+            }
             "trim" if mic => fx.voice_level = Some(value.clamp(60, 150) as u8),
             "pebble" if !mic && openperipherals::endpoint_fx::is_pebble(&d.maker) => {
                 fx = EndpointFx { pebble_v3: true, ..Default::default() };
@@ -1236,6 +1250,7 @@ impl State {
             }
             "denoise" if mic => fx.denoise = value != 0,
             "reset" => fx = EndpointFx::default(),
+            "restore-band" if !mic && (0..10).contains(&value) => fx.speaker_trim[value as usize] = 0,
             _ => return,
         }
         self.store_effects(id, fx);
@@ -1274,7 +1289,7 @@ impl State {
             match std::fs::read_to_string(path).map_err(|e| e.to_string())
                 .and_then(|text| openperipherals::endpoint_fx::import(mic, &text, apo)) {
                 Ok(fx) => {
-                    if fx.pebble_v3 && !s.selected_audio().is_some_and(|d| openperipherals::endpoint_fx::is_pebble(&d.maker)) {
+                    if (fx.pebble_v3 || fx.pebble_preset.is_some()) && !s.selected_audio().is_some_and(|d| openperipherals::endpoint_fx::is_pebble(&d.maker)) {
                         return s.say("This correction is only for the Creative Pebble V3.");
                     }
                     s.store_effects(id, fx);
@@ -1683,24 +1698,47 @@ impl State {
     }
 
     fn animate(&mut self, frames: u32) -> Pace {
-        let e = self.eq();
+        let mut e = self.eq();
+        let speaker = self.ui.get_speaker_eq();
+        let mut trim = [0; 10];
+        if speaker {
+            let fx = self.s.endpoint_fx.get(self.ui.get_selected_id().as_str());
+            if let Some(f) = fx.filter(|f| !f.shared) {
+                if f.bypass {
+                    e = EqState::default();
+                } else {
+                    e = openperipherals::endpoint_fx::speaker_eq(f);
+                    trim = f.speaker_trim;
+                }
+            } else if e.output != Output::System || !e.on {
+                e = EqState::default();
+            }
+        }
         let page = self.ui().get_page();
         let level = self.voice_level(page == "voice");
         let voice = (page == "voice").then_some((self.s.voice.preset, level));
         let t = Target { eq: &e, light: self.caps.light.then(|| self.light()), voice, still: self.s.prefs.reduce_motion };
-        let pace = self.scene.step(frames, &t);
+        let pace = self.scene.step_trimmed(frames, &t, trim);
         let [r, g, b] = self.scene.colour();
-        Theme::get(&self.ui).set_led(slint::Color::from_rgb_u8(r, g, b));
+        Theme::get(&self.ui).set_glow_color(slint::Color::from_rgb_u8(r, g, b));
         let ui = self.ui();
         ui.set_glow(self.scene.glow());
-        if page == "eq" || page == "voice" {
+        if page == "eq" || page == "voice" || speaker {
             let (line, area) = self.scene.paths(&t);
             if ui.get_line() != line.as_str() {
                 ui.set_line(line.into());
                 ui.set_area(area.into());
             }
         }
-        if page == "eq" {
+        if speaker {
+            put(&self.lists.nodes, FREQS.iter().enumerate().map(|(i, f)| {
+                let (x, y) = self.scene.speaker_node(i);
+                Node {
+                    x, y, gain: signed((stage::BASE - y) / stage::SCALE).into(),
+                    freq: hertz(*f).into(), on: true, active: false,
+                }
+            }));
+        } else if page == "eq" {
             self.show_nodes(&e);
         }
         pace
@@ -1897,8 +1935,13 @@ impl State {
         ui.set_profile(self.s.profile.as_deref().unwrap_or("Choose profile").into());
 
         ui.set_autostart(self.s.prefs.start_with_windows);
+        ui.set_tray_style(self.s.prefs.battery_style.min(2).into());
+        ui.set_show_headset(self.s.prefs.headset_icon);
+        ui.set_show_mouse(self.s.prefs.mouse_icon);
         ui.set_reduce_motion(self.s.prefs.reduce_motion);
         Theme::get(&self.ui).set_still(self.s.prefs.reduce_motion);
+        Theme::get(&self.ui).set_palette(self.s.prefs.palette.min(2).into());
+        Theme::get(&self.ui).set_daylight(self.s.prefs.daylight);
 
         let headset = match &self.name {
             Some(n) if state.is_empty() => n.clone(),
@@ -1915,14 +1958,21 @@ impl State {
             let (outputs, inputs) = (list(&w.outputs, false, &w.output), list(&w.inputs, true, &w.input));
             t.update(tray::State { eq_on: e.on, profiles, outputs, inputs, headset });
         }
+        self.refresh_batteries();
     }
 
     /// Wire up every control once.
     fn connect(&mut self) {
         self.connect_gear();
+        self.connect_extras();
         let l = &self.lists;
         let ui = self.ui();
         ui.set_version(env!("CARGO_PKG_VERSION").into());
+        let swatches: Vec<slint::Image> = (0..6).map(|i| {
+            let pixels = tray::battery::pixels(i/2,i%2==1,if i%2==1 {62} else {84});
+            slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels,32,32))
+        }).collect();
+        ui.set_samples(ModelRc::from(swatches.as_slice()));
         ui.set_nodes(ModelRc::from(l.nodes.clone()));
         ui.set_presets(ModelRc::from(l.presets.clone()));
         ui.set_band_kinds(ModelRc::from(l.kinds.clone()));
@@ -1961,6 +2011,21 @@ impl State {
         }); });
         panel.on_edit(|field, v| { with(|s| s.edit_endpoint(field.as_str(), v)); });
         panel.on_presets(|| { with(|s| s.ui().set_sheet("endpoint-presets".into())); });
+        panel.on_voices(|| { with(|s| s.ui().set_sheet("endpoint-voices".into())); });
+        panel.on_band(|i,db| { with(|s| {
+            if engine::demo() || !s.ui.get_speaker_eq() || !(0..10).contains(&i) { return; }
+            let Some(d) = s.selected_audio() else { return };
+            if d.kind == Kind::Microphone || d.id != Endpoint::get(&s.ui).get_id().as_str() {return;}
+            let id = d.id.clone();
+            let Some(mut fx) = s.s.endpoint_fx.get(&id).cloned().filter(|f| !f.shared && !f.bypass) else {return};
+            let base = openperipherals::endpoint_fx::speaker_eq(&fx);
+            let i = i as usize;
+            let gain = (db - eq::response(&base,FREQS[i])).round().clamp(-12.,12.) as i8;
+            if fx.speaker_trim[i] != gain {
+                fx.speaker_trim[i] = gain;
+                s.store_effects(id, fx);
+            }
+        }); });
         panel.on_transfer(|action| { with(|s| s.transfer_effects(action.as_str())); });
         panel.on_setup(|| { with(|s| s.ui().set_sheet("endpoint-setup".into())); });
         panel.on_enable_effects(|| { with(|s| {
@@ -2106,6 +2171,23 @@ impl State {
             }
         });
 
+        on!(on_appearance(i, light) => |s| {
+            s.s.prefs.palette=i.clamp(0,2) as u8;
+            s.s.prefs.daylight=light;
+            s.dirty();
+            s.sync();
+        });
+        on!(on_battery_option(i) => |s| {
+            let prefs=&mut s.s.prefs;
+            match i {
+                0..=2 => prefs.battery_style=i as u8,
+                3 => prefs.headset_icon=!prefs.headset_icon,
+                4 => prefs.mouse_icon=!prefs.mouse_icon,
+                _=>return,
+            }
+            s.dirty();
+            s.sync();
+        });
         on!(on_set_autostart(v) => |s| {
             match win::set_autostart(v) {
                 Ok(()) => { s.s.prefs.start_with_windows = v; s.dirty(); }

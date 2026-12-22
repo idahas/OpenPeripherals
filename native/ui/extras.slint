@@ -1,0 +1,106 @@
+import { Label, Theme, Slide, Pill } from "widgets.slint";
+
+export global Extras {
+    in property <bool> busy;
+    in-out property <int> mode;
+    in-out property <int> level: 75;
+    in-out property <int> travel: 17;
+    in-out property <int> sensitivity: 3;
+    in-out property <int> pair;
+    in-out property <color> tint: #52dada;
+    in property <string> status;
+    callback run(string, int, int, int, color);
+    callback link(bool);
+}
+
+component Scale inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> maximum;
+    in-out property <int> amount;
+    in property <bool> mm;
+    spacing: 10px;
+    Label { width: 110px; text: root.title; }
+    Slide {
+        label: root.title; minimum: 1; maximum: root.maximum; value: root.amount;
+        changed-to(v) => { root.amount = round(v); }
+    }
+    Label { width: 68px; horizontal-alignment: right; text: root.mm ? (root.amount / 10) + " mm" : root.amount + "%"; }
+}
+
+export component ExtrasPanel inherits VerticalLayout {
+    in property <bool> keyboard;
+    in property <bool> performance;
+    in property <string> model;
+    property <int> mode <=> Extras.mode;
+    property <int> level <=> Extras.level;
+    property <int> travel <=> Extras.travel;
+    property <int> sensitivity <=> Extras.sensitivity;
+    property <int> pair <=> Extras.pair;
+    property <color> tint <=> Extras.tint;
+    spacing: root.performance ? 8px : 14px;
+    Label { text: root.model; color: Theme.muted; overflow: elide; }
+    if !root.performance: VerticalLayout {
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 10px;
+            for swatch[i] in [#ff5252,#ffaf28,#ffe961,#70ee92,#52dada,#5c88ff,#b689ff,#ff83ca,#ffffff]: Rectangle {
+                height: 40px; width: 40px; border-radius: 20px;
+                background: swatch;
+                border-width: root.tint == swatch ? 4px : hit.has-hover ? 2px : 0px;
+                border-color: Theme.text;
+                accessible-role: button;
+                accessible-label: ["Red","Amber","Yellow","Green","Aqua","Blue","Purple","Pink","White"][i];
+                accessible-action-default => { root.tint = swatch; }
+                hit := TouchArea { mouse-cursor: pointer; clicked => { root.tint = swatch; } }
+            }
+        }
+        Scale { title: "Brightness"; maximum: 100; amount <=> root.level; }
+        if root.keyboard: HorizontalLayout {
+            spacing: 6px; alignment: start;
+            for effect[i] in ["Solid","Breathe","Wave","Ripple"]: Pill {
+                text: effect; on: root.mode == i; clicked => { root.mode = i; }
+            }
+        }
+        Label { wrap: word-wrap; color: Theme.muted;
+            text: root.keyboard ? "Saves to your keyboard. Brightness snaps to one of four steps."
+                : "Solid color across all zones while the app holds control. Release returns lighting to Windows."; }
+        HorizontalLayout {
+            spacing: 6px; alignment: start;
+            Pill { text: "Apply"; enabled: !Extras.busy && root.mode >= 0; strong: true; clicked => { Extras.run("light", root.mode, root.level, 0, root.tint); } }
+            Pill { text: "Lights off"; enabled: !Extras.busy; clicked => { Extras.run("off", 0, 0, 0, root.tint); } }
+            if !root.keyboard: Pill { text: "Release"; enabled: !Extras.busy; clicked => { Extras.run("release", 0, 0, 0, root.tint); } }
+        }
+    }
+    if root.performance: VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: start; spacing: 6px;
+            for title[i] in ["Standard", "Rapid Trigger"]: Pill { text: title; on: root.mode == i; clicked => { root.mode = i; } }
+        }
+        Scale { title: "Actuation"; mm: true; maximum: 33; amount <=> root.travel; }
+        if root.mode == 1: Scale { title: "Reset"; mm: true; maximum: 15; amount <=> root.sensitivity; }
+        Label { color: Theme.muted; wrap: word-wrap; text: "Applies the same trigger settings to W, A, S and D."; }
+        HorizontalLayout {
+            alignment: start;
+            Pill { text: "Apply to WASD"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("keys",root.mode,root.travel,root.sensitivity,root.tint); } }
+        }
+        Rectangle { height: 1px; background: Theme.track; }
+        Label { text: "SOCD  ·  A + D"; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 4px; alignment: start;
+            for title[i] in ["Off","Last wins","Neutral","A wins","D wins"]: Pill {
+                text: title; on: root.pair == i; clicked => { root.pair = i; }
+            }
+        }
+        Label { color: Theme.muted; text: "Neutral cancels both keys. Check your game’s rules first."; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: start;
+            Pill { text: "Apply A + D"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("pair",root.pair,0,0,root.tint); } }
+        }
+    }
+    Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: start;
+        Pill { text: root.keyboard ? "QwertyKey Studio ↗" : "Windows Dynamic Lighting ↗"; clicked => { Extras.link(root.keyboard); } }
+    }
+}

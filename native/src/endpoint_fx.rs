@@ -42,6 +42,59 @@ fn pebble() -> EqState {
     }
 }
 
+pub const PEBBLE_NAMES: [&str; 6] = [
+    "Balanced",
+    "Music",
+    "Dialogue",
+    "Gaming",
+    "Footsteps",
+    "Late night",
+];
+
+pub fn pebble_preset(index: i32) -> Option<EndpointFx> {
+    PEBBLE_NAMES.get(index as usize)?;
+    Some(EndpointFx {
+        pebble_preset: Some(index as u8),
+        ..Default::default()
+    })
+}
+
+// Original near-field voicings. Avoid sub-bass boosts on these small drivers.
+// Each column is a broad peak in Hz. Tone sliders trim the curve before auto preamp.
+fn listening_curve(index: u8, tone: [i8; 3]) -> Option<EqState> {
+    let gains = match index {
+        //       175   350   950  1950  3550  6500  11300
+        0 => [0.0, -0.5, 0.0, -1.0, -1.7, -0.6, -2.0],
+        1 => [1.6, -0.6, 0.0, -0.8, -1.8, 0.0, -1.5],
+        2 => [-1.8, -1.0, 0.8, 1.2, -0.5, -1.0, -2.2],
+        3 => [0.6, -1.3, 0.3, 1.1, -0.7, 0.4, -1.8],
+        4 => [-3.4, -1.8, 0.6, 2.0, 0.8, 0.4, -1.8],
+        5 => [-2.6, -0.5, 0.7, 0.0, -1.8, -1.5, -2.4],
+        _ => return None,
+    };
+    let bands = [175., 350., 950., 1950., 3550., 6500., 11300.]
+        .into_iter()
+        .zip(gains)
+        .zip([1.1, 1., 1., 1.25, 1.35, 1.6, 2.])
+        .chain([
+            ((180., tone[0] as f32), 0.9),
+            ((1300., tone[1] as f32), 0.8),
+            ((7500., tone[2] as f32), 0.8),
+        ])
+        .map(|((freq, gain), q)| Band {
+            freq,
+            gain,
+            q,
+            ..Band::default()
+        })
+        .collect();
+    Some(EqState {
+        bands,
+        preset: PEBBLE_NAMES[index as usize].into(),
+        ..EqState::default()
+    })
+}
+
 /// Use the same three biquads for local audition and microphone processing.
 pub fn voice_eq(tone: [i8; 3]) -> EqState {
     let bands = [
@@ -119,9 +172,15 @@ pub fn import(mic: bool, text: &str, apo_text: bool) -> Result<EndpointFx, Strin
     fx.voice_level = fx.voice_level.map(|v| v.clamp(60, 150));
     fx.tone = fx.tone.map(|v| v.clamp(-12, 12));
     fx.pitch = fx.pitch.clamp(-12, 12);
+    fx.speaker_trim = fx.speaker_trim.map(|v| v.clamp(-12, 12));
     if mic {
         fx.pebble_v3 = false;
+        fx.pebble_preset = None;
         fx.imported = None;
+    } else if let Some(i) = fx.pebble_preset
+        && (i as usize >= PEBBLE_NAMES.len() || fx.pebble_v3 || fx.imported.is_some())
+    {
+        return Err("Invalid Pebble V3 preset.".into());
     }
     if let Some(eq) = &mut fx.imported {
         eq.sanitize();
@@ -150,12 +209,15 @@ fn guid(id: &str, capture: bool) -> Option<String> {
     .then(|| raw.to_ascii_lowercase())
 }
 
-fn speaker(fx: &EndpointFx) -> String {
+pub fn speaker_eq(fx: &EndpointFx) -> EqState {
     if fx.pebble_v3 {
-        return apo::to_text(&pebble());
+        return pebble();
     }
     if let Some(eq) = &fx.imported {
-        return apo::to_text(eq);
+        return eq.clone();
+    }
+    if let Some(eq) = fx.pebble_preset.and_then(|i| listening_curve(i, fx.tone)) {
+        return eq;
     }
     let [bass, mid, treble] = fx.tone.map(|v| v.clamp(-12, 12) as f32);
     let gains = [
@@ -170,7 +232,19 @@ fn speaker(fx: &EndpointFx) -> String {
         treble,
         treble,
     ];
-    apo::to_text(&EqState::from_gains("Speakers", &gains))
+    EqState::from_gains("Speakers", &gains)
+}
+
+pub fn trim_eq(trim: [i8; 10]) -> EqState {
+    EqState::from_gains("Speaker trim", &trim.map(|v| v.clamp(-12, 12) as f32))
+}
+
+fn speaker(fx: &EndpointFx) -> String {
+    let mut text = apo::to_text(&speaker_eq(fx));
+    if fx.speaker_trim != [0; 10] {
+        text += &apo::to_text(&trim_eq(fx.speaker_trim));
+    }
+    text
 }
 
 pub fn config(
@@ -201,11 +275,12 @@ pub fn config(
                     text += &if fx.voice_level.is_some() {
                         apo::to_text(&voice_eq(fx.tone))
                     } else {
-                        speaker(fx)
+                        apo::to_text(&speaker_eq(fx))
                     };
                     text += "EndIf:\r\n";
                 }
                 text += &apo::for_microphones(&VoiceSettings {
+                    preset: fx.character,
                     pitch: fx.pitch.clamp(-12, 12),
                     level: fx.voice_level.unwrap_or(100).clamp(60, 150),
                     denoise: fx.denoise,
@@ -239,6 +314,28 @@ mod tests {
     const OUT: &str = "{0.0.0.00000000}.{B1234567-0000-0000-0000-000000000002}";
 
     #[test]
+    fn pebble_listening_curves_have_headroom_and_survive_export() {
+        use crate::eq::{preamp, response};
+        for i in 0..6 {
+            let fx = pebble_preset(i).unwrap();
+            let eq = listening_curve(i as u8, fx.tone).unwrap();
+            let restored = import(false, &export(false, fx.clone()).unwrap(), false).unwrap();
+            assert_eq!(restored, fx);
+            assert_eq!(speaker(&restored), apo::to_text(&eq));
+            let headroom = preamp(&eq);
+            for step in 0..=500 {
+                let hz = 20. * 1000_f32.powf(step as f32 / 500.);
+                assert!(response(&eq, hz) + headroom < 0.1);
+            }
+            assert!(response(&eq, 60.) < 0.3);
+            assert!(response(&eq, 11300.) < -1.);
+        }
+        let fps = listening_curve(4, [0; 3]).unwrap();
+        assert!(response(&fps, 1950.) - response(&fps, 175.) > 5.);
+        assert!(pebble_preset(6).is_none());
+    }
+
+    #[test]
     fn pebble_preserves_all_nine_cuts() {
         assert!(is_pebble("Creative Pebble V3"));
         assert!(!is_pebble("Creative Pebble V3 Pro"));
@@ -268,6 +365,26 @@ mod tests {
         .unwrap();
         assert!(speaker(&eq).contains("250 Hz"));
         assert!(!speaker(&eq).contains("Include:"));
+    }
+
+    #[test]
+    fn speaker_edits_preserve_the_base_and_mic_character_is_local() {
+        let mut speaker_fx = pebble_preset(4).unwrap();
+        let original = speaker(&speaker_fx);
+        speaker_fx.speaker_trim[5] = 3;
+        let mic = EndpointFx {
+            character: crate::model::VoicePreset::Robot,
+            pitch: -2,
+            ..Default::default()
+        };
+        let mic = import(true, &export(true, mic).unwrap(), false).unwrap();
+        let settings = BTreeMap::from([(OUT.into(), speaker_fx), (MIC.into(), mic)]);
+        let text = config(&settings, "", None, true);
+        assert!(text.contains(&original));
+        assert!(text.contains("1000 3.0"));
+        assert!(text.contains("Preset 3 Pitch -2"));
+        assert_eq!(text.matches("VSTPlugin:").count(), 1);
+        assert!(!config(&settings, "", None, false).contains("VSTPlugin:"));
     }
 
     #[test]

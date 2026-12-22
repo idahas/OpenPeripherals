@@ -70,6 +70,7 @@ pub struct Scene {
     time: f32,
     goal: [f32; POINTS],
     shown: Option<EqState>,
+    trim: [i8;10],
 }
 
 impl Default for Scene {
@@ -84,6 +85,7 @@ impl Default for Scene {
             time: 0.,
             goal: [0.; POINTS],
             shown: None,
+            trim: [0;10],
         }
     }
 }
@@ -99,9 +101,18 @@ fn hue(h: f32) -> [f32; 3] {
 impl Scene {
     /// Advance by a number of 60 Hz frames.
     pub fn step(&mut self, frames: u32, t: &Target) -> Pace {
+        self.step_trimmed(frames, t, [0;10])
+    }
+
+    pub fn step_trimmed(&mut self, frames: u32, t: &Target, trim:[i8;10]) -> Pace {
         let mut pace = Pace::Still;
-        if self.shown.as_ref() != Some(t.eq) {
-            self.goal = std::array::from_fn(|i| eq::response(t.eq, freq_at(i as f32 * 8.)).clamp(-15., 15.));
+        if self.shown.as_ref() != Some(t.eq) || trim != self.trim {
+            self.trim = trim;
+            let extra = trim.map(f32::from);
+            self.goal = std::array::from_fn(|i| {
+                let x = i as f32 * 8.;
+                (eq::response(t.eq, freq_at(x)) + eq::spline(&extra,(x-FIRST)/STEP)).clamp(-15.,15.)
+            });
             self.shown = Some(t.eq.clone());
         }
         for _ in 0..frames {
@@ -163,6 +174,13 @@ impl Scene {
     pub fn node(&self, i: usize) -> (f32, f32) {
         let (x, y) = &self.nodes[i];
         (x.at, BASE - y.at * SCALE)
+    }
+
+    pub fn speaker_node(&self, i:usize) -> (f32,f32) {
+        let x = FIRST + STEP * i as f32;
+        let idx = (x / 8.) as usize;
+        let db = self.curve[idx].at + (x / 8.).fract() * (self.curve[idx+1].at-self.curve[idx].at);
+        (x,BASE-db*SCALE)
     }
 
     /// The curve as path commands: the line, and the filled shape below it.

@@ -10,6 +10,8 @@ export global Endpoint {
     in property <bool> has-meter;
     in property <bool> installed;
     in property <bool> pebble;
+    in property <int> voicing: -1;
+    out property <[string]> profiles: ["Balanced", "Music", "Dialogue", "Gaming", "Footsteps", "Late night"];
     in property <bool> corrected;
     in property <int> trim;
     in property <int> phase;
@@ -28,11 +30,15 @@ export global Endpoint {
     in property <int> mids;
     in property <int> treble;
     in property <int> pitch;
+    in property <int> character;
+    out property <[string]> characters: ["Normal","Deep","Chipmunk","Robot","Radio","Megaphone","Echo","Cave"];
+    callback voices();
     in property <bool> denoise;
     callback volume(int);
     callback mute(bool);
     callback make-default();
     callback edit(string, int);
+    callback band(int,float);
     callback setup();
     callback enable-effects();
     callback presets();
@@ -63,10 +69,13 @@ export component AudioPanel inherits Rectangle {
     in property <bool> mic;
     in property <string> model;
     in property <string> device-id;
+    in property <bool> lighting;
+    callback lights();
     in-out property <bool> effects;
     property <bool> loaded: device-id != "" && device-id == Endpoint.id;
     VerticalLayout {
         x: 572px; width: 420px; height: self.preferred-height;
+        visible: root.mic || !root.effects;
         y: 318px - self.height / 2;
         spacing: 18px;
         Label { text: root.model; font-size: 34px; font-weight: 300; overflow: elide; }
@@ -109,7 +118,7 @@ export component AudioPanel inherits Rectangle {
                 color: Theme.muted;
             }
         }
-        if root.loaded && root.effects: VerticalLayout {
+        if root.loaded && root.effects && root.mic: VerticalLayout {
             spacing: 10px;
             HorizontalLayout {
                 alignment: start; spacing: 6px;
@@ -119,18 +128,22 @@ export component AudioPanel inherits Rectangle {
                 }
                 Pill { text: "Find presets"; strong: true; clicked => { Endpoint.presets(); } }
             }
+            HorizontalLayout {
+                alignment: start; spacing: 10px;
+                Label { text: "Voice changer"; color: Theme.muted; }
+                Pill { text: Endpoint.mode == 2 ? Endpoint.characters[Endpoint.character] + "  ·  Change" : "Choose a voice"; on: true; clicked => { Endpoint.voices(); } }
+            }
             if Endpoint.mode != 2: Label {
                 text: Endpoint.mode == 0 ? "Uses the app’s system-wide settings." : "Bypasses the app’s effects on this device.";
                 color: Theme.muted;
             }
-            if Endpoint.mode == 2 && Endpoint.imported: Label { text: "Imported EQ · Reset to use tone controls"; }
-            if Endpoint.mode == 2 && !Endpoint.imported && !Endpoint.corrected: VerticalLayout {
+            if Endpoint.mode == 2: VerticalLayout {
                 spacing: 4px;
                 Adjustment { name: "Bass"; field: "bass"; value: Endpoint.bass; }
                 Adjustment { name: "Mids"; field: "mids"; value: Endpoint.mids; }
                 Adjustment { name: "Treble"; field: "treble"; value: Endpoint.treble; }
             }
-            if Endpoint.mode == 2 && root.mic: VerticalLayout {
+            if Endpoint.mode == 2: VerticalLayout {
                 spacing: 6px;
                 Toggle { text: "Noise reduction"; on: Endpoint.denoise; toggled(v) => { Endpoint.edit("denoise", v ? 1 : 0); } }
                 Adjustment { name: "Pitch"; field: "pitch"; value: Endpoint.pitch; }
@@ -143,11 +156,9 @@ export component AudioPanel inherits Rectangle {
                     Label { width: 56px; horizontal-alignment: right; text: Endpoint.trim + "%"; }
                 }
             }
-            if Endpoint.mode == 2 && Endpoint.corrected: Label { text: "Measured correction active · 9 filters"; color: Theme.led; }
-            if Endpoint.mode == 2 || root.mic || Endpoint.pebble: HorizontalLayout {
+            HorizontalLayout {
                 alignment: start;
-                if root.mic: Pill { text: "Find My Voice"; on: true; clicked => { Endpoint.calibrate("open"); } }
-                if Endpoint.pebble: Pill { text: "Measured EQ"; on: true; clicked => { Endpoint.measurement(); } }
+                Pill { text: "Find My Voice"; on: true; clicked => { Endpoint.calibrate("open"); } }
                 if Endpoint.mode == 2: Pill { text: "Reset"; clicked => { Endpoint.edit("reset", 0); } }
             }
             if !Endpoint.installed: VerticalLayout {
@@ -162,19 +173,20 @@ export component AudioPanel inherits Rectangle {
         }
     }
     Rectangle {
-        y: 616px; height: 46px; width: 238px;
+        y: 616px; height: 46px; width: root.lighting ? 354px : 238px;
         border-radius: 23px; background: Theme.panel;
         Rectangle {
-            x: root.effects ? 121px : 5px; width: 112px; height: 36px;
+            x: root.effects == root.mic ? 121px : 5px; width: 112px; height: 36px;
             border-radius: 18px; background: Theme.led;
             animate x { duration: Theme.slow / 2; easing: ease-out; }
         }
         HorizontalLayout {
             padding: 5px; spacing: 4px;
-            for title[i] in [root.mic ? "Level" : "Volume", root.mic ? "Voice" : "Equalizer"]: Pill {
-                width: 112px; text: title; strong: root.effects == (i == 1);
-                clicked => { root.effects = i == 1; }
+            for title[i] in [root.mic ? "Level" : "Equalizer", root.mic ? "Voice" : "Volume"]: Pill {
+                width: 112px; text: title; strong: root.effects == (root.mic == (i == 1));
+                clicked => { root.effects = root.mic == (i == 1); }
             }
+            if root.lighting: Pill { width: 112px; text: "Lighting"; clicked => { root.lights(); } }
         }
     }
 }

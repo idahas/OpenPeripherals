@@ -19,13 +19,12 @@ Pasanen, MIT licence. The equalizer options name who measured your headset.
 
 ## Programs it can install
 
-It is not part of OpenPeripherals. It is downloaded unchanged from its makers when you ask for it.
+[Equalizer APO 1.4.2](https://sourceforge.net/projects/equalizerapo/files/1.4.2/) by Jonas Thedering
+is a separate program. OpenPeripherals embeds the unmodified Windows x64 installer for optional offline
+installation. The [license](vendor/EqualizerAPO/License.txt) and [matching source archive](vendor/EqualizerAPO/EqualizerAPO-src-1.4.2.zip)
+are included with the distribution. The device activation logic was written independently.
 
-- [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), GPL version 2 or later
-  How its Device Selector switches it on for a device was learned from its source code. None of that
-  code is used.
-
-The voice changer is OpenPeripherals's own add-on for it. It is written without any VST development kit.
+The voice changer is a separate OpenPeripherals add-on. It is written without any VST development kit.
 VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## Libraries
