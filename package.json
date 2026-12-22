@@ -1,0 +1,22 @@
+{
+  "name": "openheadset",
+  "version": "0.3.0",
+  "description": "Open source headset configurator",
+  "main": "main.js",
+  "author": "OpenHeadset",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "app.openheadset",
+    "productName": "OpenHeadset",
+    "files": ["main.js", "preload.js", "index.html"],
+    "win": { "target": "portable" }
+  }
+}

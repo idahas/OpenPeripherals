@@ -1,0 +1,1137 @@
+// The Stage: one scene with the headset in it, which moves as the task changes.
+import { Theme, Choice, Label, Pill, Pills, Row, Slide, Toggle, Field, Scroller, Icon, Card, Devices, SoundDevice } from "widgets.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
+
+export { Theme, Choice, SoundDevice }
+
+export struct Node {
+    x: length,
+    y: length,
+    gain: string,
+    freq: string,
+    on: bool,
+    active: bool,
+}
+
+// An equalizer from the AutoEq database.
+export struct FoundEq {
+    name: string,
+    about: string,
+    line: string,
+    on: bool,
+}
+
+export struct Dot {
+    color: color,
+    name: string,
+    on: bool,
+}
+
+export global App {
+    in-out property <string> page: "eq";
+    in-out property <string> sheet;
+
+    // Scene
+    in property <float> glow: 0.6;
+    in property <string> line;
+    in property <string> area;
+    in property <[Node]> nodes;
+    in property <bool> saved;
+    in property <string> message;
+    callback close-message();
+
+    // Headset
+    in property <string> headset: "No headset";
+    in property <string> short-battery;
+    in property <bool> connected;
+    in property <bool> online;
+    in property <bool> has-light;
+    in property <bool> has-battery;
+    in property <bool> has-sidetone;
+    in property <bool> sidetone-levels;
+    in property <bool> has-auto-off;
+    in property <bool> has-eq;
+    in property <string> battery;
+    in property <string> battery-note;
+    in property <float> sidetone;
+    in property <bool> sidetone-known;
+    in property <[Choice]> auto-off;
+    callback set-sidetone(float);
+    callback set-auto-off(int);
+
+    // Equalizer
+    in property <bool> eq-on: true;
+    in property <bool> in-headset;
+    in property <[Choice]> presets;
+    in property <string> preset;
+    in property <bool> own-preset;
+    in property <bool> auto-preamp;
+    in property <float> preamp;
+    in property <bool> band-editing;
+    in property <[Choice]> band-kinds;
+    in property <string> band-freq;
+    in property <float> band-q;
+    in property <bool> noise;
+    in property <string> system-note;
+    in property <string> system-action;
+    callback set-eq-on(bool);
+    callback set-in-headset(bool);
+    callback choose-preset(int);
+    callback save-preset(string);
+    callback delete-preset();
+    callback set-auto-preamp(bool);
+    callback set-preamp(float);
+    callback set-band-editing(bool);
+    callback set-band-kind(int);
+    callback set-band-freq(string);
+    callback set-band-q(float);
+    callback import-eq();
+    callback export-eq();
+    callback toggle-noise();
+    callback system-fix();
+    callback eq-hover(length, length);
+    callback eq-press(length, length);
+    callback eq-drag(length, length);
+    callback eq-release();
+    callback eq-scroll(float);
+    callback eq-reset();
+    callback eq-step(int, float);
+
+    // Who measured the headset, if a correction for it was found.
+    in property <string> matched-source;
+    // All equalizers for the headset, or those a search found.
+    in property <[FoundEq]> found;
+    in property <string> found-note;
+    in property <int> found-count;
+    callback open-found();
+    callback search-found(string);
+    callback choose-found(int);
+
+    // Voice
+    in property <[Choice]> voices;
+    in property <bool> voice-running;
+    in property <string> voice-note;
+    in property <string> voice-action;
+    in property <float> pitch;
+    in property <float> voice-level;
+    in property <bool> monitor;
+    in property <bool> denoise;
+    in property <bool> voice-autostart;
+    callback choose-voice(int);
+    callback toggle-voice();
+    callback fix-voice();
+    callback set-pitch(float);
+    callback set-voice-level(float);
+    callback set-monitor(bool);
+    callback set-denoise(bool);
+    callback set-voice-autostart(bool);
+
+    // Lighting
+    in property <[Dot]> dots;
+    in property <[Choice]> effects;
+    in property <float> hue;
+    in property <float> brightness;
+    in property <float> speed;
+    in property <bool> has-speed;
+    callback choose-dot(int);
+    callback choose-effect(int);
+    callback set-hue(float);
+    callback set-brightness(float);
+    callback set-speed(float);
+
+    // Profiles
+    in property <[Choice]> profiles;
+    in property <string> profile: "Choose profile";
+    callback choose-profile(int);
+    callback save-profile(string);
+    callback delete-profile();
+    callback import-profile();
+    callback export-profile();
+
+    // Settings
+    in property <bool> autostart;
+    in property <bool> reduce-motion;
+    in property <string> version;
+    callback set-autostart(bool);
+    callback set-reduce-motion(bool);
+    callback open-folder();
+    callback quit();
+
+    // Windows' sound devices
+    in property <[SoundDevice]> sound-outputs;
+    in property <[SoundDevice]> sound-inputs;
+    in property <string> output-name;
+    in property <string> output-kind;
+    in property <bool> into-cable;
+    // Windows listens to the cable. The name is empty then.
+    in property <bool> from-cable;
+    in property <string> mic-name;
+    callback use-output(int);
+    callback use-input(int);
+
+    // Helpers that are installed for the user
+    in property <bool> has-apo;
+    in property <bool> want-apo;
+    in property <bool> want-voice;
+    in property <bool> setup-busy;
+    in property <string> setup-note;
+    in property <bool> setup-failed;
+    // 0 output, 1 microphone, 2 helpers, 3 at work and the result
+    in-out property <int> setup-step;
+    // The equalizer works on the output in use, and the voice changer in the microphone.
+    in property <bool> equalizer-here;
+    in property <bool> voice-here;
+    callback set-want-apo(bool);
+    callback set-want-voice(bool);
+    callback open-setup();
+    callback run-setup();
+    callback choose-device();
+    callback open-link(string);
+}
+
+component Stroke inherits Path {
+    width: 420px;
+    height: 420px;
+    viewbox-x: -210;
+    viewbox-y: -210;
+    viewbox-width: 420;
+    viewbox-height: 420;
+    stroke-line-cap: round;
+    fill: transparent;
+}
+
+component Cup inherits Rectangle {
+    in property <bool> right;
+    in property <bool> lit;
+    in property <float> glow;
+    property <string> strip: right ? "M 164 20 C 176 54 176 94 164 128" : "M -164 20 C -176 54 -176 94 -164 128";
+    width: 420px;
+    height: 420px;
+    Rectangle {
+        x: right ? 298px : 86px;
+        y: 218px;
+        width: 36px;
+        height: 132px;
+        border-radius: 18px;
+        background: #1b414d;
+    }
+    Rectangle {
+        x: right ? 326px : 24px;
+        y: 202px;
+        width: 70px;
+        height: 164px;
+        border-radius: 33px;
+        background: #376472;
+    }
+    if lit: Stroke { commands: strip; stroke: Theme.led; stroke-width: 26px; opacity: glow * 0.28; }
+    if lit: Stroke { commands: strip; stroke: #1b414d; stroke-width: 9px; }
+    if lit: Stroke { commands: strip; stroke: Theme.led; stroke-width: 9px; opacity: glow; }
+}
+
+component HeadsetShape inherits Rectangle {
+    in property <bool> lit;
+    in property <float> glow;
+    width: 420px;
+    height: 420px;
+    Stroke { commands: "M -140 30 C -165 -205 165 -205 140 30"; stroke: #2c5563; stroke-width: 24px; }
+    Stroke { commands: "M -118 14 C -120 -140 120 -140 118 14"; stroke: #4a7c8a; stroke-width: 11px; }
+    Stroke { commands: "M -146 132 C -140 196 -96 208 -56 200"; stroke: #2c5563; stroke-width: 8px; }
+    Rectangle { x: 148px; y: 398px; width: 36px; height: 20px; border-radius: 10px; background: #4a7c8a; }
+    Cup { lit: root.lit; glow: root.glow; }
+    Cup { right: true; lit: root.lit; glow: root.glow; }
+}
+
+// One page of controls, fading and rising in when its turn comes.
+component Page inherits Rectangle {
+    in property <string> name;
+    out property <bool> shown: App.page == name;
+    x: 0;
+    y: shown ? 0px : 16px;
+    width: 1080px;
+    height: 680px;
+    opacity: shown ? 1 : 0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: Theme.fast * 1.6; easing: ease-out; }
+    animate y { duration: Theme.fast * 2.4; easing: ease-out; }
+}
+
+component Bar inherits Rectangle {
+    in property <length> at;
+    in property <length> gap: 8px;
+    x: 0;
+    y: at;
+    width: 1080px;
+    height: 40px;
+    HorizontalLayout {
+        alignment: center;
+        spacing: root.gap;
+        @children
+    }
+}
+
+component Named inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 12px;
+    Label { text: root.text; color: Theme.muted; }
+    @children
+}
+
+component EqPage inherits Page {
+    name: "eq";
+    // Equalizer surface: grab a point and move it.
+    surface := TouchArea {
+        x: 30px;
+        y: 120px;
+        width: 1020px;
+        height: 385px;
+        mouse-cursor: App.band-editing ? move : ns-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                App.eq-press(self.x + self.mouse-x, self.y + self.mouse-y);
+                eq-keys.focus();
+            }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                App.eq-release();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                App.eq-drag(self.x + self.mouse-x, self.y + self.mouse-y);
+            }
+        }
+        changed mouse-x => { App.eq-hover(self.x + self.mouse-x, self.y + self.mouse-y); }
+        changed has-hover => { if (!self.has-hover) { App.eq-hover(-1px, -1px); } }
+        double-clicked => { App.eq-reset(); }
+        scroll-event(e) => {
+            App.eq-scroll(e.delta-y / 1px);
+            return accept;
+        }
+    }
+    eq-keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        focus-on-click: false;
+        accessible-role: slider;
+        accessible-label: "Equalizer bands. Left and right choose a band, up and down change it.";
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { App.eq-step(-1, 0); return accept; }
+            if (e.text == Key.RightArrow) { App.eq-step(1, 0); return accept; }
+            if (e.text == Key.UpArrow) { App.eq-step(0, 1); return accept; }
+            if (e.text == Key.DownArrow) { App.eq-step(0, -1); return accept; }
+            return reject;
+        }
+    }
+    for n in App.nodes: Rectangle {
+        x: n.x - 22px;
+        y: n.y - 22px;
+        width: 44px;
+        height: 44px;
+        opacity: n.on && App.eq-on ? 1 : 0.4;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.bg;
+        }
+        Rectangle {
+            width: n.active ? 26px : 18px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.text;
+            animate width { duration: Theme.fast; }
+        }
+        Label {
+            y: -16px;
+            width: 100%;
+            horizontal-alignment: center;
+            text: n.gain;
+            font-size: 14px;
+            font-weight: 600;
+        }
+    }
+    for n in App.nodes: Label {
+        x: n.x - 40px;
+        y: 508px;
+        width: 80px;
+        horizontal-alignment: center;
+        text: n.freq;
+        font-size: 13px;
+        color: n.active ? Theme.text : Theme.muted;
+    }
+    // Quiet controls above the curve.
+    HorizontalLayout {
+        x: 30px;
+        y: 60px;
+        width: 1020px;
+        height: 36px;
+        spacing: 6px;
+        Toggle {
+            y: 3px;
+            text: "Equalizer";
+            on: App.eq-on;
+            toggled(v) => { App.set-eq-on(v); }
+        }
+        Rectangle { width: 14px; }
+        if App.has-eq: Pill { text: "In headset"; on: App.in-headset; clicked => { App.set-in-headset(true); } }
+        if App.has-eq: Pill { text: "System-wide"; on: !App.in-headset; clicked => { App.set-in-headset(false); } }
+        Rectangle { horizontal-stretch: 1; }
+        Pill {
+            text: App.found-count > 1 ? App.found-count + " equalizers for your headset" : "Find an equalizer";
+            on: App.found-count > 1;
+            clicked => { App.open-found(); }
+        }
+        Pill { text: App.noise ? "Stop test sound" : "Test sound"; on: App.noise; clicked => { App.toggle-noise(); } }
+        Pill { text: "More"; clicked => { App.sheet = "eq"; } }
+    }
+    if App.system-note != "": HorizontalLayout {
+        x: 30px;
+        y: 100px;
+        width: 1020px;
+        height: 36px;
+        spacing: 10px;
+        alignment: start;
+        Label { text: App.system-note; color: Theme.warn; font-size: 14px; }
+        if App.system-action != "": Pill { text: App.system-action; on: true; clicked => { App.system-fix(); } }
+    }
+    if App.band-editing: Bar {
+        at: 466px;
+        gap: 10px;
+        Pills { model: App.band-kinds; chosen(i) => { App.set-band-kind(i); } }
+        Field {
+            y: 0px;
+            width: 110px;
+            height: 36px;
+            hint: "Hz";
+            value: App.band-freq;
+            accepted(t) => { App.set-band-freq(t); }
+        }
+        Named {
+            text: "Width Q " + round(App.band-q * 100) / 100;
+            Slide {
+                y: 5px;
+                width: 130px;
+                label: "Width Q";
+                minimum: 0.1;
+                maximum: 10;
+                step: 0.1;
+                value: App.band-q;
+                changed-to(v) => { App.set-band-q(v); }
+            }
+        }
+    }
+    // Presets can outgrow the row once there are own ones.
+    Flickable {
+        x: 20px;
+        y: 546px;
+        width: 1040px;
+        height: 40px;
+        content-width: max(presets.preferred-width, self.width);
+        content-height: self.height;
+        presets := HorizontalLayout {
+            x: max(0px, (parent.content-width - self.preferred-width) / 2);
+            width: self.preferred-width;
+            Pills { model: App.presets; spacing: 8px; chosen(i) => { App.choose-preset(i); } }
+        }
+    }
+}
+
+component VoicePage inherits Page {
+    name: "voice";
+    Bar {
+        at: 60px;
+        gap: 12px;
+        Label { text: App.voice-note; color: App.voice-running ? Theme.text : Theme.muted; }
+        if App.voice-action != "": Pill { y: 2px; text: App.voice-action; on: true; clicked => { App.fix-voice(); } }
+    }
+    Bar {
+        at: 490px;
+        gap: 22px;
+        Pill { text: App.voice-running ? "Stop" : "Start voice changer"; strong: true; clicked => { App.toggle-voice(); } }
+        Named {
+            text: "Pitch " + (App.pitch > 0 ? "+" : "") + round(App.pitch);
+            Slide { y: 5px; width: 130px; label: "Pitch"; minimum: -12; maximum: 12; value: App.pitch; changed-to(v) => { App.set-pitch(v); } }
+        }
+        Named {
+            text: "Level " + round(App.voice-level) + "%";
+            Slide { y: 5px; width: 130px; label: "Microphone level"; maximum: 200; value: App.voice-level; changed-to(v) => { App.set-voice-level(v); } }
+        }
+        Toggle { y: 3px; text: "Remove noise"; on: App.denoise; toggled(v) => { App.set-denoise(v); } }
+        Toggle { y: 3px; text: "Hear yourself"; on: App.monitor; toggled(v) => { App.set-monitor(v); } }
+    }
+    Bar {
+        at: 546px;
+        Pills { model: App.voices; spacing: 8px; chosen(i) => { App.choose-voice(i); } }
+    }
+}
+
+component LightPage inherits Page {
+    name: "light";
+    Bar {
+        at: 506px;
+        gap: 14px;
+        for d[i] in App.dots: Rectangle {
+            width: 40px;
+            height: 40px;
+            accessible-role: button;
+            accessible-label: d.name;
+            accessible-checkable: true;
+            accessible-checked: d.on;
+            accessible-action-default => { App.choose-dot(i); }
+            keys := FocusScope {
+                focus-on-click: false;
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == Key.Return) {
+                        App.choose-dot(i);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                border-width: keys.has-focus ? 4px : d.on ? 2px : 0px;
+                border-color: Theme.text;
+            }
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: d.color;
+                transform-scale: over.has-hover ? 1.12 : 1;
+                animate transform-scale { duration: Theme.fast; }
+            }
+            over := TouchArea { mouse-cursor: pointer; clicked => { App.choose-dot(i); } }
+        }
+        Rectangle { width: 12px; }
+        Pills { y: 2px; height: 36px; model: App.effects; chosen(i) => { App.choose-effect(i); } }
+    }
+    Bar {
+        at: 558px;
+        gap: 30px;
+        Named {
+            text: "Colour";
+            Slide { y: 7px; width: 220px; label: "Colour"; rainbow: true; maximum: 359; value: App.hue; changed-to(v) => { App.set-hue(v); } }
+        }
+        Named {
+            text: "Brightness";
+            Slide { y: 7px; width: 150px; label: "Brightness"; minimum: 5; step: 5; value: App.brightness; changed-to(v) => { App.set-brightness(v); } }
+        }
+        if App.has-speed: Named {
+            text: "Speed";
+            Slide { y: 7px; width: 150px; label: "Speed"; minimum: 1; step: 1; value: App.speed; changed-to(v) => { App.set-speed(v); } }
+        }
+    }
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> text;
+    height: 40px;
+    spacing: 14px;
+    Label { width: 104px; text: root.text; color: Theme.muted; }
+    @children
+}
+
+component DevicePage inherits Page {
+    name: "device";
+    VerticalLayout {
+        x: 590px;
+        y: 150px;
+        width: 450px;
+        alignment: start;
+        spacing: 16px;
+        if App.has-battery && App.online: VerticalLayout {
+            padding-bottom: 8px;
+            Text { text: App.battery; color: Theme.text; font-size: 92px; font-weight: 300; letter-spacing: -3px; }
+            Label { text: App.battery-note; color: Theme.muted; }
+        }
+        if !App.has-battery || !App.online: VerticalLayout {
+            spacing: 8px;
+            padding-bottom: 8px;
+            Text { text: !App.connected ? "No headset found" : App.online ? App.headset : "Headset is off"; color: Theme.text; font-size: 34px; font-weight: 300; wrap: word-wrap; }
+            Text {
+                color: Theme.muted;
+                font-size: 15px;
+                wrap: word-wrap;
+                text: !App.connected ? "Plug in the USB receiver or cable of your Logitech or HyperX headset. The system-wide equalizer and the voice changer work without it."
+                    : App.online ? App.battery-note
+                    : "Switch on your " + App.headset + ". Changes you make now are sent when it connects.";
+            }
+        }
+        if App.has-sidetone: Line {
+            text: "Sidetone";
+            if App.sidetone-levels: Slide { y: 7px; width: 220px; label: "Sidetone"; value: App.sidetone; changed-to(v) => { App.set-sidetone(v); } }
+            if App.sidetone-levels: Label { text: App.sidetone-known ? round(App.sidetone) + "%" : "not set"; }
+            if !App.sidetone-levels: Toggle {
+                y: 5px;
+                text: App.sidetone > 0 ? "On, you hear your own voice" : App.sidetone-known ? "Off" : "Not set here yet";
+                on: App.sidetone > 0;
+                toggled(v) => { App.set-sidetone(v ? 50 : 0); }
+            }
+        }
+        if App.has-auto-off: Line {
+            text: "Power off";
+            Pills { y: 2px; height: 36px; model: App.auto-off; chosen(i) => { App.set-auto-off(i); } }
+        }
+        if App.has-eq: Line {
+            text: "Equalizer";
+            HorizontalLayout {
+                y: 2px;
+                height: 36px;
+                spacing: 4px;
+                alignment: start;
+                Pill { text: "In headset"; on: App.in-headset; clicked => { App.set-in-headset(true); } }
+                Pill { text: "System-wide"; on: !App.in-headset; clicked => { App.set-in-headset(false); } }
+            }
+        }
+    }
+}
+
+component SettingsPage inherits Page {
+    name: "settings";
+    VerticalLayout {
+        x: 300px;
+        y: 110px;
+        width: 480px;
+        spacing: 22px;
+        alignment: start;
+        Toggle { text: "Start with Windows, in the background"; on: App.autostart; toggled(v) => { App.set-autostart(v); } }
+        Toggle { text: "Reduce motion"; on: App.reduce-motion; toggled(v) => { App.set-reduce-motion(v); } }
+        Toggle { text: "Start the voice changer with the app"; on: App.voice-autostart; toggled(v) => { App.set-voice-autostart(v); } }
+        Text {
+            text: "Everything you change is saved at once. Closing the window keeps OpenHeadset running next to the clock.";
+            color: Theme.muted;
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Pill { text: "Sound setup"; on: true; clicked => { App.open-setup(); } }
+            Pill { text: "Sound devices"; clicked => { App.sheet = "sound"; } }
+            Pill { text: "Settings folder"; clicked => { App.open-folder(); } }
+            Pill { text: "Quit OpenHeadset"; clicked => { App.quit(); } }
+        }
+        Text {
+            text: "OpenHeadset " + App.version + ". Headphone measurements from AutoEq. Not affiliated with Logitech or HyperX.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            AboutSlint { width: 220px; height: 92px; }
+        }
+    }
+}
+
+component Sheet inherits Rectangle {
+    in property <string> name;
+    in property <string> title;
+    in property <length> panel-width: 520px;
+    out property <bool> shown: App.sheet == name;
+    changed shown => { if (root.shown) { keys.focus(); } }
+    x: 0;
+    y: 0;
+    width: 1080px;
+    height: 680px;
+    background: #081b22c0;
+    opacity: shown ? 1 : 0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: Theme.fast; }
+    TouchArea {
+        clicked => { App.sheet = ""; }
+        scroll-event(e) => { return accept; }
+    }
+    Rectangle {
+        width: root.panel-width;
+        height: min(content.preferred-height, 600px);
+        border-radius: 28px;
+        background: Theme.panel;
+        transform-scale: root.shown ? 1 : 0.96;
+        animate transform-scale { duration: Theme.fast; easing: ease-out; }
+        TouchArea { }
+        keys := FocusScope {
+            focus-on-tab-navigation: false;
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    App.sheet = "";
+                    return accept;
+                }
+                return reject;
+            }
+        content := VerticalLayout {
+            padding: 26px;
+            spacing: 16px;
+            HorizontalLayout {
+                height: 36px;
+                Label { text: root.title; font-size: 20px; font-weight: 600; horizontal-stretch: 1; }
+                Pill { text: "Close"; clicked => { App.sheet = ""; } }
+            }
+            @children
+        }
+        }
+    }
+}
+
+component ProfilesSheet inherits Sheet {
+    name: "profiles";
+    title: "Profiles";
+    Text {
+        text: "A profile keeps the equalizer, lighting, sidetone and voice together. What you change is saved in the chosen one at once. Click it again to change things without saving them in it.";
+        color: Theme.muted;
+        font-size: 15px;
+        wrap: word-wrap;
+    }
+    Scroller {
+        height: min(4, App.profiles.length) * 46px;
+        content-height: App.profiles.length * 46px;
+        for p[i] in App.profiles: Row {
+            x: 0;
+            y: i * 46px;
+            width: 456px;
+            height: 42px;
+            text: p.text;
+            on: p.on;
+            clicked => { App.choose-profile(i); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        new-name := Field { horizontal-stretch: 1; hint: "Name for a new profile"; accepted(t) => { App.save-profile(t); self.text = ""; } }
+        Pill { y: 2px; text: "Save as new"; on: true; enabled: new-name.text != ""; clicked => { App.save-profile(new-name.text); new-name.text = ""; } }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Pill { text: "Import"; clicked => { App.import-profile(); } }
+        Pill { text: "Export"; clicked => { App.export-profile(); } }
+        Pill { text: "Delete"; clicked => { App.delete-profile(); } }
+    }
+}
+
+component EqSheet inherits Sheet {
+    name: "eq";
+    title: "Equalizer options";
+    Toggle { text: "Prevent distortion automatically"; on: App.auto-preamp; toggled(v) => { App.set-auto-preamp(v); } }
+    HorizontalLayout {
+        spacing: 14px;
+        height: 30px;
+        opacity: App.auto-preamp ? 0.6 : 1;
+        Label { width: 130px; text: "Overall " + round(App.preamp * 10) / 10 + " dB"; }
+        Slide { y: 2px; horizontal-stretch: 1; label: "Overall level"; minimum: -20; maximum: 6; step: 0.5; value: App.preamp; changed-to(v) => { App.set-preamp(v); } }
+    }
+    Toggle { text: "Edit frequency, width and type of each band"; on: App.band-editing; toggled(v) => { App.set-band-editing(v); } }
+    Text {
+        text: App.band-editing ? "Drag a point sideways to move its frequency, scroll over it to change its width, double-click to reset it."
+            : "Drag a point up or down. Double-click sets it back to 0.";
+        color: Theme.muted;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+    if App.matched-source != "": Text {
+        text: "“For your headset” is made from the measurement of " + App.matched-source + " (AutoEq).";
+        color: Theme.muted;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        preset-name := Field { horizontal-stretch: 1; hint: "Name for a new preset"; accepted(t) => { App.save-preset(t); self.text = ""; } }
+        Pill { y: 2px; text: "Save preset"; on: true; enabled: preset-name.text != ""; clicked => { App.save-preset(preset-name.text); preset-name.text = ""; } }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Pill { text: "Import file"; clicked => { App.import-eq(); } }
+        Pill { text: "Export file"; clicked => { App.export-eq(); } }
+        if App.own-preset: Pill { text: "Delete “" + App.preset + "”"; clicked => { App.delete-preset(); } }
+    }
+}
+
+component Muted inherits Text {
+    color: Theme.muted;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component SoundSheet inherits Sheet {
+    name: "sound";
+    title: "Sound devices";
+    panel-width: 720px;
+    if App.into-cable: Text {
+        text: "Windows plays into the virtual cable right now, so you may hear nothing. Choose what you listen with.";
+        color: Theme.warn;
+        font-size: 15px;
+        wrap: word-wrap;
+    }
+    Label { text: "Listen with"; color: Theme.muted; }
+    Devices { model: App.sound-outputs; chosen(i) => { App.use-output(i); } }
+    Label { text: App.from-cable ? "Microphone: Windows listens to the virtual cable now, so choose yours" : "Microphone"; color: App.from-cable ? Theme.warn : Theme.muted; }
+    Devices { rows: 2; model: App.sound-inputs; chosen(i) => { App.use-input(i); } }
+    Muted { text: "Windows and most apps switch at once. These choices are also in the menu next to the clock."; font-size: 14px; }
+}
+
+component FoundSheet inherits Sheet {
+    name: "found";
+    title: "Headset equalizers";
+    panel-width: 720px;
+    Field { hint: "Search every headset by name"; edited(t) => { App.search-found(t); } }
+    Muted { text: App.found-note; }
+    if App.found.length > 0: Scroller {
+        height: min(4, App.found.length) * 76px;
+        content-height: App.found.length * 76px;
+        for f[i] in App.found: Card {
+            x: 4px;
+            y: 4px + i * 76px;
+            width: 652px;
+            icon: "equalizer";
+            title: f.name;
+            about: f.about;
+            line: f.line;
+            on: f.on;
+            clicked => { App.choose-found(i); }
+        }
+    }
+    HorizontalLayout {
+        height: 36px;
+        spacing: 8px;
+        Label { text: "Measurements from AutoEq"; font-size: 13px; color: Theme.muted; horizontal-stretch: 1; }
+        Pill { text: App.noise ? "Stop test sound" : "Test sound"; on: App.noise; clicked => { App.toggle-noise(); } }
+    }
+}
+
+// Something to add, with a switch and what it is.
+component Extra inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> about;
+    in property <bool> ready;
+    in property <bool> wanted;
+    callback choose(bool);
+    height: lines.preferred-height;
+    border-radius: 20px;
+    background: Theme.bg;
+    Rectangle {
+        x: 16px;
+        y: 18px;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: root.ready || root.wanted ? Theme.led : Theme.panel;
+        animate background { duration: Theme.fast; }
+        Icon { kind: root.icon; color: root.ready || root.wanted ? Theme.bg : Theme.text; }
+    }
+    lines := VerticalLayout {
+        x: 76px;
+        width: root.width - 76px;
+        padding-top: 16px;
+        padding-bottom: 18px;
+        padding-right: 20px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 30px;
+            Label { text: root.title; font-size: 16px; font-weight: 600; horizontal-stretch: 1; }
+            if root.ready: Label { text: "Ready"; color: Theme.led; }
+            if !root.ready: Toggle { text: ""; accessible-label: root.title; on: root.wanted; toggled(v) => { root.choose(v); } }
+        }
+        Muted { text: root.about; font-size: 14px; }
+    }
+}
+
+// Moves back and forth while something is going on.
+component Working inherits Rectangle {
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.bg;
+    clip: true;
+    Rectangle {
+        x: Theme.still ? 0px : (parent.width + self.width) * mod(animation-tick(), 1800ms) / 1800ms - self.width;
+        width: Theme.still ? parent.width : 180px;
+        height: 100%;
+        border-radius: 4px;
+        background: Theme.led;
+    }
+}
+
+component SetupSheet inherits Sheet {
+    name: "setup";
+    title: "Sound setup";
+    panel-width: 720px;
+    if App.setup-step < 3: HorizontalLayout {
+        height: 30px;
+        spacing: 10px;
+        for step[i] in ["Listen with", "Microphone", "Extras"]: VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: i <= App.setup-step ? Theme.led : Theme.track;
+                animate background { duration: Theme.slow / 2; }
+            }
+            Label { text: step; font-size: 13px; color: i == App.setup-step ? Theme.text : Theme.muted; }
+        }
+    }
+    Text {
+        text: App.setup-step == 0 ? "What do you listen with?"
+            : App.setup-step == 1 ? "Which microphone do you use?"
+            : App.setup-step == 2 ? "What should OpenHeadset add?"
+            : App.setup-busy ? "Setting up your sound" : App.setup-failed ? "Not finished yet" : "Your sound is ready";
+        color: Theme.text;
+        font-size: 28px;
+        font-weight: 300;
+    }
+    if App.setup-step == 0: Muted {
+        text: App.into-cable ? "Right now Windows plays into the virtual cable, so you may hear nothing. Choose what you use, and the equalizer works on it."
+            : "Windows plays through the one you choose, and the equalizer works on it.";
+        color: App.into-cable ? Theme.warn : Theme.muted;
+    }
+    if App.setup-step == 0: Devices { model: App.sound-outputs; chosen(i) => { App.use-output(i); } }
+    if App.setup-step == 0 && App.sound-outputs.length == 0: Muted { text: "Windows shows no sound output. Plug in your headset or speakers, and they appear here."; }
+    if App.setup-step == 1: Muted {
+        text: App.from-cable ? "Right now Windows listens to the virtual cable, so nobody hears you. Choose the microphone you speak into."
+            : "Games and chat apps hear you through it.";
+        color: App.from-cable ? Theme.warn : Theme.muted;
+    }
+    if App.setup-step == 1: Devices { model: App.sound-inputs; chosen(i) => { App.use-input(i); } }
+    if App.setup-step == 1 && App.sound-inputs.length == 0: Muted { text: "Windows shows no microphone. Plug one in and it appears here, or go on without one."; }
+    if App.setup-step == 2: Extra {
+        icon: "equalizer";
+        title: "Equalizer for " + App.output-name;
+        about: App.has-eq ? "Your " + App.headset + " does not need this: its equalizer runs inside the headset. Uses the free Equalizer APO."
+            : "Shapes everything you hear, in every app. Uses the free Equalizer APO. Some copy-protected videos may not play with it.";
+        ready: App.equalizer-here;
+        wanted: App.want-apo;
+        choose(v) => { App.set-want-apo(v); }
+    }
+    if App.setup-step == 2: Extra {
+        icon: "voice";
+        title: App.mic-name == "" ? "Voice changer" : "Voice changer in " + App.mic-name;
+        about: "Changes your voice and removes noise inside the microphone itself, so there is nothing to switch in your games and chat apps. Uses Equalizer APO too.";
+        ready: App.voice-here;
+        wanted: App.want-voice;
+        choose(v) => { App.set-want-voice(v); }
+    }
+    if App.setup-step == 3 && App.setup-busy: Working { }
+    if App.setup-step == 3: Text {
+        text: App.setup-note;
+        color: Theme.text;
+        font-size: 16px;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        height: 36px;
+        spacing: 8px;
+        if App.setup-step == 1 || App.setup-step == 2: Pill { text: "Back"; clicked => { App.setup-step -= 1; } }
+        if App.setup-step == 2: Pill { text: "About Equalizer APO"; clicked => { App.open-link("https://sourceforge.net/projects/equalizerapo/"); } }
+        if App.setup-step == 3 && !App.setup-busy && App.has-apo && (App.setup-failed || App.equalizer-here || App.voice-here): Pill { text: App.setup-failed ? "Equalizer APO's own window" : "I hear no difference"; clicked => { App.choose-device(); } }
+        Rectangle { horizontal-stretch: 1; }
+        if App.setup-step < 2: Pill { text: "Next"; strong: true; clicked => { App.setup-step += 1; } }
+        if App.setup-step == 2: Pill { text: "Finish"; strong: true; clicked => { App.run-setup(); } }
+        if App.setup-step == 3 && App.setup-failed && !App.setup-busy: Pill { text: "Back to setup"; on: true; clicked => { App.setup-step = 2; } }
+        if App.setup-step == 3 && !App.setup-failed && !App.setup-busy: Pill { text: "Done"; strong: true; clicked => { App.sheet = ""; } }
+    }
+}
+
+component DockItem inherits Rectangle {
+    in property <string> text;
+    in property <string> page;
+    width: 112px;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-action-default => { App.page = root.page; }
+    Label {
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        text: root.text;
+        color: App.page == root.page ? Theme.bg : Theme.text;
+        font-weight: App.page == root.page ? 600 : 400;
+        animate color { duration: Theme.fast; }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { App.page = root.page; } }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                App.page = root.page;
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Rectangle {
+        width: 104px;
+        height: 32px;
+        border-radius: 16px;
+        border-width: keys.has-focus ? 2px : 0px;
+        border-color: App.page == root.page ? Theme.bg : Theme.text;
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "OpenHeadset";
+    icon: @image-url("../assets/icon.png");
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 15px;
+    min-width: 720px;
+    min-height: 454px;
+    preferred-width: 1080px;
+    preferred-height: 680px;
+
+    property <string> page: App.page;
+    property <bool> scene: page == "eq" || page == "voice" || page == "light" || page == "device";
+    property <int> dock-at: page == "eq" ? 0 : page == "voice" ? 1 : page == "device" ? 2 : 3;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    stage := Rectangle {
+        property <float> fit: min(root.width / 1080px, root.height / 680px);
+        x: (root.width - 1080px) / 2;
+        y: (root.height - 680px) / 2;
+        width: 1080px;
+        height: 680px;
+        transform-scale: fit;
+        transform-origin: { x: 540px, y: 340px };
+
+        Rectangle {
+            property <length> size: page == "light" ? 1300px : 940px;
+            x: (page == "device" ? 310px : 540px) - self.width / 2;
+            y: 300px - self.height / 2;
+            width: size;
+            height: size;
+            opacity: App.glow * (root.scene ? 0.42 : 0.16);
+            background: @radial-gradient(circle, Theme.led 0%, Theme.led.with-alpha(0.45) 22%, Theme.led.with-alpha(0.12) 46%, Theme.led.with-alpha(0) 68%);
+            animate x, size { duration: Theme.slow; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        HeadsetShape {
+            property <length> cx: page == "device" ? 310px : 540px;
+            property <length> cy: page == "light" ? 262px : page == "voice" ? 280px : page == "device" ? 300px : 296px;
+            x: cx - 210px;
+            y: cy - 210px;
+            transform-scale: page == "light" ? 1.08 : page == "voice" ? 0.86 : page == "device" ? 1.12 : root.scene ? 1 : 0.9;
+            opacity: page == "eq" ? 0.62 : root.scene ? 1 : 0.1;
+            lit: App.has-light;
+            glow: App.glow;
+            animate cx, cy, transform-scale { duration: Theme.slow; easing: cubic-bezier(0.2, 0.9, 0.25, 1.12); }
+            animate opacity { duration: Theme.slow / 1.6; }
+        }
+        Rectangle {
+            width: 1080px;
+            height: 680px;
+            opacity: page == "eq" || page == "voice" ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Theme.slow / 1.6; }
+            Path {
+                width: 1080px;
+                height: 680px;
+                viewbox-width: 1080;
+                viewbox-height: 680;
+                commands: App.area;
+                fill: Theme.led;
+                opacity: App.eq-on || page == "voice" ? 0.16 : 0.05;
+            }
+            Path {
+                width: 1080px;
+                height: 680px;
+                viewbox-width: 1080;
+                viewbox-height: 680;
+                commands: App.line;
+                stroke: App.eq-on || page == "voice" ? Theme.led : Theme.track;
+                stroke-width: 4px;
+                stroke-line-cap: round;
+                fill: transparent;
+            }
+        }
+
+        EqPage { }
+        VoicePage { }
+        LightPage { }
+        DevicePage { }
+        SettingsPage { }
+
+        // Top bar
+        HorizontalLayout {
+            x: 30px;
+            y: 12px;
+            width: 1020px;
+            height: 36px;
+            spacing: 8px;
+            Label { text: "Profile"; color: Theme.muted; }
+            Pill {
+                text: App.profile;
+                limit: 240px;
+                clicked => { App.sheet = "profiles"; }
+            }
+            Label { text: "Saved"; color: Theme.muted; opacity: App.saved ? 1 : 0; animate opacity { duration: App.saved ? 100ms : 500ms; } }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 24px;
+                Icon { kind: App.output-kind; color: App.into-cable ? Theme.warn : Theme.muted; }
+            }
+            Pill { text: App.output-name; limit: 250px; clicked => { App.sheet = "sound"; } }
+            if App.connected: Label { text: App.headset; overflow: elide; }
+            if App.connected: Label { text: App.short-battery; color: Theme.muted; }
+            Rectangle { width: 10px; }
+            Pill { text: "Settings"; on: page == "settings"; clicked => { App.page = page == "settings" ? "eq" : "settings"; } }
+        }
+
+        // Dock
+        Rectangle {
+            y: 616px;
+            width: (App.has-light ? 4 : 3) * 112px + 10px;
+            height: 46px;
+            border-radius: 23px;
+            background: Theme.panel;
+            animate width { duration: Theme.slow / 2; easing: ease-out; }
+            Rectangle {
+                x: 5px + dock-at * 112px;
+                y: 5px;
+                width: 112px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.led;
+                opacity: page == "settings" ? 0 : 1;
+                animate x { duration: Theme.slow * 0.56; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+                animate opacity { duration: Theme.fast; }
+            }
+            HorizontalLayout {
+                x: 5px;
+                width: (App.has-light ? 4 : 3) * 112px;
+                DockItem { text: "Equalizer"; page: "eq"; }
+                DockItem { text: "Voice"; page: "voice"; }
+                DockItem { text: "Headset"; page: "device"; }
+                if App.has-light: DockItem { text: "Lighting"; page: "light"; }
+            }
+        }
+
+        ProfilesSheet { }
+        EqSheet { }
+        FoundSheet { }
+        SoundSheet { }
+        SetupSheet { }
+
+        // Messages
+        Rectangle {
+            // Never over what it may be about: the note above the curve, a sheet, the settings.
+            property <length> place: App.sheet != "" ? 10px : page == "settings" ? 556px : page == "eq" ? 144px : 104px;
+            y: place - (App.message == "" ? 20px : 0px);
+            width: min(note.preferred-width + 100px, 900px);
+            height: 48px;
+            border-radius: 24px;
+            background: Theme.text;
+            opacity: App.message == "" ? 0 : 1;
+            visible: self.opacity > 0.01;
+            animate y { duration: Theme.slow / 2; easing: cubic-bezier(0.2, 0.9, 0.25, 1.12); }
+            animate opacity { duration: Theme.fast; }
+            note := Label { x: 24px; width: parent.width - 48px; height: 100%; text: App.message; color: Theme.bg; overflow: elide; horizontal-alignment: center; }
+            TouchArea { clicked => { App.close-message(); } }
+        }
+    }
+}

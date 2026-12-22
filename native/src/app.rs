@@ -1,0 +1,2071 @@
+//! Connects the window, the tray, the headset worker, the voice changer and the settings file.
+use crate::{App, Choice, Dot, FoundEq, MainWindow, Node, SoundDevice, Theme};
+use openheadset::{
+    apo::{self, ApoError},
+    autoeq::{self, Entry},
+    engine::{self, Engine},
+    eq,
+    hid::{Caps, Sidetone, Status},
+    model::*,
+    setup::{self, Installed, Wanted},
+    sound::{self, Device, Kind, Meter, Sound},
+    stage::{self, Pace, Scene, Target},
+    store::{Loaded, Store},
+    tray::{self, Action, Tray},
+    voice::{self, Monitor},
+    win,
+};
+use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    sync::mpsc::{Sender, channel},
+    thread,
+    time::{Duration, Instant},
+};
+
+const FRAME: Duration = Duration::from_millis(16);
+/// For a light that breathes while nothing else moves.
+const SLOW_FRAME: Duration = Duration::from_millis(33);
+/// The window is open but nothing moves.
+const REST: Duration = Duration::from_millis(100);
+const IDLE: Duration = Duration::from_millis(250);
+const NO_HEADSET: &str = "none";
+const CUSTOM: &str = "Custom";
+const COLOURS: [(&str, [u8; 3]); 8] = [
+    ("Amber", [0xff, 0xb0, 0x2e]),
+    ("Red", [0xff, 0x4d, 0x4d]),
+    ("Pink", [0xff, 0x7a, 0xc2]),
+    ("Violet", [0xa8, 0x8b, 0xff]),
+    ("Blue", [0x4a, 0xa8, 0xff]),
+    ("Cyan", [0x35, 0xdb, 0xe0]),
+    ("Green", [0x53, 0xdd, 0x86]),
+    ("White", [0xf4, 0xf7, 0xf8]),
+];
+const EFFECTS: [(&str, Effect); 4] =
+    [("Solid", Effect::Solid), ("Breathing", Effect::Breathing), ("Colour cycle", Effect::Cycle), ("Off", Effect::Off)];
+const AUTO_OFF: [(&str, u16); 4] = [("10 min", 10), ("20 min", 20), ("30 min", 30), ("Never", 0)];
+const HEAR_RETRY: Duration = Duration::from_secs(3);
+/// Enough to see that a search needs another word.
+const MOST_HITS: usize = 60;
+/// How often Windows' sound devices are looked at.
+const SOUND_EVERY: Duration = Duration::from_secs(2);
+const SOUND_FULL: Duration = Duration::from_secs(30);
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Work with the app's state. Only for the window's thread.
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|s| s.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// The same from any thread, a moment later.
+fn post(f: impl FnOnce(&mut State) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with(f);
+    });
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    band: usize,
+    x: f32,
+    y: f32,
+    freq: f32,
+    gain: f32,
+}
+
+/// The lists shown in the window. Rows that did not change are left alone, so nothing flickers.
+#[derive(Default)]
+struct Lists {
+    nodes: Rc<VecModel<Node>>,
+    presets: Rc<VecModel<Choice>>,
+    kinds: Rc<VecModel<Choice>>,
+    voices: Rc<VecModel<Choice>>,
+    found: Rc<VecModel<FoundEq>>,
+    dots: Rc<VecModel<Dot>>,
+    effects: Rc<VecModel<Choice>>,
+    auto_off: Rc<VecModel<Choice>>,
+    profiles: Rc<VecModel<Choice>>,
+    sound_outputs: Rc<VecModel<SoundDevice>>,
+    sound_inputs: Rc<VecModel<SoundDevice>>,
+}
+
+fn put<T: Clone + PartialEq + 'static>(list: &VecModel<T>, new: impl IntoIterator<Item = T>) {
+    let mut n = 0;
+    for v in new {
+        match list.row_data(n) {
+            Some(old) if old == v => {}
+            Some(_) => list.set_row_data(n, v),
+            None => list.push(v),
+        }
+        n += 1;
+    }
+    while list.row_count() > n {
+        list.remove(list.row_count() - 1);
+    }
+}
+
+fn choice(text: impl Into<SharedString>, on: bool) -> Choice {
+    Choice { text: text.into(), on }
+}
+
+/// What keeps the changed voice from reaching other programs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gap {
+    /// Not looked yet.
+    Unknown,
+    NoMicrophone,
+    /// Windows listens to a virtual cable.
+    Cable,
+    /// The voice changer is not in this microphone.
+    Setup,
+}
+
+/// An equalizer in the AutoEq database, with its curve once that is loaded.
+#[derive(Clone)]
+struct Found {
+    entry: Entry,
+    eq: Option<EqState>,
+    line: String,
+}
+
+impl Found {
+    fn new(entry: Entry) -> Found {
+        Found { entry, eq: None, line: String::new() }
+    }
+}
+
+/// All entries for a headset, and the curve of the best one if it was asked for.
+type Fitting = (Vec<Entry>, Result<Option<EqState>, String>);
+
+/// The list of equalizers to choose from.
+#[derive(Default)]
+struct Finder {
+    /// Those for the connected headset, and whether they were looked up.
+    own: Vec<Found>,
+    looked_up: bool,
+    /// The whole database, only while the list is open.
+    index: Vec<Entry>,
+    text: String,
+    hits: Vec<Found>,
+    error: Option<String>,
+    /// Being loaded because it was clicked.
+    clicked: Option<String>,
+    /// The last one taken from a search, and the name it got.
+    taken: Option<(String, String)>,
+}
+
+impl Finder {
+    fn searching(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+    fn shown(&self) -> &[Found] {
+        if self.searching() { &self.hits } else { &self.own }
+    }
+}
+
+struct State {
+    ui: MainWindow,
+    lists: Lists,
+    tray: Option<Tray>,
+    store: Store,
+    s: Settings,
+    engine: Engine,
+
+    key: String,
+    name: Option<String>,
+    caps: Caps,
+    status: Status,
+    /// What the headset had stored, shown until the user changes something.
+    current: DeviceSettings,
+
+    /// The user wants the changed voice. It works once there is no `voice_gap`.
+    voice_on: bool,
+    monitor: Option<Monitor>,
+    monitor_id: u32,
+    /// The own voice is played again if a device was not ready or went away.
+    hear_retry: Option<Instant>,
+    voice_error: Option<String>,
+    /// Equalizer APO still changes the voice although it was switched off.
+    voice_stuck: bool,
+    /// The user's own filters in Equalizer APO work on the microphone as well.
+    other_filters: bool,
+    /// For the microphone with this id.
+    meter: Option<(String, Option<Meter>)>,
+    windows: Option<Sound>,
+    noise: Option<Sender<()>>,
+
+    scene: Scene,
+    hover: Option<usize>,
+    selected: usize,
+    drag: Option<Drag>,
+    editing: bool,
+    /// The arrow keys are in use, so the chosen band is marked.
+    keyed: bool,
+
+    matching: bool,
+    match_after: Instant,
+    finder: Finder,
+
+    installed: Option<Installed>,
+    want_apo: Option<bool>,
+    want_voice: Option<bool>,
+    setup_busy: bool,
+    setup_note: String,
+    setup_failed: bool,
+
+    apo_text: Option<String>,
+    apo_error: Option<ApoError>,
+    /// Not before this moment: the headset should be found first.
+    apo_due: Option<Instant>,
+    apo_retry: Instant,
+
+    save_due: Option<Instant>,
+    save_failed: bool,
+    saved_until: Option<Instant>,
+    message_until: Option<Instant>,
+    hide_at: Option<Instant>,
+    sized: bool,
+    last_frame: Instant,
+    timer: Timer,
+}
+
+pub fn run(background: bool) -> Result<(), slint::PlatformError> {
+    if !win::single_instance(|| post(State::show)) {
+        return Ok(());
+    }
+    let (store, s, loaded) = Store::open(openheadset::store::default_dir());
+    let ui = MainWindow::new()?;
+    let engine = Engine::spawn(|e| post(move |s| s.on_headset(e)));
+    let tray = Tray::new(|a| post(move |s| s.on_tray(a)));
+    let now = Instant::now();
+    let mut state = State {
+        lists: Lists::default(),
+        tray: None,
+        store,
+        s,
+        engine,
+        key: NO_HEADSET.into(),
+        name: None,
+        caps: Caps::default(),
+        status: Status::default(),
+        current: DeviceSettings::default(),
+        voice_on: false,
+        monitor: None,
+        monitor_id: 0,
+        hear_retry: None,
+        voice_error: None,
+        voice_stuck: false,
+        other_filters: false,
+        meter: None,
+        windows: None,
+        noise: None,
+        scene: Scene::default(),
+        hover: None,
+        selected: 5,
+        drag: None,
+        editing: false,
+        keyed: false,
+        matching: false,
+        match_after: now,
+        finder: Finder::default(),
+        installed: None,
+        want_apo: None,
+        want_voice: None,
+        setup_busy: false,
+        setup_note: String::new(),
+        setup_failed: false,
+        apo_text: None,
+        apo_error: None,
+        apo_due: Some(now + Duration::from_secs(3)),
+        apo_retry: now,
+        save_due: None,
+        save_failed: false,
+        saved_until: None,
+        message_until: None,
+        hide_at: None,
+        sized: false,
+        last_frame: now,
+        timer: Timer::default(),
+        ui,
+    };
+    // Without a tray icon a hidden window could never be found again.
+    let show = !background || tray.is_err();
+    match tray {
+        Ok(t) => state.tray = Some(t),
+        Err(e) => state.say(format!("The icon next to the clock could not be created: {e}")),
+    }
+    state.connect();
+    match loaded {
+        Loaded::Fine => {}
+        Loaded::Damaged => state.say("The settings file was damaged. A copy was kept and the defaults are in use."),
+        Loaded::Locked => {
+            state.say("Another program is using the settings file. Nothing is saved until you quit and open OpenHeadset again.")
+        }
+    }
+    // After Locked the settings in use are not the user's, so autostart stays as it is.
+    if loaded != Loaded::Locked
+        && let Err(e) = win::set_autostart(state.s.prefs.start_with_windows)
+    {
+        state.say(format!("Start with Windows could not be set: {e}"));
+    }
+    state.s.link_profile();
+    state.keep_profile(true);
+    thread::spawn(|| {
+        let mut watch = None;
+        let mut seen = vec![];
+        let mut full = Instant::now();
+        loop {
+            if watch.is_none() {
+                watch = sound::Watch::new();
+            }
+            let look = watch.as_ref().map(sound::Watch::look).unwrap_or_default();
+            // Now and then all the same: another program may have switched the equalizer on.
+            if look != seen || full <= Instant::now() {
+                seen = look;
+                full = Instant::now() + SOUND_FULL;
+                let now = sound::read();
+                post(|s| s.on_sound(now));
+            }
+            if engine::demo() {
+                return;
+            }
+            thread::sleep(SOUND_EVERY);
+        }
+    });
+    state.voice_on = state.s.voice.autostart;
+    state.check_installed();
+    state.sync();
+    if show {
+        state.show();
+    }
+    state.set_timer(if show { FRAME } else { IDLE });
+    STATE.with(|s| *s.borrow_mut() = Some(state));
+    win::at_session_end(|| {
+        with(|s| {
+            s.leave();
+            s.sync();
+        });
+    });
+    let result = slint::run_event_loop_until_quit();
+    // Dropped here so the tray icon ends before the process does.
+    let state = STATE.with(|s| s.borrow_mut().take());
+    if let Some(mut s) = state {
+        s.leave();
+    }
+    result
+}
+
+impl State {
+    fn ui(&self) -> App<'_> {
+        App::get(&self.ui)
+    }
+
+    /// The last things to do, before the program or Windows ends.
+    fn leave(&mut self) {
+        self.save_now();
+        // Nobody should talk with a changed voice and not see why.
+        if std::mem::take(&mut self.voice_on) {
+            for _ in 0..10 {
+                self.write_apo(true);
+                if !self.voice_stuck {
+                    break;
+                }
+                // Another program is just reading the file.
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    fn set_timer(&mut self, every: Duration) {
+        if self.timer.running() && self.timer.interval() == every {
+            return;
+        }
+        self.timer.start(TimerMode::Repeated, every, || {
+            with(State::tick);
+        });
+    }
+
+    // ---------- Window ----------
+
+    fn show(&mut self) {
+        self.hide_at = None;
+        let w = self.ui.window();
+        if !w.is_visible() {
+            // Only at first; later the user may have chosen a size.
+            if !std::mem::replace(&mut self.sized, true)
+                && let Some((width, height)) = win::work_area()
+            {
+                let fit = (width * 0.96 / 1080.).min((height - 40.) * 0.96 / 680.).min(1.);
+                w.set_size(slint::LogicalSize::new(1080. * fit, 680. * fit));
+            }
+            if let Err(e) = self.ui.show() {
+                eprintln!("{e}");
+            }
+            self.last_frame = Instant::now();
+            self.set_timer(FRAME);
+        }
+        // The native window exists only after the event loop has run once.
+        Timer::single_shot(Duration::from_millis(1), || {
+            with(|s| {
+                let h = s.ui.window().window_handle();
+                win::tint(&h);
+                win::to_front(&h);
+            });
+        });
+        self.apo_retry = Instant::now();
+        self.offer_setup();
+    }
+
+    fn hide(&mut self) {
+        self.hide_at = None;
+        self.noise = None;
+        self.ui().set_sheet("".into());
+        self.sync();
+        let _ = self.ui.hide();
+        self.set_timer(IDLE);
+    }
+
+    fn close_requested(&mut self) {
+        if self.s.prefs.tray_tip_shown || self.tray.is_none() {
+            return self.hide();
+        }
+        self.s.prefs.tray_tip_shown = true;
+        self.dirty();
+        self.say("OpenHeadset keeps running next to the clock. Open it again from its icon there.");
+        self.hide_at = Some(Instant::now() + Duration::from_millis(3500));
+    }
+
+    fn say(&mut self, text: impl Into<SharedString>) {
+        self.ui().set_message(text.into());
+        self.message_until = Some(Instant::now() + Duration::from_secs(7));
+    }
+
+    fn on_tray(&mut self, a: Action) {
+        if let Some(t) = &mut self.tray {
+            t.refresh();
+        }
+        match a {
+            Action::Open => self.show(),
+            Action::ToggleEq => {
+                let on = !self.eq().on;
+                self.edit_eq(|e| e.on = on);
+            }
+            Action::Profile(name) => self.use_profile(&name),
+            Action::UseDevice(id) => self.use_device(id),
+            Action::Quit => {
+                let _ = slint::quit_event_loop();
+            }
+        }
+        self.sync();
+    }
+
+    // ---------- Saving ----------
+
+    fn dirty(&mut self) {
+        self.save_due = Some(Instant::now() + Duration::from_millis(400));
+    }
+
+    fn save_now(&mut self) {
+        if self.save_due.take().is_none() {
+            return;
+        }
+        match self.store.save(&self.s) {
+            Ok(()) => {
+                self.save_failed = false;
+                self.ui().set_saved(true);
+                self.saved_until = Some(Instant::now() + Duration::from_millis(1400));
+            }
+            Err(e) => {
+                self.save_due = Some(Instant::now() + Duration::from_secs(5));
+                if !std::mem::replace(&mut self.save_failed, true) {
+                    self.say(format!("Your settings could not be saved: {e}"));
+                }
+            }
+        }
+    }
+
+    // ---------- Headset ----------
+
+    fn on_headset(&mut self, e: engine::Event) {
+        match e {
+            engine::Event::Connected { key, name, caps } => {
+                self.key = key;
+                self.name = Some(name);
+                self.forget_found();
+                self.caps = caps;
+                self.status = Status::default();
+                self.current = DeviceSettings::default();
+                self.keep_profile(false);
+                self.send();
+                self.apo_due.get_or_insert(Instant::now());
+            }
+            engine::Event::Status { status, caps, current } => {
+                self.status = status;
+                self.caps = caps;
+                if let Some(c) = current {
+                    self.current = *c;
+                    if self.device().eq.is_none() {
+                        self.keep_profile(true);
+                        self.send();
+                    }
+                }
+                self.apo_due.get_or_insert(Instant::now());
+            }
+            engine::Event::Disconnected => {
+                self.key = NO_HEADSET.into();
+                self.name = None;
+                self.forget_found();
+                self.caps = Caps::default();
+                self.status = Status::default();
+                self.current = DeviceSettings::default();
+                self.keep_profile(true);
+                self.apo_due.get_or_insert(Instant::now());
+            }
+            engine::Event::Error(e) => self.say(e),
+        }
+        self.sync();
+    }
+
+    fn device(&self) -> DeviceSettings {
+        self.s.devices.get(&self.key).cloned().unwrap_or_default()
+    }
+
+    /// Send what is saved for this headset. The worker leaves out what it already has.
+    fn send(&self) {
+        self.engine.send(engine::Command::Apply(self.key.clone(), self.device()));
+    }
+
+    fn edit(&mut self, f: impl FnOnce(&mut DeviceSettings)) {
+        let before = self.device();
+        f(self.s.devices.entry(self.key.clone()).or_default());
+        if before.eq.is_none() && self.caps.eq && self.device().eq.is_some() && self.s.profile.is_some() {
+            // The headset still had its own curve, so this is not a change to the profile's.
+            self.leave_profile();
+        }
+        self.s.follow(&before, &self.key);
+        self.send();
+        self.dirty();
+        self.sync();
+    }
+
+    fn home(&self) -> Output {
+        if self.caps.eq { Output::Headset } else { Output::System }
+    }
+
+    fn eq(&self) -> EqState {
+        let saved = |key: &str| self.s.devices.get(key).and_then(|d| d.eq.clone());
+        let mut e = saved(&self.key)
+            .or_else(|| self.current.eq.clone())
+            // A headset without its own equalizer goes on with the system-wide one in use.
+            .or_else(|| if self.caps.eq { None } else { saved(NO_HEADSET) })
+            .unwrap_or_else(|| EqState { output: self.home(), ..EqState::default() });
+        if !self.caps.eq {
+            e.output = Output::System;
+        }
+        e
+    }
+
+    fn light(&self) -> Light {
+        self.device().light.unwrap_or_default()
+    }
+
+    fn edit_eq(&mut self, f: impl FnOnce(&mut EqState)) {
+        let mut e = self.eq();
+        f(&mut e);
+        e.sanitize();
+        // What is still being loaded would replace this.
+        self.finder.clicked = None;
+        if self.voice_on {
+            self.voice_changed();
+        } else {
+            self.apo_due.get_or_insert(Instant::now() + Duration::from_millis(80));
+        }
+        self.edit(|d| d.eq = Some(e));
+    }
+
+    fn edit_band(&mut self, i: usize, f: impl FnOnce(&mut Band)) {
+        self.edit_eq(|e| {
+            f(&mut e.bands[i]);
+            e.preset = CUSTOM.into();
+        });
+    }
+
+    fn edit_light(&mut self, f: impl FnOnce(&mut Light)) {
+        let mut l = self.light();
+        f(&mut l);
+        self.edit(|d| d.light = Some(l));
+    }
+
+    // ---------- Equalizer ----------
+
+    /// The output in use, if the system-wide equalizer could work on it but is not switched on.
+    fn silent_output(&self) -> Option<&Device> {
+        self.listening().filter(|d| !d.equalizer && !d.is_cable())
+    }
+
+    /// Keep Equalizer APO in step: our curve, or flat while the headset does the work itself, and
+    /// the changed voice for the microphone.
+    fn write_apo(&mut self, again: bool) {
+        if self.store.locked() {
+            return;
+        }
+        let e = self.eq();
+        let system = e.output == Output::System;
+        let voice = self.voice_on && self.voice_gap().is_none();
+        let dir = apo::config_dir();
+        let exists = apo::our_file(&dir).exists();
+        let chosen = self.device().eq.is_some() || self.s.devices.get(NO_HEADSET).is_some_and(|d| d.eq.is_some());
+        if !exists && !(system && chosen) && !voice {
+            self.apo_error = None;
+            self.voice_stuck = false;
+            return;
+        }
+        let mut text = apo::for_playback(&apo::to_text(&if system { e } else { EqState { on: false, ..e } }));
+        if voice {
+            text += &apo::for_microphones(&self.s.voice);
+        }
+        if !again && self.apo_text.as_ref() == Some(&text) {
+            return;
+        }
+        let used = system || voice;
+        let written = apo::write(&dir, &text);
+        self.voice_stuck = !voice && written.is_err() && apo::changes_voice(&dir);
+        self.other_filters = voice && apo::others_on_microphone(&dir);
+        let result = written.and_then(|included| if included || !used { Ok(()) } else { apo::include(&dir) });
+        let result = result.and_then(|_| if system && self.silent_output().is_some() { Err(ApoError::NoDevice) } else { Ok(()) });
+        self.apo_error = result.err();
+        // After an error the next call tries again.
+        self.apo_text = self.apo_error.is_none().then_some(text);
+    }
+
+    fn system_fix(&mut self) {
+        match self.apo_error {
+            Some(ApoError::NotInstalled) => {
+                self.want_apo = Some(true);
+                self.open_setup(0);
+                self.sync();
+            }
+            Some(ApoError::NoDevice) => {
+                let on = self.silent_output().cloned();
+                self.install(Wanted { on, voice: None });
+            }
+            Some(ApoError::Denied) => {
+                self.run_setup(|| setup::allow().map(|_| "The system-wide equalizer is ready.".into()))
+            }
+            _ => {
+                self.write_apo(true);
+                self.sync();
+            }
+        }
+    }
+
+    fn nearest(&self, x: f32, y: f32) -> usize {
+        let e = self.eq();
+        if !self.editing && eq::is_graphic(&e) {
+            return ((x - 90.) / 100.).round().clamp(0., 9.) as usize;
+        }
+        let far = |i: &usize| {
+            let (nx, ny) = self.scene.node(*i);
+            (nx - x).powi(2) + (ny - y).powi(2) * 0.3
+        };
+        (0..10).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0)
+    }
+
+    fn press(&mut self, x: f32, y: f32) {
+        let i = self.nearest(x, y);
+        let b = self.eq().bands[i];
+        self.selected = i;
+        self.keyed = false;
+        self.drag = Some(Drag { band: i, x, y, freq: b.freq, gain: b.gain });
+        self.sync();
+    }
+
+    fn pull(&mut self, x: f32, y: f32) {
+        let Some(d) = self.drag else { return };
+        let b = self.eq().bands[d.band];
+        let step = self.gain_step();
+        let gain = ((d.gain + (d.y - y) / stage::SCALE) / step).round() * step;
+        let gain = if b.kind.has_gain() { gain.clamp(-MAX_GAIN, MAX_GAIN) } else { b.gain };
+        let mut freq = b.freq;
+        if self.editing && (x - d.x).abs() > 6. {
+            let f = stage::freq_at(stage::x_of(d.freq) + x - d.x).clamp(20., 20000.);
+            // Two or three digits are enough: 47, 250, 3400.
+            let unit = 10f32.powf(f.log10().floor() - 1.).max(1.);
+            freq = (f / unit).round() * unit;
+        }
+        if (gain, freq) != (b.gain, b.freq) {
+            self.edit_band(d.band, |b| (b.gain, b.freq) = (gain, freq));
+        }
+    }
+
+    /// Headsets store whole dB, so the points snap to what will really be heard.
+    fn gain_step(&self) -> f32 {
+        if self.eq().output == Output::Headset { 1. } else { 0.5 }
+    }
+
+    fn step_band(&mut self, side: i32, gain: f32) {
+        self.keyed = true;
+        self.selected = (self.selected as i32 + side).clamp(0, 9) as usize;
+        if gain != 0. {
+            let i = self.selected;
+            let step = self.gain_step();
+            return self.edit_band(i, |b| b.gain = ((b.gain + gain * step) / step).round() * step);
+        }
+        self.sync();
+    }
+
+    fn choose_preset(&mut self, i: usize) {
+        let mut all: Vec<EqState> = self.device().matched.into_iter().map(|m| m.eq).collect();
+        all.extend(BUILT_IN.iter().map(|(name, gains)| EqState::from_gains(name, gains)));
+        all.extend(self.s.presets.iter().map(|p| p.eq.clone()));
+        if i < all.len() {
+            self.use_eq(all.swap_remove(i));
+        }
+    }
+
+    /// Take over a curve but not where it runs.
+    fn use_eq(&mut self, new: EqState) {
+        self.edit_eq(|e| *e = EqState { output: e.output, on: true, ..new });
+    }
+
+    fn save_preset(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if name == CUSTOM || name == MATCHED || BUILT_IN.iter().any(|(n, _)| *n == name) {
+            return self.say(format!("“{name}” is a built-in name. Choose another one."));
+        }
+        let eq = EqState { preset: name.into(), ..self.eq() };
+        let done = match self.s.presets.iter_mut().find(|p| p.name == name) {
+            Some(p) => {
+                p.eq = eq;
+                "replaced"
+            }
+            None => {
+                self.s.presets.push(UserPreset { name: name.into(), eq });
+                "saved"
+            }
+        };
+        self.edit_eq(|e| e.preset = name.into());
+        self.say(format!("Preset “{name}” {done}"));
+    }
+
+    fn delete_preset(&mut self) {
+        let name = self.eq().preset;
+        self.s.presets.retain(|p| p.name != name);
+        self.edit_eq(|e| e.preset = CUSTOM.into());
+        self.say(format!("Preset “{name}” deleted"));
+    }
+
+    fn toggle_noise(&mut self) {
+        if self.noise.take().is_none() {
+            let (tx, rx) = channel::<()>();
+            self.noise = Some(tx);
+            thread::spawn(move || match voice::pink_noise() {
+                // Plays until the sender is dropped.
+                Ok(_sound) => drop(rx.recv()),
+                Err(e) => post(|s| {
+                    s.noise = None;
+                    s.say(e);
+                    s.sync();
+                }),
+            });
+        }
+        self.sync();
+    }
+
+    // ---------- Equalizer for this headset ----------
+
+    fn forget_found(&mut self) {
+        self.finder.own.clear();
+        self.finder.looked_up = false;
+        self.finder.clicked = None;
+    }
+
+    /// Look up all corrections for the connected headset. The first time it is seen, the best one
+    /// is used unless the user already has a sound of their own.
+    fn match_headset(&mut self) {
+        let wanted = self.status.online
+            && !self.store.locked()
+            && self.key != NO_HEADSET
+            && !self.matching
+            && self.match_after <= Instant::now()
+            && !self.finder.looked_up;
+        let Some(name) = self.name.clone().filter(|_| wanted) else { return };
+        self.matching = true;
+        let (key, dir) = (self.key.clone(), self.store.dir().to_path_buf());
+        // Some Logitech headsets report only their model.
+        let bare = key.starts_with("logitech") && !name.starts_with("Logitech");
+        let name = if bare { format!("Logitech {name}") } else { name };
+        let known = self.device().matched.is_some();
+        thread::spawn(move || {
+            let found = autoeq::index(&dir).map(|list| {
+                let found: Vec<Entry> = autoeq::all(&list, &name).into_iter().cloned().collect();
+                let best = found.first().filter(|_| !known).map(autoeq::load).transpose();
+                (found, best)
+            });
+            post(move |s| s.matched(key, found));
+        });
+    }
+
+    fn matched(&mut self, key: String, found: Result<Fitting, String>) {
+        self.matching = false;
+        // Another headset was connected meanwhile; that one is looked up next.
+        if key != self.key {
+            return;
+        }
+        // Usually no connection.
+        let later = Instant::now() + Duration::from_secs(300);
+        let Ok((found, best)) = found else {
+            self.match_after = later;
+            return self.sync();
+        };
+        // Without the curve of the best one the others can be chosen all the same.
+        self.finder.looked_up = best.is_ok();
+        if best.is_err() {
+            self.match_after = later;
+        }
+        if !self.finder.own.iter().map(|f| &f.entry).eq(&found) {
+            self.finder.own = found.into_iter().map(Found::new).collect();
+        }
+        if let (Ok(Some(best)), Some(first)) = (best, self.finder.own.first().map(|f| f.entry.clone())) {
+            let m = self.keep_match(&first, &best);
+            let free = if self.caps.eq {
+                // Not readable means not known, and then it is not overwritten.
+                self.current.eq.as_ref().is_some_and(flat)
+            } else {
+                self.s.devices.get(NO_HEADSET).and_then(|d| d.eq.as_ref()).is_none_or(flat)
+            };
+            let more = match self.finder.own.len() {
+                1 => String::new(),
+                n => format!(". There are {n} to choose from"),
+            };
+            if self.device().eq.is_none() && free {
+                self.use_eq(m);
+                self.say(format!("Equalizer matched to your {}{more}", self.name.as_deref().unwrap_or("headset")));
+            } else {
+                self.say(format!("“{MATCHED}” is now in the equalizer's presets{more}"));
+            }
+        }
+        if self.ui().get_sheet() == "found" {
+            self.load_curves();
+        }
+        self.sync();
+    }
+
+    /// A headset plays ten fixed bands, so show and keep exactly those.
+    fn shaped(&self, eq: &EqState) -> EqState {
+        let mut e = if self.caps.eq { autoeq::ten_bands(eq) } else { eq.clone() };
+        e.sanitize();
+        e
+    }
+
+    /// Make this the headset's own preset.
+    fn keep_match(&mut self, entry: &Entry, eq: &EqState) -> EqState {
+        let eq = EqState { preset: MATCHED.into(), ..self.shaped(eq) };
+        let m = Matched { eq: eq.clone(), source: entry.title() };
+        self.s.devices.entry(self.key.clone()).or_default().matched = Some(m);
+        self.dirty();
+        eq
+    }
+
+    fn open_found(&mut self) {
+        self.ui().set_sheet("found".into());
+        self.ui().set_message("".into());
+        self.finder.error = None;
+        self.match_after = Instant::now();
+        let dir = self.store.dir().to_path_buf();
+        thread::spawn(move || {
+            let index = autoeq::index(&dir);
+            post(move |s| {
+                match index {
+                    Ok(i) => s.finder.index = i,
+                    Err(e) => s.finder.error = Some(e),
+                }
+                let text = s.finder.text.clone();
+                s.search(text);
+            });
+        });
+        self.load_curves();
+        self.sync();
+    }
+
+    /// Small pictures of the curves for the connected headset.
+    fn load_curves(&self) {
+        let missing: Vec<Entry> = self.finder.own.iter().filter(|f| f.eq.is_none()).map(|f| f.entry.clone()).collect();
+        if missing.is_empty() {
+            return;
+        }
+        thread::spawn(move || {
+            for e in missing {
+                let Ok(eq) = autoeq::load(&e) else { continue };
+                post(move |s| {
+                    s.loaded(&e, &eq);
+                    s.sync();
+                });
+            }
+        });
+    }
+
+    fn loaded(&mut self, entry: &Entry, eq: &EqState) {
+        let eq = self.shaped(eq);
+        let line = small_curve(&eq);
+        for f in self.finder.own.iter_mut().chain(&mut self.finder.hits).filter(|f| f.entry == *entry) {
+            f.eq = Some(eq.clone());
+            f.line = line.clone();
+        }
+    }
+
+    fn search(&mut self, text: String) {
+        self.finder.hits = autoeq::search(&self.finder.index, &text, MOST_HITS).into_iter().cloned().map(Found::new).collect();
+        self.finder.text = text;
+        self.sync();
+    }
+
+    fn choose_found(&mut self, i: usize) {
+        let Some(f) = self.finder.shown().get(i).cloned() else { return };
+        let path = f.entry.path.clone();
+        if let Some(eq) = f.eq {
+            self.finder.clicked = None;
+            return self.use_found(&f.entry, &eq);
+        }
+        self.finder.clicked = Some(path.clone());
+        thread::spawn(move || {
+            let eq = autoeq::load(&f.entry);
+            post(move |s| {
+                // Another one may have been clicked since.
+                let still = s.finder.clicked.take_if(|c| *c == path).is_some();
+                match eq {
+                    Ok(eq) => {
+                        s.loaded(&f.entry, &eq);
+                        if still {
+                            s.use_found(&f.entry, &eq);
+                        }
+                    }
+                    Err(e) if still => s.say(e),
+                    Err(_) => {}
+                }
+                s.sync();
+            });
+        });
+        self.sync();
+    }
+
+    fn use_found(&mut self, entry: &Entry, eq: &EqState) {
+        let eq = if self.finder.own.iter().any(|f| f.entry == *entry) {
+            self.keep_match(entry, eq)
+        } else {
+            let name = self.free_name(&entry.name);
+            self.finder.taken = Some((entry.path.clone(), name.clone()));
+            EqState { preset: name, ..self.shaped(eq) }
+        };
+        self.use_eq(eq);
+    }
+
+    /// Not the name of a saved preset, which would look as if that one was in use.
+    fn free_name(&self, name: &str) -> String {
+        let used = |n: &str| {
+            n == MATCHED || BUILT_IN.iter().any(|(b, _)| *b == n) || self.s.presets.iter().any(|p| p.name == n)
+        };
+        let mut free = name.to_string();
+        let mut i = 2;
+        while used(&free) {
+            free = format!("{name} ({i})");
+            i += 1;
+        }
+        free
+    }
+
+    /// The line above the list.
+    fn found_note(&self) -> String {
+        let f = &self.finder;
+        let name = self.name.as_deref().unwrap_or_default();
+        match f.own.len() {
+            _ if f.searching() && !f.hits.is_empty() => match f.hits.len() {
+                1 => "1 equalizer found.".into(),
+                MOST_HITS => format!("The first {MOST_HITS} are shown. Type more to narrow them down."),
+                n => format!("{n} equalizers found."),
+            },
+            _ if f.searching() && f.error.is_some() => f.error.clone().unwrap_or_default(),
+            _ if f.searching() && f.index.is_empty() => "Loading the list…".into(),
+            _ if f.searching() => "Nothing found. Try fewer words, like “Cloud II”.".into(),
+            _ if self.name.is_none() => "Connect your headset and its equalizers appear here, or type its name.".into(),
+            0 if !f.looked_up && f.error.is_some() => f.error.clone().unwrap_or_default(),
+            0 if !f.looked_up && !self.status.online => format!("Switch your {name} on and its equalizers appear here."),
+            0 if !f.looked_up => format!("Looking for your {name}…"),
+            0 => format!("Nobody has measured the {name} yet. Type the name of a similar headset."),
+            1 => format!("One equalizer fits your {name}."),
+            n => format!("{n} equalizers fit your {name}. They sound a little different: try them and keep the one you like."),
+        }
+    }
+
+    // ---------- Installing helpers ----------
+
+    fn check_installed(&self) {
+        if engine::demo() && self.installed.is_some() {
+            return;
+        }
+        thread::spawn(|| {
+            let i = setup::installed();
+            post(move |s| {
+                if s.installed != Some(i) {
+                    s.installed = Some(i);
+                    s.apo_due.get_or_insert(Instant::now());
+                    s.hear(false);
+                }
+                s.offer_setup();
+                s.sync();
+            });
+        });
+    }
+
+    /// Once, the first time the window is seen and something is missing.
+    fn offer_setup(&mut self) {
+        let missing = self.installed.is_some_and(|i| !i.equalizer || !i.voice);
+        if missing && !self.s.prefs.setup_shown && self.ui.window().is_visible() {
+            self.open_setup(0);
+        }
+    }
+
+    fn open_setup(&mut self, step: i32) {
+        self.s.prefs.setup_shown = true;
+        self.dirty();
+        self.ui().set_setup_step(if self.setup_busy { 3 } else { step });
+        self.ui().set_sheet("setup".into());
+        self.check_installed();
+    }
+
+    /// Equalizer APO is of no use to a headset with its own equalizer, unless the user says so.
+    fn wants_apo(&self) -> bool {
+        self.want_apo.unwrap_or(!self.caps.eq)
+    }
+
+    /// The microphone in use, unless it is only the end of a cable.
+    fn microphone(&self) -> Option<&Device> {
+        self.windows.as_ref()?.speaking().filter(|d| !d.is_cable())
+    }
+
+    /// Offered if there is any microphone to put it in, unless the user says otherwise.
+    fn wants_voice(&self) -> bool {
+        self.want_voice.unwrap_or_else(|| self.windows.as_ref().is_some_and(|w| w.inputs.iter().any(|d| !d.is_cable())))
+    }
+
+    /// The last step of the setup.
+    fn finish_setup(&mut self) {
+        let on = self.listening().cloned().filter(|_| self.wants_apo());
+        if self.wants_apo() && on.as_ref().is_none_or(Device::is_cable) {
+            self.ui().set_setup_step(0);
+            return self.say("Choose what you listen with first, so the equalizer knows where to work.");
+        }
+        let voice = self.microphone().cloned().filter(|_| self.wants_voice());
+        if self.wants_voice() && voice.is_none() {
+            self.ui().set_setup_step(1);
+            return self.say("Choose your microphone first, so the voice changer knows where to work.");
+        }
+        let there = self.installed.unwrap_or_default();
+        self.install(Wanted {
+            on: on.filter(|d| !(d.equalizer && there.equalizer)),
+            voice: voice.filter(|d| !(d.equalizer && there.voice)),
+        });
+    }
+
+    fn run_setup(&mut self, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
+        if self.setup_busy {
+            // Show what is going on.
+            return self.open_setup(3);
+        }
+        self.setup_busy = true;
+        self.setup_failed = false;
+        self.setup_note = "Say yes when Windows asks for permission.".into();
+        self.open_setup(3);
+        thread::spawn(move || {
+            let result = if engine::demo() {
+                thread::sleep(Duration::from_secs(4));
+                if std::env::var_os("OPENHEADSET_DEMO_FAILS").is_some() {
+                    Err("This is how a problem is shown.".into())
+                } else {
+                    Ok("This is how the result is shown.".into())
+                }
+            } else {
+                job()
+            };
+            let now = sound::read();
+            post(move |s| {
+                s.setup_busy = false;
+                s.setup_failed = result.is_err();
+                let (Ok(note) | Err(note)) = result;
+                s.setup_note = note;
+                // The audio service may have been started again.
+                s.meter = None;
+                if !engine::demo() {
+                    s.on_sound(now);
+                } else if !s.setup_failed {
+                    s.installed = Some(Installed { equalizer: true, voice: true });
+                    let all = s.windows.iter_mut().flat_map(|w| w.outputs.iter_mut().chain(&mut w.inputs));
+                    all.for_each(|d| d.equalizer = true);
+                }
+                s.ui().set_setup_step(3);
+                s.ui().set_sheet("setup".into());
+                s.write_apo(true);
+                s.check_installed();
+                s.sync();
+            });
+        });
+        self.sync();
+    }
+
+    fn install(&mut self, wanted: Wanted) {
+        self.run_setup(move || {
+            setup::run(wanted, &|note| {
+                post(move |s| {
+                    s.setup_note = note;
+                    s.sync();
+                })
+            })
+        });
+    }
+
+    // ---------- Windows' sound devices ----------
+
+    fn listening(&self) -> Option<&Device> {
+        self.windows.as_ref()?.listening()
+    }
+
+    fn on_sound(&mut self, now: Option<Sound>) {
+        let Some(now) = now else { return };
+        if self.windows.as_ref() == Some(&now) {
+            return;
+        }
+        let changed = |f: fn(&Sound) -> &Option<String>| self.windows.as_ref().is_some_and(|w| f(w) != f(&now));
+        let (output, input) = (changed(|s| &s.output), changed(|s| &s.input));
+        self.windows = Some(now);
+        // Another device may not be set up yet.
+        self.apo_text = None;
+        self.apo_due.get_or_insert(Instant::now());
+        // Hearing yourself uses the devices that were Windows' choice when it started.
+        self.hear(output || input);
+        if output
+            && !self.setup_busy
+            && self.ui.window().is_visible()
+            && let Some(d) = self.listening()
+        {
+            self.say(format!("Now playing through {}", d.label()));
+        }
+        self.sync();
+    }
+
+    fn use_device(&mut self, id: String) {
+        let Some(w) = &self.windows else { return };
+        if Some(&id) == w.output.as_ref() || Some(&id) == w.input.as_ref() {
+            return;
+        }
+        if engine::demo() {
+            let mut now = w.clone();
+            let output = now.outputs.iter().any(|d| d.id == id);
+            *(if output { &mut now.output } else { &mut now.input }) = Some(id);
+            self.on_sound(Some(now));
+            return self.go_on_with_voice(!output);
+        }
+        let input = w.inputs.iter().any(|d| d.id == id);
+        self.switch_to(id, input);
+    }
+
+    fn switch_to(&self, id: String, input: bool) {
+        thread::spawn(move || {
+            let result = sound::use_device(&id);
+            let now = sound::read();
+            post(move |s| {
+                s.on_sound(now);
+                match result {
+                    Ok(()) => s.go_on_with_voice(input),
+                    Err(e) => s.say(e),
+                }
+            });
+        });
+    }
+
+    // ---------- Voice ----------
+
+    fn voice_gap(&self) -> Option<Gap> {
+        let (Some(w), Some(there)) = (&self.windows, self.installed) else { return Some(Gap::Unknown) };
+        match w.speaking() {
+            None => Some(Gap::NoMicrophone),
+            Some(m) if m.is_cable() => Some(Gap::Cable),
+            Some(m) if !(m.equalizer && there.equalizer && there.voice) => Some(Gap::Setup),
+            _ => None,
+        }
+    }
+
+    fn set_voice(&mut self, on: bool) {
+        self.voice_on = on;
+        if on {
+            self.fix_voice();
+        }
+        self.hear(false);
+        self.write_apo(false);
+        self.sync();
+    }
+
+    /// With the voice changer on, a microphone chosen in the window is set up for it at once.
+    fn go_on_with_voice(&mut self, input: bool) {
+        if input && self.voice_on && self.ui.window().is_visible() && self.voice_gap() == Some(Gap::Setup) {
+            self.fix_voice();
+        }
+    }
+
+    fn fix_voice(&mut self) {
+        if self.voice_stuck {
+            return self.system_fix();
+        }
+        match self.voice_gap() {
+            // What is missing is installed right away: that is what starting it means.
+            Some(Gap::Setup) => {
+                let voice = self.microphone().cloned();
+                self.install(Wanted { on: None, voice });
+            }
+            Some(Gap::Cable) => self.ui().set_sheet("sound".into()),
+            None if matches!(self.apo_error, Some(ApoError::Denied)) => self.system_fix(),
+            None if self.other_for_calls().is_some() => {
+                let Some(id) = self.windows.as_ref().and_then(|w| w.input.clone()) else { return };
+                self.switch_to(id, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Play the user's own voice while that is wanted.
+    fn hear(&mut self, again: bool) {
+        self.voice_error = None;
+        self.hear_retry = None;
+        // A test must not listen to the real microphone.
+        if !self.voice_on || !self.s.voice.monitor || self.voice_gap().is_some() || engine::demo() {
+            self.monitor = None;
+            return;
+        }
+        if self.monitor.is_some() && !again {
+            return;
+        }
+        self.monitor_id += 1;
+        let id = self.monitor_id;
+        self.monitor = Some(Monitor::start(move |why| {
+            post(move |s| {
+                // A late word from one that was already replaced.
+                if s.monitor_id == id && s.monitor.take().is_some() {
+                    s.voice_error = Some(why);
+                    s.hear_retry = Some(Instant::now() + HEAR_RETRY);
+                    s.sync();
+                }
+            })
+        }));
+    }
+
+    /// Equalizer APO starts the voice anew for every change of the voice or the equalizer, so wait
+    /// until a slider rests.
+    fn voice_changed(&mut self) {
+        if self.voice_on {
+            let soon = Instant::now() + Duration::from_millis(200);
+            self.apo_due = Some(self.apo_due.map_or(soon, |t| t.max(soon)));
+        }
+    }
+
+    fn edit_voice(&mut self, f: impl FnOnce(&mut VoiceSettings)) {
+        f(&mut self.s.voice);
+        self.s.follow(&self.device(), &self.key.clone());
+        self.voice_changed();
+        self.hear(false);
+        self.dirty();
+        self.sync();
+    }
+
+    /// The microphone Windows gives to call programs, if the changed voice is not in that one.
+    fn other_for_calls(&self) -> Option<&Device> {
+        self.windows.as_ref()?.calling().filter(|d| !d.equalizer)
+    }
+
+    fn voice_note(&self) -> String {
+        if self.voice_stuck {
+            let why = self.apo_error.as_ref().map(ToString::to_string).unwrap_or_default();
+            return format!("Your voice is still changed. {why}");
+        }
+        if !self.voice_on {
+            return "Change how you sound in games and chats, live.".into();
+        }
+        let name = self.microphone().map(Device::label).unwrap_or_default();
+        match self.voice_gap() {
+            Some(Gap::Unknown) => "Starting…".into(),
+            Some(Gap::NoMicrophone) => "Windows shows no microphone. Plug one in.".into(),
+            Some(Gap::Cable) => "Windows listens to the virtual cable, not to a microphone.".into(),
+            Some(Gap::Setup) if self.setup_busy => format!("Setting up {name}…"),
+            Some(Gap::Setup) => format!("The voice changer is not in {name} yet."),
+            None if self.store.locked() => {
+                "Your settings could not be read, so nothing is changed. Start OpenHeadset again.".into()
+            }
+            None => match (&self.apo_error, &self.voice_error) {
+                (Some(ApoError::Denied | ApoError::Other(_) | ApoError::NotInstalled), _) => {
+                    self.apo_error.as_ref().map(ToString::to_string).unwrap_or_default()
+                }
+                (_, Some(e)) => e.clone(),
+                _ if let Some(other) = self.other_for_calls() => {
+                    format!("Windows uses another microphone for calls: {}.", other.label())
+                }
+                _ if self.other_filters => {
+                    format!("On, through {name}. Your own Equalizer APO filters work on it as well.")
+                }
+                _ => format!("Every app hears your changed voice through {name}."),
+            },
+        }
+    }
+
+    fn voice_action(&self) -> &'static str {
+        match self.voice_gap() {
+            _ if self.setup_busy => "",
+            _ if self.voice_stuck => if self.apo_error == Some(ApoError::Denied) { "Allow" } else { "Try again" },
+            _ if !self.voice_on => "",
+            Some(Gap::Setup) => "Set it up",
+            Some(Gap::Cable) => "Choose microphone",
+            None if matches!(self.apo_error, Some(ApoError::Denied)) => "Allow",
+            None if self.other_for_calls().is_some() => "Use yours for calls",
+            _ => "",
+        }
+    }
+
+    /// How loud the changed voice is, while the Voice page shows it.
+    fn voice_level(&mut self, shown: bool) -> Option<f32> {
+        let id = self.windows.as_ref().and_then(|w| w.input.clone()).filter(|_| shown && self.voice_on);
+        let Some(id) = id else {
+            self.meter = None;
+            return self.voice_on.then_some(0.);
+        };
+        if self.meter.as_ref().is_none_or(|(of, _)| *of != id) {
+            let m = Meter::new(&id);
+            self.meter = Some((id, m));
+        }
+        Some(self.meter.as_ref().and_then(|(_, m)| m.as_ref()).map_or(0., Meter::level))
+    }
+
+    // ---------- Profiles ----------
+
+    /// Which profile applies when the app starts or a headset connects or leaves. The chosen one
+    /// goes along, but never replaces what was made for a headset alone, nor a headset's own
+    /// equalizer unless that is known to be flat. `reported` is false while the headset has not
+    /// told yet what it holds.
+    fn keep_profile(&mut self, reported: bool) {
+        let d = self.device();
+        if d.tuned() && d.profile.is_none() {
+            return self.leave_profile();
+        }
+        let exists = |n: &String| self.s.profiles.iter().any(|p| p.name == *n);
+        let Some(name) = self.s.profile.clone().or(d.profile).filter(exists) else {
+            return self.leave_profile();
+        };
+        if self.caps.eq && d.eq.is_none() {
+            match &self.current.eq {
+                None if !reported => return,
+                Some(e) if flat(e) => {}
+                own => {
+                    if own.is_some() {
+                        self.say("Your headset's own equalizer was kept. Choose a profile to replace it.");
+                    }
+                    return self.leave_profile();
+                }
+            }
+        }
+        if self.s.apply_profile(&name, &self.key.clone(), self.home()) {
+            self.voice_changed();
+            self.dirty();
+        }
+    }
+
+    fn leave_profile(&mut self) {
+        if self.s.profile.is_some() || self.device().profile.is_some() {
+            self.s.leave_profile(&self.key);
+            self.dirty();
+        }
+    }
+
+    fn use_profile(&mut self, name: &str) {
+        if !self.s.apply_profile(name, &self.key.clone(), self.home()) {
+            return;
+        }
+        self.voice_changed();
+        self.apo_due.get_or_insert(Instant::now());
+        self.send();
+        self.dirty();
+        self.sync();
+    }
+
+    fn save_profile(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let mut p = self.s.snapshot(name, &self.key);
+        p.eq = EqState { output: Output::System, ..self.eq() };
+        // Keep the lighting a profile has when it is saved with a headset without lights.
+        let old = self.s.profiles.iter().find(|x| x.name == name);
+        p.light = p.light.or(old.and_then(|o| o.light));
+        p.sidetone = p.sidetone.or(self.current.sidetone).or(old.and_then(|o| o.sidetone));
+        self.s.put_profile(p);
+        self.say(format!("Profile “{name}” saved"));
+        self.use_profile(name);
+    }
+
+    // ---------- Files ----------
+
+    /// Ask for a file on another thread; a dialog here would stop the animation.
+    fn pick(title: &str, save_as: Option<String>, kind: (&'static str, &'static str), then: impl FnOnce(&mut State, PathBuf) + Send + 'static) {
+        let d = rfd::FileDialog::new().set_title(title).add_filter(kind.0, &[kind.1]);
+        thread::spawn(move || {
+            let path = match save_as {
+                Some(name) => d.set_file_name(format!("{}.{}", file_name(&name), kind.1)).save_file(),
+                None => d.pick_file(),
+            };
+            if let Some(p) = path {
+                post(move |s| then(s, p));
+            }
+        });
+    }
+
+    fn import_eq(&mut self, path: PathBuf) {
+        let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match std::fs::read(&path).map(|b| apo::parse(&String::from_utf8_lossy(&b))) {
+            Ok(Some(e)) => {
+                let name = self.free_name(&name);
+                self.use_eq(EqState { preset: name.clone(), ..e });
+                self.say(format!("Now using {name}"));
+            }
+            Ok(None) => self.say("That file has no equalizer filters. Use an Equalizer APO or AutoEq text file."),
+            Err(e) => self.say(format!("The file could not be opened: {e}")),
+        }
+        self.sync();
+    }
+
+    fn import_profile(&mut self, path: PathBuf) {
+        let read = std::fs::read(&path).map_err(|e| e.to_string());
+        match read.and_then(|b| serde_json::from_slice::<Profile>(&b).map_err(|_| "it is not a profile".into())) {
+            Ok(mut p) if !p.name.trim().is_empty() => {
+                p.eq.output = Output::System;
+                // Never over one of the user's own.
+                let name = p.name.trim().to_string();
+                let taken = |n: &str| self.s.profiles.iter().any(|p| p.name == n);
+                p.name = match taken(&name) {
+                    true => (2..).map(|i| format!("{name} ({i})")).find(|n| !taken(n)).unwrap_or(name),
+                    false => name,
+                };
+                self.s.put_profile(p.clone());
+                self.s.sanitize();
+                self.use_profile(&p.name);
+                self.say(format!("Profile “{}” added", p.name));
+            }
+            Ok(_) => self.say("That file is not an OpenHeadset profile."),
+            Err(e) => self.say(format!("The profile could not be read: {e}")),
+        }
+    }
+
+    fn written(&mut self, path: PathBuf, text: String) {
+        match std::fs::write(&path, text) {
+            Ok(()) => self.say(format!("Saved to {}", path.display())),
+            Err(e) => self.say(format!("The file could not be saved: {e}")),
+        }
+    }
+
+    // ---------- Keeping the window up to date ----------
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let past = |t: &mut Option<Instant>| t.take_if(|t| *t <= now).is_some();
+        if past(&mut self.hide_at) {
+            return self.hide();
+        }
+        if self.save_due.is_some_and(|t| t <= now) {
+            self.save_now();
+        }
+        if past(&mut self.saved_until) {
+            self.ui().set_saved(false);
+        }
+        if !self.ui.window().is_visible() {
+            // A message waits until someone can read it.
+            self.message_until = self.message_until.map(|_| now + Duration::from_secs(7));
+        } else if past(&mut self.message_until) {
+            self.ui().set_message("".into());
+        }
+        if past(&mut self.hear_retry) {
+            self.hear(false);
+            self.sync();
+        }
+        if !self.finder.index.is_empty() && self.ui().get_sheet() != "found" {
+            self.finder.index = vec![];
+        }
+        self.match_headset();
+        let retry = self.apo_error.is_some() && self.apo_retry <= now;
+        if past(&mut self.apo_due) || retry {
+            self.apo_retry = now + Duration::from_secs(5);
+            let before = self.apo_error.take();
+            self.write_apo(false);
+            if self.apo_error != before {
+                self.sync();
+            }
+        }
+        if !self.ui.window().is_visible() || self.ui.window().is_minimized() {
+            self.last_frame = now;
+            return self.set_timer(IDLE);
+        }
+        let passed = now.duration_since(self.last_frame).as_secs_f32() * 60.;
+        let frames = (passed.round() as u32).clamp(1, 6);
+        self.last_frame = now;
+        let pace = self.animate(frames);
+        self.set_timer(match pace {
+            Pace::Fast => FRAME,
+            Pace::Slow => SLOW_FRAME,
+            Pace::Still => REST,
+        });
+    }
+
+    fn animate(&mut self, frames: u32) -> Pace {
+        let e = self.eq();
+        let page = self.ui().get_page();
+        let level = self.voice_level(page == "voice");
+        let voice = (page == "voice").then_some((self.s.voice.preset, level));
+        let t = Target { eq: &e, light: self.caps.light.then(|| self.light()), voice, still: self.s.prefs.reduce_motion };
+        let pace = self.scene.step(frames, &t);
+        let [r, g, b] = self.scene.colour();
+        Theme::get(&self.ui).set_led(slint::Color::from_rgb_u8(r, g, b));
+        let ui = self.ui();
+        ui.set_glow(self.scene.glow());
+        if page == "eq" || page == "voice" {
+            let (line, area) = self.scene.paths(&t);
+            if ui.get_line() != line.as_str() {
+                ui.set_line(line.into());
+                ui.set_area(area.into());
+            }
+        }
+        if page == "eq" {
+            self.show_nodes(&e);
+        }
+        pace
+    }
+
+    fn show_nodes(&self, e: &EqState) {
+        let active = self.drag.map(|d| d.band).or(self.hover).or((self.editing || self.keyed).then_some(self.selected));
+        // Bands of an imported curve can sit close together: show only labels that have room.
+        let mut order: Vec<usize> = (0..e.bands.len()).collect();
+        order.sort_by_key(|i| active != Some(*i));
+        let mut labels: Vec<f32> = vec![];
+        let mut room = [false; 10];
+        for i in order {
+            let x = stage::x_of(e.bands[i].freq);
+            if labels.iter().all(|l| (l - x).abs() > 38.) {
+                labels.push(x);
+                room[i] = true;
+            }
+        }
+        put(
+            &self.lists.nodes,
+            e.bands.iter().enumerate().map(|(i, b)| {
+                let (x, y) = self.scene.node(i);
+                Node {
+                    x,
+                    y: y.clamp(140., 500.),
+                    gain: if b.kind.has_gain() { signed(b.gain).into() } else { b.kind.label().into() },
+                    freq: if room[i] { hertz(b.freq).into() } else { SharedString::default() },
+                    on: b.on,
+                    active: active == Some(i),
+                }
+            }),
+        );
+    }
+
+    /// Show the current state everywhere. Unchanged values cost nothing.
+    fn sync(&mut self) {
+        if self.ui.window().is_visible() {
+            self.set_timer(FRAME);
+        }
+        let (e, d, light, l) = (self.eq(), self.device(), self.light(), &self.lists);
+        let ui = self.ui();
+
+        ui.set_connected(self.name.is_some());
+        ui.set_online(self.status.online);
+        ui.set_headset(self.name.as_deref().unwrap_or("No headset").into());
+        let battery = self.status.battery.map(|b| format!("{b}%"));
+        let state = match (&self.name, self.status.online) {
+            (None, _) => String::new(),
+            (_, false) => "off".into(),
+            _ if self.status.charging => battery.as_ref().map_or("charging".into(), |b| format!("{b}, charging")),
+            _ => battery.clone().unwrap_or_default(),
+        };
+        ui.set_short_battery(state.as_str().into());
+        ui.set_battery(battery.unwrap_or_else(|| "–".into()).into());
+        let unknown = self.caps == Caps::default();
+        ui.set_battery_note(
+            match (self.status.charging, self.status.battery, self.caps.battery, unknown) {
+                (true, ..) => "battery, charging now",
+                (_, Some(_), ..) => "battery left",
+                (_, None, true, _) => "The headset has not reported its battery yet.",
+                (.., true) => "This model has no controls here yet. The system-wide equalizer and the voice changer work with it.",
+                _ => "Connected.",
+            }
+            .into(),
+        );
+        ui.set_has_battery(self.caps.battery);
+        ui.set_has_light(self.caps.light);
+        ui.set_has_eq(self.caps.eq);
+        ui.set_has_auto_off(self.caps.auto_off);
+        ui.set_has_sidetone(self.caps.sidetone != Sidetone::None);
+        ui.set_sidetone_levels(self.caps.sidetone == Sidetone::Levels);
+        let sidetone = d.sidetone.or(self.current.sidetone);
+        ui.set_sidetone(sidetone.unwrap_or(0) as f32);
+        ui.set_sidetone_known(sidetone.is_some());
+        let off = d.auto_off.or(self.current.auto_off);
+        put(&l.auto_off, AUTO_OFF.map(|(n, m)| choice(n, off == Some(m))));
+        if !self.caps.light && ui.get_page() == "light" {
+            ui.set_page("eq".into());
+        }
+
+        ui.set_eq_on(e.on);
+        ui.set_in_headset(e.output == Output::Headset);
+        let names = d.matched.iter().map(|_| MATCHED).chain(BUILT_IN.iter().map(|p| p.0));
+        let names = names.chain(self.s.presets.iter().map(|p| p.name.as_str()));
+        put(&l.presets, names.map(|n| choice(n, n == e.preset)));
+        ui.set_preset(e.preset.as_str().into());
+        ui.set_own_preset(self.s.presets.iter().any(|p| p.name == e.preset));
+        let on = |f: &Found| match &d.matched {
+            Some(m) if e.preset == MATCHED => m.source == f.entry.title(),
+            _ => self.finder.taken.as_ref().is_some_and(|(path, name)| *path == f.entry.path && *name == e.preset),
+        };
+        let own = !self.finder.searching();
+        put(
+            &l.found,
+            self.finder.shown().iter().enumerate().map(|(i, f)| FoundEq {
+                name: f.entry.name.as_str().into(),
+                about: match () {
+                    _ if self.finder.clicked.as_ref() == Some(&f.entry.path) => "Loading…".into(),
+                    _ if own && i == 0 && self.finder.own.len() > 1 => format!("Recommended, measured {}", f.entry.source()),
+                    _ => format!("Measured {}", f.entry.source()),
+                }
+                .into(),
+                line: f.line.as_str().into(),
+                on: on(f),
+            }),
+        );
+        ui.set_found_note(self.found_note().into());
+        ui.set_found_count(self.finder.own.len() as i32);
+        ui.set_matched_source(d.matched.as_ref().map(|m| m.source.as_str()).unwrap_or_default().into());
+        ui.set_auto_preamp(e.auto_preamp);
+        ui.set_preamp(eq::preamp(&e));
+        ui.set_band_editing(self.editing);
+        let b = e.bands[self.selected];
+        put(
+            &l.kinds,
+            BandKind::ALL.map(|k| choice(k.label(), b.on && k == b.kind)).into_iter().chain([choice("Off", !b.on)]),
+        );
+        ui.set_band_freq(b.freq.to_string().into());
+        ui.set_band_q(b.q);
+        ui.set_noise(self.noise.is_some());
+        let listening = self.listening();
+        let into_cable = listening.is_some_and(Device::is_cable);
+        let error = self.apo_error.as_ref().filter(|_| e.output == Output::System);
+        ui.set_system_note(
+            match error {
+                _ if into_cable => "Windows plays into the virtual cable, so you may hear nothing.".into(),
+                Some(ApoError::NoDevice) if let Some(d) = listening => {
+                    format!("The equalizer is not switched on for {} yet.", d.label())
+                }
+                e => e.map(ToString::to_string).unwrap_or_default(),
+            }
+            .into(),
+        );
+        ui.set_system_action(
+            match error {
+                _ if into_cable => "Choose output",
+                Some(ApoError::NotInstalled) => "Set it up",
+                Some(ApoError::NoDevice) => "Switch it on",
+                Some(ApoError::Denied) => "Allow",
+                Some(ApoError::Other(_)) => "Try again",
+                None => "",
+            }
+            .into(),
+        );
+
+        // Until it is known, nothing is offered.
+        let there = self.installed.unwrap_or(Installed { equalizer: true, voice: true });
+        ui.set_has_apo(there.equalizer);
+        ui.set_want_apo(self.wants_apo());
+        ui.set_want_voice(self.wants_voice());
+        ui.set_setup_failed(self.setup_failed);
+        ui.set_equalizer_here(there.equalizer && listening.is_some_and(|d| d.equalizer));
+        ui.set_into_cable(into_cable);
+        let speaking = self.windows.as_ref().and_then(Sound::speaking);
+        ui.set_from_cable(speaking.is_some_and(Device::is_cable));
+        ui.set_mic_name(self.microphone().map(Device::label).unwrap_or_default().into());
+        ui.set_voice_here(there.equalizer && there.voice && self.microphone().is_some_and(|d| d.equalizer));
+        ui.set_output_name(listening.map_or("Sound devices".into(), |d| if into_cable { "Virtual cable".into() } else { d.label() }).into());
+        ui.set_output_kind(listening.map_or("speakers", |d| icon(d.kind)).into());
+        let none = Sound::default();
+        let w = self.windows.as_ref().unwrap_or(&none);
+        put(&l.sound_outputs, devices(&w.outputs, false).into_iter().map(|d| card(d, &w.output, "Equalizer on")));
+        put(&l.sound_inputs, devices(&w.inputs, true).into_iter().map(|d| card(d, &w.input, if there.voice { "Voice changer ready" } else { "" })));
+        ui.set_setup_busy(self.setup_busy);
+        ui.set_setup_note(self.setup_note.as_str().into());
+
+        let v = &self.s.voice;
+        put(&l.voices, VoicePreset::ALL.map(|p| choice(p.label(), p == v.preset)));
+        ui.set_voice_running(self.voice_on);
+        ui.set_voice_note(self.voice_note().into());
+        ui.set_voice_action(self.voice_action().into());
+        ui.set_pitch(v.pitch as f32);
+        ui.set_voice_level(v.level as f32);
+        ui.set_monitor(v.monitor);
+        ui.set_denoise(v.denoise);
+        ui.set_voice_autostart(v.autostart);
+
+        put(
+            &l.dots,
+            COLOURS.map(|(name, [r, g, b])| Dot {
+                color: slint::Color::from_rgb_u8(r, g, b),
+                name: name.into(),
+                on: light.color == [r, g, b],
+            }),
+        );
+        put(&l.effects, EFFECTS.map(|(n, f)| choice(n, f == light.effect)));
+        ui.set_hue(hue_of(light.color));
+        ui.set_brightness(light.brightness as f32);
+        ui.set_has_speed(matches!(light.effect, Effect::Breathing | Effect::Cycle));
+        ui.set_speed(speed_of(light.period_ms));
+
+        put(&l.profiles, self.s.profiles.iter().map(|p| choice(p.name.as_str(), self.s.profile.as_ref() == Some(&p.name))));
+        ui.set_profile(self.s.profile.as_deref().unwrap_or("Choose profile").into());
+
+        ui.set_autostart(self.s.prefs.start_with_windows);
+        ui.set_reduce_motion(self.s.prefs.reduce_motion);
+        Theme::get(&self.ui).set_still(self.s.prefs.reduce_motion);
+
+        let headset = match &self.name {
+            Some(n) if state.is_empty() => n.clone(),
+            Some(n) => format!("{n}: {state}"),
+            None => "No headset connected".into(),
+        };
+        let profiles = self.s.profiles.iter().map(|p| (p.name.clone(), self.s.profile.as_ref() == Some(&p.name))).collect();
+        if let Some(t) = &mut self.tray {
+            let list = |all: &[Device], input: bool, used: &Option<String>| {
+                let row = |d: &Device| (d.id.clone(), d.label(), used.as_ref() == Some(&d.id));
+                devices(all, input).into_iter().map(row).collect()
+            };
+            let w = self.windows.as_ref().unwrap_or(&none);
+            let (outputs, inputs) = (list(&w.outputs, false, &w.output), list(&w.inputs, true, &w.input));
+            t.update(tray::State { eq_on: e.on, profiles, outputs, inputs, headset });
+        }
+    }
+
+    /// Wire up every control once.
+    fn connect(&mut self) {
+        let l = &self.lists;
+        let ui = self.ui();
+        ui.set_version(env!("CARGO_PKG_VERSION").into());
+        ui.set_nodes(ModelRc::from(l.nodes.clone()));
+        ui.set_presets(ModelRc::from(l.presets.clone()));
+        ui.set_band_kinds(ModelRc::from(l.kinds.clone()));
+        ui.set_voices(ModelRc::from(l.voices.clone()));
+        ui.set_found(ModelRc::from(l.found.clone()));
+        ui.set_dots(ModelRc::from(l.dots.clone()));
+        ui.set_effects(ModelRc::from(l.effects.clone()));
+        ui.set_auto_off(ModelRc::from(l.auto_off.clone()));
+        ui.set_profiles(ModelRc::from(l.profiles.clone()));
+        ui.set_sound_outputs(ModelRc::from(l.sound_outputs.clone()));
+        ui.set_sound_inputs(ModelRc::from(l.sound_inputs.clone()));
+
+        // Later, not at once: hiding the window inside its own close event is not allowed to
+        // touch the state that shows it.
+        self.ui.window().on_close_requested(|| {
+            post(State::close_requested);
+            slint::CloseRequestResponse::KeepWindowShown
+        });
+
+        /// `on!(event(arguments) => |state| action)`
+        macro_rules! on {
+            ($name:ident($($arg:ident),*) => |$s:ident| $body:expr) => {
+                ui.$name(move |$($arg),*| {
+                    with(|$s| { $body; });
+                });
+            };
+        }
+        on!(on_close_message() => |s| { s.message_until = None; s.ui().set_message("".into()) });
+
+        on!(on_set_sidetone(v) => |s| s.edit(|d| d.sidetone = Some(v.round() as u8)));
+        on!(on_set_auto_off(i) => |s| s.edit(|d| d.auto_off = Some(AUTO_OFF[i as usize].1)));
+
+        on!(on_set_eq_on(v) => |s| s.edit_eq(|e| e.on = v));
+        on!(on_set_in_headset(v) => |s| s.edit_eq(|e| e.output = if v { Output::Headset } else { Output::System }));
+        on!(on_choose_preset(i) => |s| s.choose_preset(i as usize));
+        on!(on_save_preset(name) => |s| s.save_preset(&name));
+        on!(on_delete_preset() => |s| s.delete_preset());
+        on!(on_set_auto_preamp(v) => |s| s.edit_eq(|e| { e.preamp = eq::preamp(e); e.auto_preamp = v; }));
+        on!(on_set_preamp(v) => |s| s.edit_eq(|e| { e.preamp = v; e.auto_preamp = false; }));
+        on!(on_set_band_editing(v) => |s| { s.editing = v; s.sync() });
+        on!(on_set_band_kind(i) => |s| {
+            let b = s.selected;
+            s.edit_band(b, |b| match BandKind::ALL.get(i as usize) {
+                Some(&k) => (b.kind, b.on) = (k, true),
+                None => b.on = !b.on,
+            })
+        });
+        on!(on_set_band_freq(t) => |s| match t.trim().parse::<f32>() {
+            Ok(f) if f.is_finite() => { let b = s.selected; s.edit_band(b, |b| b.freq = f) }
+            _ => s.say("Type a frequency between 20 and 20000."),
+        });
+        on!(on_set_band_q(v) => |s| { let b = s.selected; s.edit_band(b, |b| b.q = v) });
+        on!(on_import_eq() => |_s| State::pick("Import equalizer", None, ("Equalizer text", "txt"), State::import_eq));
+        on!(on_export_eq() => |s| {
+            let e = s.eq();
+            let text = apo::to_text(&e);
+            State::pick("Export equalizer", Some(e.preset), ("Equalizer text", "txt"), |s, p| s.written(p, text))
+        });
+        on!(on_toggle_noise() => |s| s.toggle_noise());
+        on!(on_open_found() => |s| s.open_found());
+        on!(on_search_found(t) => |s| s.search(t.to_string()));
+        on!(on_choose_found(i) => |s| s.choose_found(i as usize));
+        on!(on_system_fix() => |s| if s.listening().is_some_and(Device::is_cable) {
+            s.ui().set_sheet("sound".into())
+        } else {
+            s.system_fix()
+        });
+        on!(on_use_output(i) => |s| {
+            let w = s.windows.as_ref();
+            let id = w.and_then(|w| devices(&w.outputs, false).get(i as usize).map(|d| d.id.clone()));
+            if let Some(id) = id { s.use_device(id) }
+        });
+        on!(on_use_input(i) => |s| {
+            let w = s.windows.as_ref();
+            let id = w.and_then(|w| devices(&w.inputs, true).get(i as usize).map(|d| d.id.clone()));
+            if let Some(id) = id { s.use_device(id) }
+        });
+        on!(on_eq_hover(x, y) => |s| {
+            let hover = (x >= 0.).then(|| s.nearest(x, y));
+            if hover != s.hover {
+                s.hover = hover;
+                s.show_nodes(&s.eq());
+            }
+        });
+        on!(on_eq_press(x, y) => |s| s.press(x, y));
+        on!(on_eq_drag(x, y) => |s| s.pull(x, y));
+        on!(on_eq_release() => |s| s.drag = None);
+        on!(on_eq_scroll(v) => |s| if s.editing && let Some(i) = s.hover {
+            s.selected = i;
+            s.edit_band(i, |b| b.q = (b.q * if v > 0. { 1.12 } else { 1. / 1.12 } * 100.).round() / 100.)
+        });
+        on!(on_eq_reset() => |s| { let i = s.selected; s.drag = None; s.edit_band(i, |b| b.gain = 0.) });
+        on!(on_eq_step(side, gain) => |s| s.step_band(side, gain));
+
+        on!(on_open_setup() => |s| s.open_setup(0));
+        on!(on_set_want_apo(v) => |s| { s.want_apo = Some(v); s.sync() });
+        on!(on_set_want_voice(v) => |s| { s.want_voice = Some(v); s.sync() });
+        on!(on_run_setup() => |s| s.finish_setup());
+        on!(on_choose_device() => |s| s.run_setup(setup::choose_device));
+        on!(on_open_link(page) => |_s| win::open(page.as_str()));
+
+        on!(on_choose_voice(i) => |s| s.edit_voice(|v| {
+            v.preset = VoicePreset::ALL[i as usize];
+            v.pitch = v.preset.pitch();
+        }));
+        on!(on_toggle_voice() => |s| s.set_voice(!s.voice_on));
+        on!(on_fix_voice() => |s| s.fix_voice());
+        on!(on_set_pitch(v) => |s| s.edit_voice(|p| p.pitch = v.round() as i8));
+        on!(on_set_voice_level(v) => |s| s.edit_voice(|p| p.level = v.round() as u8));
+        on!(on_set_monitor(v) => |s| s.edit_voice(|p| p.monitor = v));
+        on!(on_set_denoise(v) => |s| s.edit_voice(|p| p.denoise = v));
+        on!(on_set_voice_autostart(v) => |s| s.edit_voice(|p| p.autostart = v));
+
+        on!(on_choose_dot(i) => |s| s.edit_light(|l| {
+            l.color = COLOURS[i as usize].1;
+            if matches!(l.effect, Effect::Off | Effect::Cycle) { l.effect = Effect::Solid; }
+        }));
+        on!(on_choose_effect(i) => |s| s.edit_light(|l| l.effect = EFFECTS[i as usize].1));
+        on!(on_set_hue(h) => |s| s.edit_light(|l| {
+            l.color = colour_of(h);
+            if matches!(l.effect, Effect::Off | Effect::Cycle) { l.effect = Effect::Solid; }
+        }));
+        on!(on_set_brightness(v) => |s| s.edit_light(|l| l.brightness = v.round() as u8));
+        on!(on_set_speed(v) => |s| s.edit_light(|l| l.period_ms = period_of(v)));
+
+        on!(on_choose_profile(i) => |s| if let Some(n) = s.s.profiles.get(i as usize).map(|p| p.name.clone()) {
+            if s.s.profile.as_ref() == Some(&n) {
+                s.leave_profile();
+                s.sync()
+            } else {
+                s.use_profile(&n)
+            }
+        });
+        on!(on_save_profile(name) => |s| {
+            if s.s.profiles.iter().any(|p| p.name == name.trim()) {
+                s.say(format!("“{}” already exists. Use another name.", name.trim()))
+            } else {
+                s.save_profile(&name)
+            }
+        });
+        on!(on_delete_profile() => |s| if let Some(n) = s.s.profile.take() {
+            s.s.profiles.retain(|p| p.name != n);
+            for d in s.s.devices.values_mut().filter(|d| d.profile.as_ref() == Some(&n)) {
+                d.profile = None;
+            }
+            s.say(format!("Profile “{n}” deleted"));
+            s.dirty();
+            s.sync()
+        } else {
+            s.say("Choose a profile first.")
+        });
+        on!(on_import_profile() => |_s| State::pick("Import profile", None, ("OpenHeadset profile", "json"), State::import_profile));
+        on!(on_export_profile() => |s| {
+            match s.s.profile.as_ref().and_then(|n| s.s.profiles.iter().find(|p| p.name == *n)) {
+                Some(p) => {
+                    let text = serde_json::to_string_pretty(p).unwrap_or_default();
+                    State::pick("Export profile", Some(p.name.clone()), ("OpenHeadset profile", "json"), |s, p| s.written(p, text))
+                }
+                None => s.say("Choose a profile first."),
+            }
+        });
+
+        on!(on_set_autostart(v) => |s| {
+            match win::set_autostart(v) {
+                Ok(()) => { s.s.prefs.start_with_windows = v; s.dirty(); }
+                Err(e) => s.say(format!("Start with Windows could not be changed: {e}")),
+            }
+            s.sync()
+        });
+        on!(on_set_reduce_motion(v) => |s| { s.s.prefs.reduce_motion = v; s.dirty(); s.sync() });
+        on!(on_open_folder() => |s| win::open(s.store.dir()));
+        on!(on_quit() => |_s| drop(slint::quit_event_loop()));
+    }
+}
+
+/// A name Windows accepts for a file.
+fn file_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+    let n = n.trim_matches(['.', ' ']);
+    if n.is_empty() { "OpenHeadset".into() } else { n.into() }
+}
+
+/// Changes nothing about the sound.
+fn flat(e: &EqState) -> bool {
+    !e.on || e.bands.iter().all(|b| b.gain == 0. && b.kind.has_gain())
+}
+
+fn icon(k: Kind) -> &'static str {
+    match k {
+        Kind::Headset => "headset",
+        Kind::Headphones => "headphones",
+        Kind::Speakers => "speakers",
+        Kind::Screen => "screen",
+        Kind::Microphone => "microphone",
+        Kind::Virtual => "virtual",
+    }
+}
+
+/// Those to choose from: real ones first. Nothing can be heard from a cable.
+fn devices(list: &[Device], input: bool) -> Vec<&Device> {
+    let mut d: Vec<&Device> = list.iter().filter(|d| input || !d.is_cable()).collect();
+    d.sort_by_key(|d| d.kind == Kind::Virtual);
+    d
+}
+
+/// `ready` is said of a device Equalizer APO is switched on for.
+fn card(d: &Device, used: &Option<String>, ready: &str) -> SoundDevice {
+    SoundDevice {
+        kind: icon(d.kind).into(),
+        name: d.name.as_str().into(),
+        maker: d.maker.as_str().into(),
+        on: used.as_ref() == Some(&d.id),
+        tag: if d.equalizer { ready } else { "" }.into(),
+    }
+}
+
+/// The curve as a drawing 100 wide and 36 high, 20 Hz to 20 kHz.
+fn small_curve(e: &EqState) -> String {
+    let point = |i: i32| {
+        let db = eq::response(e, 20. * 1000f32.powf(i as f32 / 40.));
+        format!("{} {:.1} {:.1} ", if i == 0 { 'M' } else { 'L' }, i as f32 * 2.5, (18. - db * 1.8).clamp(2., 34.))
+    };
+    (0..=40).map(point).collect()
+}
+
+fn signed(v: f32) -> String {
+    let v = (v * 10.).round() / 10. + 0.;
+    if v > 0. { format!("+{v}") } else { format!("{v}") }
+}
+
+fn hertz(f: f32) -> String {
+    if f >= 1000. { format!("{}k", (f / 100.).round() / 10.) } else { format!("{}", f.round()) }
+}
+
+/// 1 (slowest, 10 s) to 100 (fastest, half a second).
+fn period_of(speed: f32) -> u16 {
+    (10000. - (speed.clamp(1., 100.) - 1.) * 95.96) as u16
+}
+
+fn speed_of(period: u16) -> f32 {
+    ((10000. - period as f32) / 95.96 + 1.).round().clamp(1., 100.)
+}
+
+fn hue_of([r, g, b]: [u8; 3]) -> f32 {
+    let (r, g, b) = (r as f32, g as f32, b as f32);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    if d < 1. {
+        return 0.;
+    }
+    let h = if max == r {
+        (g - b) / d
+    } else if max == g {
+        (b - r) / d + 2.
+    } else {
+        (r - g) / d + 4.
+    };
+    (h * 60.).rem_euclid(360.).round()
+}
+
+/// A strong colour of this hue.
+fn colour_of(hue: f32) -> [u8; 3] {
+    [5f32, 3., 1.].map(|n| {
+        let k = (n + hue / 60.) % 6.;
+        (255. * (1. - 0.85 * k.min(4. - k).clamp(0., 1.))).round() as u8
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hue_survives_the_round_trip() {
+        for h in [0., 37., 120., 200., 359.] {
+            assert!((hue_of(colour_of(h)) - h).abs() <= 1., "{h}: {:?}", colour_of(h));
+        }
+        assert_eq!(colour_of(0.), [255, 38, 38]);
+    }
+
+    #[test]
+    fn speed_survives_the_round_trip() {
+        for s in [1., 50., 100.] {
+            assert_eq!(speed_of(period_of(s)), s);
+        }
+    }
+
+    #[test]
+    fn small_curves_stay_in_their_picture() {
+        let up = small_curve(&EqState::from_gains("x", &[12.; 10]));
+        assert!(up.starts_with("M 0.0 2.0 L 2.5 "), "{up}");
+        assert_eq!(up.matches('L').count(), 40);
+        assert!(small_curve(&EqState::default()).contains("L 100.0 18.0"));
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!([signed(0.), signed(-0.0), signed(3.5), signed(-12.)], ["0", "0", "+3.5", "-12"]);
+        assert_eq!([hertz(32.), hertz(1000.), hertz(3400.), hertz(16000.)], ["32", "1k", "3.4k", "16k"]);
+        assert_eq!(file_name("a/b: c?."), "a_b_ c_");
+    }
+}
