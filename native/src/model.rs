@@ -35,6 +35,9 @@ impl BandKind {
     }
 }
 
+/// Width of a band nobody has changed.
+pub const DEFAULT_Q: f32 = 1.41;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Band {
@@ -47,7 +50,7 @@ pub struct Band {
 
 impl Default for Band {
     fn default() -> Self {
-        Band { on: true, kind: BandKind::Peak, freq: 1000., gain: 0., q: 1.41 }
+        Band { on: true, kind: BandKind::Peak, freq: 1000., gain: 0., q: DEFAULT_Q }
     }
 }
 
@@ -67,6 +70,9 @@ pub struct EqState {
     pub auto_preamp: bool,
     pub preset: String,
     pub output: Output,
+    /// The bands come from a list of filters and add up as such, even if they look like the ten
+    /// of a graphic equalizer.
+    pub filters: bool,
 }
 
 impl Default for EqState {
@@ -84,6 +90,7 @@ impl EqState {
             auto_preamp: true,
             preset: name.into(),
             output: Output::System,
+            filters: false,
         }
     }
 
@@ -97,7 +104,7 @@ impl EqState {
         for b in &mut self.bands {
             b.freq = finite(b.freq, 1000.).clamp(20., 20000.);
             b.gain = finite(b.gain, 0.).clamp(-MAX_GAIN, MAX_GAIN);
-            b.q = finite(b.q, 1.41).clamp(0.1, 20.);
+            b.q = finite(b.q, DEFAULT_Q).clamp(0.1, 20.);
         }
         self.preamp = finite(self.preamp, 0.).clamp(-30., 10.);
     }

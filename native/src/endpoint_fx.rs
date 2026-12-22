@@ -247,6 +247,12 @@ fn speaker(fx: &EndpointFx) -> String {
     text
 }
 
+/// Whether a device has effects of its own, Off included. It then gets those in place of the
+/// shared equalizer or voice.
+pub fn overrides(settings: &BTreeMap<String, EndpointFx>, id: &str) -> bool {
+    settings.get(id).is_some_and(|fx| !fx.shared) && (guid(id, false).is_some() || guid(id, true).is_some())
+}
+
 pub fn config(
     settings: &BTreeMap<String, EndpointFx>,
     shared_eq: &str,
@@ -333,6 +339,22 @@ mod tests {
         let fps = listening_curve(4, [0; 3]).unwrap();
         assert!(response(&fps, 1950.) - response(&fps, 175.) > 5.);
         assert!(pebble_preset(6).is_none());
+    }
+
+    #[test]
+    fn a_device_with_its_own_effects_does_not_get_the_shared_ones() {
+        let voice = VoiceSettings { preset: crate::model::VoicePreset::Robot, ..Default::default() };
+        for id in [MIC, OUT] {
+            for (shared, bypass) in [(false, false), (false, true), (true, false)] {
+                let all = BTreeMap::from([(id.to_string(), EndpointFx { shared, bypass, ..Default::default() })]);
+                assert_eq!(overrides(&all, id), !shared);
+                // What is said must be what is written.
+                let text = config(&all, "SHARED\r\n", Some(&voice), true);
+                let own = guid(id, id == MIC).unwrap();
+                assert_eq!(text.contains(&own), overrides(&all, id));
+            }
+        }
+        assert!(!overrides(&BTreeMap::new(), MIC));
     }
 
     #[test]

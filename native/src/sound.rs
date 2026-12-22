@@ -127,11 +127,16 @@ fn plain(name: String) -> String {
 fn kind(form: u32, input: bool, name: &str, maker: &str) -> Kind {
     let text = format!("{name} {maker}").to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    if is_cable(name) || says(&["virtual", "voicemeeter"]) {
+    let hyperx = says(&["hyperx"]);
+    // HyperX names the sound of some real headsets "Virtual Surround Sound".
+    let surround = hyperx && says(&["virtual surround"]);
+    if is_cable(name) || (says(&["virtual", "voicemeeter"]) && !surround) {
         return Kind::Virtual;
     }
+    // QuadCast, SoloCast, DuoCast, ProCast: microphones on a stand, some with a headphone socket.
+    let stand = hyperx && says(&["cast"]);
     // EndpointFormFactor: 3 headphones, 5 headset, 6 handset, 9 HDMI or DisplayPort.
-    if matches!(form, 5 | 6) || says(&["headset", "g733", "hyperx", "hands-free"]) {
+    if !stand && (matches!(form, 5 | 6) || hyperx || says(&["headset", "g733", "hands-free"])) {
         return Kind::Headset;
     }
     match (input, form) {
@@ -328,6 +333,13 @@ mod tests {
         assert_eq!(k(1, false, "CABLE Input", "VB-Audio Virtual Cable"), Kind::Virtual);
         assert_eq!(k(4, true, "Microphone", "Realtek(R) Audio"), Kind::Microphone);
         assert_eq!(k(1, true, "Line In", "Realtek(R) Audio"), Kind::Microphone);
+        assert_eq!(k(4, true, "Microphone", "HyperX Cloud III Wireless"), Kind::Headset);
+        for maker in ["HyperX QuadCast S", "HyperX SoloCast", "HyperX DuoCast"] {
+            assert_eq!(k(4, true, "Microphone", maker), Kind::Microphone);
+        }
+        assert_eq!(k(3, false, "Headphones", "HyperX QuadCast S"), Kind::Headphones);
+        assert_eq!(k(5, false, "Headset", "HyperX Virtual Surround Sound"), Kind::Headset);
+        assert_eq!(k(1, false, "Speakers", "Some Virtual Audio Device"), Kind::Virtual);
     }
 
     #[test]

@@ -1,13 +1,17 @@
 //! Equalizer maths. Filters are the usual RBJ biquads, the same ones Equalizer APO uses.
-use crate::model::{Band, BandKind, EqState, FREQS, MAX_GAIN};
+use crate::model::{Band, BandKind, DEFAULT_Q, EqState, FREQS, MAX_GAIN};
 use std::f32::consts::PI;
 
 const RATE: f32 = 48000.;
 
 /// True if the bands are a plain ten-band graphic equalizer, which headsets can store as is.
+/// A band with a width of its own needs real filters.
 pub fn is_graphic(eq: &EqState) -> bool {
-    eq.bands.len() == 10
-        && eq.bands.iter().zip(FREQS).all(|(b, f)| b.kind == BandKind::Peak && (b.freq / f - 1.).abs() < 0.05)
+    !eq.filters
+        && eq.bands.len() == 10
+        && eq.bands.iter().zip(FREQS).all(|(b, f)| {
+            b.kind == BandKind::Peak && (b.freq / f - 1.).abs() < 0.05 && (b.q - DEFAULT_Q).abs() < 0.005
+        })
 }
 
 pub(crate) fn coefficients(b: &Band) -> [f32; 5] {
@@ -159,6 +163,17 @@ mod tests {
         let e = EqState::from_gains("x", &[-12., -4., -2., 0., 1., 2., 4., 6., 4., 12.]);
         assert_eq!(gains_at(&e, &FREQS), [-12, -4, -2, 0, 1, 2, 4, 6, 4, 12]);
         assert_eq!(gains_at(&EqState { on: false, ..e }, &FREQS), [0; 10]);
+    }
+
+    #[test]
+    fn width_changes_the_curve_of_a_standard_band() {
+        let at = |q| {
+            let mut e = EqState::from_gains("x", &[0., 0., 0., 0., 0., 6., 0., 0., 0., 0.]);
+            e.bands[5].q = q;
+            assert!((response(&e, 1000.) - 6.).abs() < 0.05);
+            response(&e, 1400.)
+        };
+        assert!(at(0.3) > at(DEFAULT_Q) + 1. && at(DEFAULT_Q) > at(10.) + 1.);
     }
 
     #[test]

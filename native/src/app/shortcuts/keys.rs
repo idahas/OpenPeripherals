@@ -158,29 +158,27 @@ fn sequence(c: Chord) -> Vec<(u16, bool)> {
         .collect()
 }
 
+/// Keys Windows expects the extended flag for. The punctuation keys come after the media keys and
+/// are ordinary ones.
+fn extended(key: u16) -> bool {
+    matches!(
+        key,
+        VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_DELETE | VK_HOME | VK_END | VK_LWIN | VK_INSERT
+            | VK_VOLUME_MUTE..=VK_LAUNCH_APP2
+    )
+}
+
 pub fn send(c: Chord) -> Result<(), String> {
     let events: Vec<_> = sequence(c)
         .into_iter()
         .map(|(key, up)| {
-            let extended = matches!(
-                key,
-                VK_LEFT
-                    | VK_RIGHT
-                    | VK_UP
-                    | VK_DOWN
-                    | VK_DELETE
-                    | VK_HOME
-                    | VK_END
-                    | VK_LWIN
-                    | VK_INSERT
-            ) || key >= VK_VOLUME_MUTE;
             INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
                         wVk: key,
                         dwFlags: (if up { KEYEVENTF_KEYUP } else { 0 })
-                            | (if extended { KEYEVENTF_EXTENDEDKEY } else { 0 }),
+                            | (if extended(key) { KEYEVENTF_EXTENDEDKEY } else { 0 }),
                         ..Default::default()
                     },
                 },
@@ -255,6 +253,18 @@ mod tests {
             })
             .is_none()
         );
+    }
+    #[test]
+    fn only_media_and_navigation_keys_are_extended() {
+        for k in [VK_VOLUME_MUTE, VK_VOLUME_UP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_LEFT, VK_DELETE] {
+            assert!(extended(k), "{k:#x}");
+        }
+        for k in [
+            VK_OEM_1, VK_OEM_2, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_PLUS, VK_OEM_MINUS, VK_OEM_COMMA,
+            VK_OEM_PERIOD, VK_A, VK_F24,
+        ] {
+            assert!(!extended(k), "{k:#x}");
+        }
     }
     #[test]
     fn balanced_chord() {

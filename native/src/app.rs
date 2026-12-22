@@ -128,6 +128,8 @@ enum Gap {
     Cable,
     /// The voice changer is not in this microphone.
     Setup,
+    /// This microphone has effects of its own, which go first.
+    Own,
 }
 
 /// An equalizer in the AutoEq database, with its curve once that is loaded.
@@ -392,7 +394,7 @@ impl State {
 
     /// The last things to do, before the program or Windows ends.
     fn leave(&mut self) {
-        self.gear = Default::default();
+        self.gear.stop();
         self.calibration = None;
         self.save_now();
         self.leaving = true;
@@ -437,16 +439,30 @@ impl State {
             self.last_frame = Instant::now();
             self.set_timer(FRAME);
         }
-        // The native window exists only after the event loop has run once.
-        Timer::single_shot(Duration::from_millis(1), || {
-            with(|s| {
-                let h = s.ui.window().window_handle();
-                win::tint(&h);
-                win::to_front(&h);
-            });
-        });
+        State::present(100);
         self.apo_retry = Instant::now();
         self.offer_setup();
+    }
+
+    /// Colour the window and bring it to the front. The native one exists only after the event loop
+    /// has run, sometimes a little later.
+    fn present(tries: u8) {
+        Timer::single_shot(Duration::from_millis(if tries == 100 { 1 } else { 20 }), move || {
+            with(|s| {
+                if s.tint() {
+                    win::to_front(&s.ui.window().window_handle());
+                } else if tries > 0 && s.ui.window().is_visible() {
+                    State::present(tries - 1);
+                }
+            });
+        });
+    }
+
+    /// Give the title bar the colours of the theme.
+    fn tint(&self) -> bool {
+        let theme = Theme::get(&self.ui);
+        let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+        win::tint(&self.ui.window().window_handle(), !theme.get_daylight(), rgb(theme.get_bg()), rgb(theme.get_text()))
     }
 
     fn hide(&mut self) {
@@ -487,11 +503,15 @@ impl State {
             }
             Action::Profile(name) => self.use_profile(&name),
             Action::UseDevice(id) => self.use_device(id),
-            Action::Quit => {
-                let _ = slint::quit_event_loop();
-            }
+            Action::Quit => return self.quit(),
         }
         self.sync();
+    }
+
+    /// The window goes at once. What `leave` still has to do may take a moment.
+    fn quit(&self) {
+        let _ = self.ui.hide();
+        let _ = slint::quit_event_loop();
     }
 
     // ---------- Saving ----------
@@ -639,6 +659,26 @@ impl State {
         self.listening().filter(|d| !d.equalizer && !d.is_cable())
     }
 
+    fn has_own_effects(&self, d: &Device) -> bool {
+        openperipherals::endpoint_fx::overrides(&self.s.endpoint_fx, &d.id)
+    }
+
+    /// The output in use, if its own effects keep the system-wide equalizer from it.
+    fn separate_output(&self) -> Option<&Device> {
+        let e = self.eq();
+        self.listening().filter(|d| e.on && e.output == Output::System && self.has_own_effects(d))
+    }
+
+    /// Let a device follow the shared equalizer or voice again. What was set for it is kept.
+    fn share_effects(&mut self, id: &str) {
+        let Some(fx) = self.s.endpoint_fx.get_mut(id) else { return };
+        fx.shared = true;
+        self.dirty();
+        self.write_apo(false);
+        self.hear(false);
+        self.sync();
+    }
+
     /// Keep Equalizer APO in step: our curve, or flat while the headset does the work itself, and
     /// the changed voice for the microphone.
     fn write_apo(&mut self, again: bool) {
@@ -647,7 +687,8 @@ impl State {
         }
         let e = self.eq();
         let system = e.output == Output::System;
-        let voice = self.voice_on && self.voice_gap().is_none();
+        // Other microphones still get the voice if the one in use has its own effects.
+        let voice = self.voice_on && matches!(self.voice_gap(), None | Some(Gap::Own));
         let dir = apo::config_dir();
         let exists = apo::our_file(&dir).exists();
         let chosen = self.device().eq.is_some() || self.s.devices.get(NO_HEADSET).is_some_and(|d| d.eq.is_some());
@@ -690,6 +731,7 @@ impl State {
             Some(ApoError::Denied) => {
                 self.run_setup(|| setup::allow().map(|_| "The system-wide equalizer is ready.".into()))
             }
+            None if let Some(id) = self.separate_output().map(|d| d.id.clone()) => self.share_effects(&id),
             _ => {
                 self.write_apo(true);
                 self.sync();
@@ -1261,6 +1303,7 @@ impl State {
         self.s.endpoint_fx.insert(id, fx);
         self.dirty();
         self.apo_due = Some(Instant::now() + Duration::from_millis(180));
+        self.sync();
     }
 
     fn transfer_effects(&mut self, action: &str) {
@@ -1286,14 +1329,22 @@ impl State {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() > 262144) {
                 return s.say("Choose a preset smaller than 256 KB.");
             }
-            match std::fs::read_to_string(path).map_err(|e| e.to_string())
-                .and_then(|text| openperipherals::endpoint_fx::import(mic, &text, apo)) {
+            let mut note = None;
+            match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|text| {
+                if apo {
+                    note = apo::parse_all(&text).and_then(|(_, n)| apo::left_out_note(n));
+                }
+                openperipherals::endpoint_fx::import(mic, &text, apo)
+            }) {
                 Ok(fx) => {
                     if (fx.pebble_v3 || fx.pebble_preset.is_some()) && !s.selected_audio().is_some_and(|d| openperipherals::endpoint_fx::is_pebble(&d.maker)) {
                         return s.say("This correction is only for the Creative Pebble V3.");
                     }
                     s.store_effects(id, fx);
                     s.ui().set_sheet("".into());
+                    if let Some(note) = note {
+                        s.say(note);
+                    }
                 }
                 Err(e) => s.say(e),
             }
@@ -1364,13 +1415,15 @@ impl State {
             None => Some(Gap::NoMicrophone),
             Some(m) if m.is_cable() => Some(Gap::Cable),
             Some(m) if !(m.equalizer && there.equalizer && there.voice) => Some(Gap::Setup),
+            Some(m) if self.has_own_effects(m) => Some(Gap::Own),
             _ => None,
         }
     }
 
     fn set_voice(&mut self, on: bool) {
         self.voice_on = on;
-        if on {
+        // Effects chosen for this microphone are only given up when asked.
+        if on && self.voice_gap() != Some(Gap::Own) {
             self.fix_voice();
         }
         self.hear(false);
@@ -1396,6 +1449,11 @@ impl State {
                 self.install(Wanted { on: None, voice });
             }
             Some(Gap::Cable) => self.ui().set_sheet("sound".into()),
+            Some(Gap::Own) => {
+                if let Some(id) = self.microphone().map(|d| d.id.clone()) {
+                    self.share_effects(&id);
+                }
+            }
             None if matches!(self.apo_error, Some(ApoError::Denied)) => self.system_fix(),
             None if self.other_for_calls().is_some() => {
                 let Some(id) = self.windows.as_ref().and_then(|w| w.input.clone()) else { return };
@@ -1410,7 +1468,9 @@ impl State {
         self.voice_error = None;
         self.hear_retry = None;
         // A test must not listen to the real microphone.
-        if !self.voice_on || !self.s.voice.monitor || self.voice_gap().is_some() || engine::demo() {
+        // With its own effects the microphone can still be heard, just as other programs hear it.
+        let silent = self.voice_gap().is_some_and(|g| g != Gap::Own);
+        if !self.voice_on || !self.s.voice.monitor || silent || engine::demo() {
             self.monitor = None;
             return;
         }
@@ -1451,7 +1511,7 @@ impl State {
 
     /// The microphone Windows gives to call programs, if the changed voice is not in that one.
     fn other_for_calls(&self) -> Option<&Device> {
-        self.windows.as_ref()?.calling().filter(|d| !d.equalizer)
+        self.windows.as_ref()?.calling().filter(|d| !d.equalizer || self.has_own_effects(d))
     }
 
     fn voice_note(&self) -> String {
@@ -1469,6 +1529,7 @@ impl State {
             Some(Gap::Cable) => "Windows listens to the virtual cable, not to a microphone.".into(),
             Some(Gap::Setup) if self.setup_busy => format!("Setting up {name}…"),
             Some(Gap::Setup) => format!("The voice changer is not in {name} yet."),
+            Some(Gap::Own) => format!("{name} has its own settings, so it does not use this voice."),
             None if self.store.locked() => {
                 "Your settings could not be read, so nothing is changed. Start OpenPeripherals again.".into()
             }
@@ -1495,6 +1556,7 @@ impl State {
             _ if !self.voice_on => "",
             Some(Gap::Setup) => "Set it up",
             Some(Gap::Cable) => "Choose microphone",
+            Some(Gap::Own) => "Use this voice",
             None if matches!(self.apo_error, Some(ApoError::Denied)) => "Allow",
             None if self.other_for_calls().is_some() => "Use yours for calls",
             _ => "",
@@ -1600,11 +1662,14 @@ impl State {
 
     fn import_eq(&mut self, path: PathBuf) {
         let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        match std::fs::read(&path).map(|b| apo::parse(&String::from_utf8_lossy(&b))) {
-            Ok(Some(e)) => {
+        match std::fs::read(&path).map(|b| apo::parse_all(&String::from_utf8_lossy(&b))) {
+            Ok(Some((e, left_out))) => {
                 let name = self.free_name(&name);
                 self.use_eq(EqState { preset: name.clone(), ..e });
-                self.say(format!("Now using {name}"));
+                self.say(match apo::left_out_note(left_out) {
+                    Some(note) => format!("Now using {name}. {note}"),
+                    None => format!("Now using {name}"),
+                });
             }
             Ok(None) => self.say("That file has no equalizer filters. Use an Equalizer APO or AutoEq text file."),
             Err(e) => self.say(format!("The file could not be opened: {e}")),
@@ -1863,11 +1928,15 @@ impl State {
         let listening = self.listening();
         let into_cable = listening.is_some_and(Device::is_cable);
         let error = self.apo_error.as_ref().filter(|_| e.output == Output::System);
+        let separate = self.separate_output();
         ui.set_system_note(
             match error {
                 _ if into_cable => "Windows plays into the virtual cable, so you may hear nothing.".into(),
                 Some(ApoError::NoDevice) if let Some(d) = listening => {
                     format!("The equalizer is not switched on for {} yet.", d.label())
+                }
+                None if let Some(d) = separate => {
+                    format!("{} has its own settings, so it does not use this equalizer.", d.label())
                 }
                 e => e.map(ToString::to_string).unwrap_or_default(),
             }
@@ -1880,6 +1949,7 @@ impl State {
                 Some(ApoError::NoDevice) => "Switch it on",
                 Some(ApoError::Denied) => "Allow",
                 Some(ApoError::Other(_)) => "Try again",
+                None if separate.is_some() => "Use this equalizer",
                 None => "",
             }
             .into(),
@@ -2064,7 +2134,7 @@ impl State {
         on!(on_import_eq() => |_s| State::pick("Import equalizer", None, ("Equalizer text", "txt"), State::import_eq));
         on!(on_export_eq() => |s| {
             let e = s.eq();
-            let text = apo::to_text(&e);
+            let text = apo::export(&e);
             State::pick("Export equalizer", Some(e.preset), ("Equalizer text", "txt"), |s, p| s.written(p, text))
         });
         on!(on_toggle_noise() => |s| s.toggle_noise());
@@ -2176,6 +2246,7 @@ impl State {
             s.s.prefs.daylight=light;
             s.dirty();
             s.sync();
+            s.tint();
         });
         on!(on_battery_option(i) => |s| {
             let prefs=&mut s.s.prefs;
@@ -2197,7 +2268,7 @@ impl State {
         });
         on!(on_set_reduce_motion(v) => |s| { s.s.prefs.reduce_motion = v; s.dirty(); s.sync() });
         on!(on_open_folder() => |s| win::open(s.store.dir()));
-        on!(on_quit() => |_s| drop(slint::quit_event_loop()));
+        on!(on_quit() => |s| s.quit());
     }
 }
 
