@@ -172,8 +172,8 @@ extern "C" fn dispatcher(e: *mut Effect, code: i32, index: i32, value: isize, to
             if value == 0 { a.run = None } else { a.start() }
             1
         }
-        EFFECT_NAME | PRODUCT => write(to, "OpenHeadset voice"),
-        VENDOR => write(to, "OpenHeadset"),
+        EFFECT_NAME | PRODUCT => write(to, "OpenPeripherals voice"),
+        VENDOR => write(to, "OpenPeripherals"),
         INTERFACE_VERSION => 2400,
         _ => 0,
     };

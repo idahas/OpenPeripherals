@@ -22,12 +22,41 @@ pub enum Loaded {
     Locked,
 }
 
-/// Where settings live: `%APPDATA%\OpenHeadset`, or `OPENHEADSET_DIR` if set.
+/// Where settings live: `%APPDATA%\OpenPeripherals`, or `OPENPERIPHERALS_DIR` if set.
 pub fn default_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("OPENHEADSET_DIR") {
+    if let Some(d) = std::env::var_os("OPENPERIPHERALS_DIR") {
         return d.into();
     }
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("OpenHeadset")
+    let root = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()));
+    root.join("OpenPeripherals")
+}
+
+pub fn open_default() -> (Store, Settings, Loaded) {
+    let dir = default_dir();
+    if std::env::var_os("OPENPERIPHERALS_DIR").is_some() {
+        return Store::open(dir);
+    }
+    open_upgraded(dir)
+}
+
+fn open_upgraded(dir: PathBuf) -> (Store, Settings, Loaded) {
+    // Keep the original settings intact for rollback. Never overwrite an existing profile.
+    let migrate = || -> io::Result<()> {
+        let dest = dir.join("settings.json");
+        if !dest.try_exists()? {
+            let old = dir.with_file_name("OpenHeadset").join("settings.json");
+            if old.try_exists()? {
+                let bytes = fs::read(old)?;
+                fs::create_dir_all(&dir)?;
+                write_atomic(&dest, &bytes)?;
+            }
+        }
+        Ok(())
+    };
+    if migrate().is_err() {
+        return (Store { dir, locked: true }, Settings::default(), Loaded::Locked);
+    }
+    Store::open(dir)
 }
 
 /// Write through a temporary file so a crash never leaves half a file behind.
@@ -89,7 +118,7 @@ impl Store {
 
     pub fn save(&self, s: &Settings) -> io::Result<()> {
         if self.locked {
-            return Err(io::Error::other("another program was using the file. Quit OpenHeadset and open it again"));
+            return Err(io::Error::other("another program was using the file. Quit OpenPeripherals and open it again"));
         }
         fs::create_dir_all(&self.dir)?;
         write_atomic(&self.path(), &serde_json::to_vec_pretty(s)?)
@@ -98,7 +127,7 @@ impl Store {
 
 #[cfg(test)]
 pub(crate) fn temp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("openheadset-test-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("openperipherals-test-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     d
@@ -107,6 +136,23 @@ pub(crate) fn temp_dir(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_copies_once_and_preserves_original() {
+        let root = temp_dir("upgrade");
+        let old = root.join("OpenHeadset");
+        let new = root.join("OpenPeripherals");
+        fs::create_dir(&old).unwrap();
+        let json = r#"{"voice":{"pitch":4}}"#;
+        fs::write(old.join("settings.json"), json).unwrap();
+        let (store, mut settings, loaded) = open_upgraded(new.clone());
+        assert_eq!(loaded, Loaded::Fine);
+        assert_eq!(settings.voice.pitch, 4);
+        settings.voice.pitch = 2;
+        store.save(&settings).unwrap();
+        assert_eq!(open_upgraded(new).1.voice.pitch, 2);
+        assert_eq!(fs::read_to_string(old.join("settings.json")).unwrap(), json);
+    }
 
     #[test]
     fn saves_and_loads() {

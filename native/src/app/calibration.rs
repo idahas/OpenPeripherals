@@ -1,6 +1,6 @@
 use super::State;
 use crate::Endpoint;
-use openheadset::{
+use openperipherals::{
     engine,
     sound::Kind,
     tuning::{RATE, Take},

@@ -1,4 +1,4 @@
-//! OpenHeadset without its window: settings, equalizer, headset protocols and voice.
+//! OpenPeripherals without its window: settings, equalizer, headset protocols and voice.
 pub mod apo;
 pub mod apo_device;
 pub mod autoeq;

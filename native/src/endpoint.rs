@@ -1,6 +1,6 @@
 //! Short-lived controls for the selected Windows audio endpoint.
 use crate::{Endpoint, MainWindow};
-use openheadset::{
+use openperipherals::{
     model::EndpointFx,
     sound::{Device, Kind, Meter, Sound, Volume},
 };
@@ -64,7 +64,7 @@ impl Controls {
             sound
                 .outputs
                 .iter()
-                .any(|d| d.id == self.id && openheadset::endpoint_fx::is_pebble(&d.maker)),
+                .any(|d| d.id == self.id && openperipherals::endpoint_fx::is_pebble(&d.maker)),
         );
     }
 

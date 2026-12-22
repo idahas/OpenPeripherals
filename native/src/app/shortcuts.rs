@@ -1,6 +1,6 @@
 use super::{State, post, with};
 use crate::{Gear, mouse};
-use openheadset::{
+use openperipherals::{
     engine,
     hid::gear::{Command, Event, HEADSET, Reading, Worker},
     sound::{self, Volume},

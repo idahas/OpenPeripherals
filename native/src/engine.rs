@@ -297,7 +297,7 @@ impl Engine {
 
 /// With a pretend headset nothing on the PC is changed either.
 pub fn demo() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("OPENHEADSET_DEMO").is_some()
+    cfg!(debug_assertions) && std::env::var_os("OPENPERIPHERALS_DEMO").is_some()
 }
 
 fn run(rx: Receiver<Command>, emit: Box<dyn Fn(Event) + Send>) {

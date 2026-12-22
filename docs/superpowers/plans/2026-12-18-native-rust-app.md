@@ -1,8 +1,8 @@
-# OpenHeadset native app Implementation Plan
+# OpenPeripherals native app Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A single native `openheadset.exe` that controls Logitech and HyperX headsets from the tray, saves everything, and uses the Stage look.
+**Goal:** A single native `OpenPeripherals.exe` that controls Logitech and HyperX headsets from the tray, saves everything, and uses the Stage look.
 
 **Architecture:** A UI-free library (`src/lib.rs`) holds settings, EQ maths, HID protocols and voice DSP, all tested without hardware through a fake transport. One worker thread owns the headset and talks to the UI over channels. `main.rs` joins the library to a Slint window, the tray and Windows.
 
@@ -14,7 +14,7 @@
 
 - All code lives in `native/`. `index.html`, `main.js`, `preload.js` and `package.json` are not modified.
 - Windows 11 x64, static C runtime, no console window in release builds.
-- Settings file: `%APPDATA%\OpenHeadset\settings.json`; `OPENHEADSET_DIR` overrides the folder for tests.
+- Settings file: `%APPDATA%\OpenPeripherals\settings.json`; `OPENPERIPHERALS_DIR` overrides the folder for tests.
 - EQ: 10 bands, -12 to +12 dB. G733 EQ writes are debounced by 600 ms and skipped if unchanged.
 - Never send a value to a headset that the user has not set or that was not saved for it.
 - The project is not a git repository, so there are no commit steps.
@@ -65,6 +65,6 @@
 - [ ] Implement the seven pages, tray menu, single instance, hide on close, and autostart.
 
 ### Task 7: Finished executable
-**Files:** `native/README.md`, `native/THIRD_PARTY.md`, `dist/OpenHeadset.exe`
+**Files:** `native/README.md`, `native/THIRD_PARTY.md`, `dist/OpenPeripherals.exe`
 - [ ] Build release, then check in the running app: every page, saving across a restart, hide and reopen, second launch, `--background`, idle CPU and memory.
 - [ ] Independent code review; fix what it finds.

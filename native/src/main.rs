@@ -9,17 +9,17 @@ mod mouse;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == openheadset::setup::ADMIN) {
+    if args.iter().any(|a| a == openperipherals::setup::ADMIN) {
         // Started as administrator by the window, see setup::run. Any program of the user can set
         // this variable, so it must not say where an administrator writes.
         // SAFETY: there is no other thread yet.
-        unsafe { std::env::remove_var("OPENHEADSET_DIR") };
-        std::process::exit(openheadset::setup::admin(&args));
+        unsafe { std::env::remove_var("OPENPERIPHERALS_DIR") };
+        std::process::exit(openperipherals::setup::admin(&args));
     }
     if let Err(e) = app::run(args.iter().any(|a| a == "--background")) {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("OpenHeadset")
+            .set_title("OpenPeripherals")
             .set_description(format!("The window could not be opened: {e}"))
             .show();
         std::process::exit(1);

@@ -1,9 +1,9 @@
-# OpenHeadset for Windows
+# OpenPeripherals for Windows
 
-Control for Logitech and HyperX headsets, written in Rust. One program file, no browser inside, and
-no G HUB or NGENUITY needed.
+Manage headsets, speakers, microphones and supported mice from one Windows app.
+The native interface uses Rust and Slint and runs without G HUB or NGENUITY.
 
-Start `OpenHeadset.exe`. Closing the window keeps it running next to the clock; quit it from that
+Start `OpenPeripherals.exe`. Closing the window keeps it running next to the clock; quit it from that
 icon's menu or from Settings. It starts with Windows, in the background, unless you switch that off
 in Settings.
 
@@ -28,7 +28,7 @@ in Settings.
 - **Sound devices**: choose what you listen with and your microphone, in the window or in the tray
   menu. It is the same choice as in Windows' own sound settings.
 
-Everything is saved at once in `%APPDATA%\OpenHeadset\settings.json`, separately for each headset,
+Everything is saved at once in `%APPDATA%\OpenPeripherals\settings.json`, separately for each headset,
 and sent again when the headset reconnects.
 
 ## Device picker
@@ -130,7 +130,7 @@ Two features cannot work in Windows without a helper, Equalizer APO: the system-
 voice changer. The setup opens once by itself, and later under Settings, Sound setup. You choose what
 you listen with, your microphone and what to add. The app downloads the official file, accepts only the
 exact file it knows (SHA-256), and installs it after one Windows permission prompt. The voice changer is
-the app's own add-on for Equalizer APO. It is inside `OpenHeadset.exe` and is put into Equalizer APO's
+the app's own add-on for Equalizer APO. It is inside `OpenPeripherals.exe` and is put into Equalizer APO's
 `VSTPlugins` folder.
 
 It then switches Equalizer APO on for the output and the microphone you chose. This is written the way Equalizer APO's
@@ -179,12 +179,12 @@ and simulated removal. This opens a temporary test window without the headset en
 
 `cargo test -- --ignored official` also checks that the download is still the expected file.
 
-The program is then `target\release\openheadset-app.exe`. Its version, shown in Settings and in the
+The program is then `target\release\OpenPeripherals.exe`. Its version, shown in Settings and in the
 file's properties, is the one in `Cargo.toml`: raise it for every release.
 
-For development: `OPENHEADSET_DIR` uses another settings folder (and leaves autostart and Equalizer
+For development: `OPENPERIPHERALS_DIR` uses another settings folder (and leaves autostart and Equalizer
 APO alone; it writes to an `apo` folder there instead), and in
-debug builds `OPENHEADSET_DEMO=g733` or `hyperx` shows a pretend headset. Then
+debug builds `OPENPERIPHERALS_DEMO=g733` or `hyperx` shows a pretend headset. Then
 setup and device choices are only played, not done.
 
 | File | Holds |

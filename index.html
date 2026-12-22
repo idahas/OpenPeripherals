@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenHeadset</title>
+<title>OpenPeripherals</title>
 <meta name="color-scheme" content="dark">
 <style>
 :root{--bg:#0d0e13;--p1:#151722;--p2:#1d2030;--line:#292d42;--tx:#ebe9f4;--mu:#878ca6;--ac:#8d97ff;--am:#ffb15e;--ok:#6fe3a0;--bad:#ff6d7a;color-scheme:dark}
@@ -58,7 +58,7 @@ details summary{cursor:pointer;color:var(--mu)}details .row input{flex:1;min-wid
 @media(max-width:760px){.app{grid-template-columns:1fr}aside{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center}nav{flex-direction:row;flex-wrap:wrap}aside .chip{margin:0 0 0 auto}.brand{padding:0}nav button.on::before{display:none}main{padding:16px}}
 </style></head><body>
 <div class="app"><aside>
-<div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="1.6"/><rect x="17" y="14" width="4" height="7" rx="1.6"/></svg>OpenHeadset</div>
+<div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="1.6"/><rect x="17" y="14" width="4" height="7" rx="1.6"/></svg>OpenPeripherals</div>
 <nav id="tabs">
 <button data-t="eq" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16M12 4v16M18 4v16"/><circle cx="6" cy="14" r="2.2"/><circle cx="12" cy="8" r="2.2"/><circle cx="18" cy="15" r="2.2"/></svg>Equalizer</button>
 <button data-t="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/></svg>Find EQ</button>
@@ -80,7 +80,7 @@ details summary{cursor:pointer;color:var(--mu)}details .row input{flex:1;min-wid
   </div>
   <div class="card">
     <div class="row"><button class="pri" id="apply">Apply to Equalizer APO</button><label class="sw"><input type="checkbox" id="live"> Apply live while editing</label><button id="inc" hidden>Add Include line to config.txt</button></div>
-    <p class="mu" id="apoMsg">System-wide EQ comes from Equalizer APO. The Windows app writes openheadset.txt into its config folder.</p>
+    <p class="mu" id="apoMsg">System-wide EQ comes from Equalizer APO. The Windows app writes openperipherals.txt into its config folder.</p>
     <div class="row"><button id="exp">Export .txt</button><label class="fbtn">Import .txt<input type="file" id="imp" accept=".txt" hidden></label><span class="sp"></span><button id="noise">Play pink noise</button><input type="range" id="nv" min="1" max="30" value="6" aria-label="Noise volume" style="max-width:140px"></div>
     <p class="mu">Pink noise helps you hear each change. Keep your system volume low before you start it.</p>
   </div>
@@ -207,7 +207,7 @@ $('psave').onclick=()=>{const n=$('pname').value.trim();if(!n)return;const u=sto
 $('pdel').onclick=()=>{const v=$('preset').value;if(v[0]!=='u')return;const u=store.get();delete u[v.slice(2)];store.set(u);fillPresets()};
 
 // ---------- Equalizer APO
-function apoText(){const L=['# OpenHeadset','Preamp: '+(master?pre:0).toFixed(1)+' dB'];
+function apoText(){const L=['# OpenPeripherals','Preamp: '+(master?pre:0).toFixed(1)+' dB'];
  if(master)bands.forEach(b=>{if(!b.on||(hasGain(b.t)&&!b.g))return;const f=`Fc ${b.f} Hz`;
   L.push(b.t==='PK'?`Filter: ON PK ${f} Gain ${b.g.toFixed(1)} dB Q ${b.q}`:b.t==='LP'||b.t==='HP'?`Filter: ON ${b.t}Q ${f} Q ${b.q}`:b.t==='NO'?`Filter: ON NO ${f} Q ${b.q}`:`Filter: ON ${b.t} ${f} Gain ${b.g.toFixed(1)} dB Q ${b.q}`)});
  return L.join('\r\n')+'\r\n'}
@@ -216,9 +216,9 @@ async function apply(){if(!window.apo)return;const r=await window.apo.write(apoT
 function live(){if(window.apo&&$('live').checked){clearTimeout(lt);lt=setTimeout(apply,350)}}
 $('apply').onclick=apply;$('live').onchange=live;
 $('inc').onclick=async()=>{const r=await window.apo.include();$('apoMsg').textContent=r.ok?'Include line added. Applying...':r.error;if(r.ok)apply()};
-if(!window.apo){$('apply').disabled=true;$('live').disabled=true;$('apoMsg').textContent='Applying needs the Windows app. Here, use Export and add "Include: openheadset-eq.txt" to Equalizer APO\'s config.txt.'}
+if(!window.apo){$('apply').disabled=true;$('live').disabled=true;$('apoMsg').textContent='Applying needs the Windows app. Here, use Export and add "Include: openperipherals-eq.txt" to Equalizer APO\'s config.txt.'}
 function dl(n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain'}));a.download=n;a.click()}
-$('exp').onclick=()=>dl('openheadset-eq.txt',apoText());
+$('exp').onclick=()=>dl('openperipherals-eq.txt',apoText());
 function parseApo(tx){let p=0;const L=[];tx.split(/\r?\n/).forEach(l=>{let m=l.match(/^\s*Preamp:\s*(-?[\d.]+)/i);if(m){p=+m[1];return}
   m=l.match(/Filter\s*\d*:\s*(ON|OFF)\s+(\w+)\s+Fc\s+([\d.]+)\s*Hz(?:\s+Gain\s+(-?[\d.]+)\s*dB)?(?:\s+Q\s+([\d.]+))?/i);if(!m)return;
   const t=({LS:'LSC',HS:'HSC',LPQ:'LP',HPQ:'HP'})[m[2].toUpperCase()]||m[2].toUpperCase();if(TYPES.includes(t))L.push([t,+m[3],+(m[4]||0),+(m[5]||.71),m[1].toUpperCase()==='ON'])});

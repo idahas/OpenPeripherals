@@ -1,5 +1,5 @@
 use crate::{Gear, MainWindow};
-use openheadset::hid::gear::Reading;
+use openperipherals::hid::gear::Reading;
 use slint::{Global, ModelRc};
 
 pub fn show(ui: &MainWindow, id: &str, state: &Reading, status: &str) {

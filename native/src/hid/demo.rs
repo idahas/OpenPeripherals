@@ -1,5 +1,5 @@
 //! A pretend headset for looking at the window without a real one. Only in debug builds, with
-//! `OPENHEADSET_DEMO=g733` (everything) or `OPENHEADSET_DEMO=hyperx` (no lighting).
+//! `OPENPERIPHERALS_DEMO=g733` (everything) or `OPENPERIPHERALS_DEMO=hyperx` (no lighting).
 use super::{Caps, Headset, Result, Sidetone, Status, registry::Finder};
 use crate::model::{DeviceSettings, EqState, Light, Output};
 
@@ -50,7 +50,7 @@ impl Finder for Demo {
         if skip.is_some() {
             return None;
         }
-        let mut h = Pretend { logitech: std::env::var("OPENHEADSET_DEMO").is_ok_and(|v| v == "g733") };
+        let mut h = Pretend { logitech: std::env::var("OPENPERIPHERALS_DEMO").is_ok_and(|v| v == "g733") };
         let s = h.poll().ok()?;
         Some((Box::new(h), s))
     }

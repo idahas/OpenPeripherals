@@ -4,7 +4,7 @@ slint::include_modules!();
 mod mouse;
 #[path = "../src/picker.rs"]
 mod picker;
-use openheadset::{discovery, hid::gear, sound};
+use openperipherals::{discovery, hid::gear, sound};
 use slint::{ComponentHandle, ModelRc};
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;

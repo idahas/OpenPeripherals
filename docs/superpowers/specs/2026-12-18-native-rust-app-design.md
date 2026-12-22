@@ -1,4 +1,4 @@
-# OpenHeadset native app: design
+# OpenPeripherals native app: design
 
 Approved in conversation on 2026-12-18. The look is "Stage" from `docs/ui-options.html`.
 

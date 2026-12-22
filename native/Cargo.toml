@@ -1,16 +1,16 @@
 [package]
-name = "openheadset"
+name = "openperipherals"
 version = "1.2.0"
 edition = "2024"
-description = "Headset control for Logitech and HyperX"
+description = "Windows controls for headsets, speakers, microphones, mice and keyboards"
 license = "MIT"
 
 [lib]
-name = "openheadset"
+name = "openperipherals"
 path = "src/lib.rs"
 
 [[bin]]
-name = "openheadset-app"
+name = "OpenPeripherals"
 path = "src/main.rs"
 
 [dependencies]

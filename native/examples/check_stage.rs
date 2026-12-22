@@ -5,7 +5,7 @@ slint::include_modules!();
 mod endpoint;
 #[path = "../src/picker.rs"]
 mod picker;
-use openheadset::{discovery, sound};
+use openperipherals::{discovery, sound};
 use slint::ComponentHandle;
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -70,7 +70,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.set_effects(true);
                         endpoint::show_fx(
                             &ui,
-                            openheadset::endpoint_fx::preset(
+                            openperipherals::endpoint_fx::preset(
                                 devices[i as usize - 2].kind == "Microphone",
                                 0,
                             )
@@ -94,7 +94,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         app.set_sheet("".into());
                         endpoint::show_fx(
                             &ui,
-                            Some(&openheadset::model::EndpointFx {
+                            Some(&openperipherals::model::EndpointFx {
                                 pebble_v3: true,
                                 ..Default::default()
                             }),
@@ -114,15 +114,15 @@ fn main() -> Result<(), slint::PlatformError> {
                         let mut controls = endpoint::Controls::new(&device.id);
                         controls.refresh(&ui, &audio);
                         let panel = ui.global::<Endpoint>();
-                        let installed = openheadset::setup::installed();
+                        let installed = openperipherals::setup::installed();
                         let mic = device.kind == sound::Kind::Microphone;
                         panel.set_installed(
                             device.equalizer && installed.equalizer && (!mic || installed.voice),
                         );
-                        let fx = openheadset::endpoint_fx::preset(mic, 0).unwrap();
+                        let fx = openperipherals::endpoint_fx::preset(mic, 0).unwrap();
                         let settings = std::collections::BTreeMap::from([(device.id.clone(), fx)]);
                         let text =
-                            openheadset::endpoint_fx::config(&settings, "flat\r\n", None, true);
+                            openperipherals::endpoint_fx::config(&settings, "flat\r\n", None, true);
                         assert!(text.contains("tolower(deviceGuid)"));
                         println!("{} effects ready {}", device.maker, panel.get_installed());
                         println!(

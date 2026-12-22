@@ -53,7 +53,7 @@ fn menu(s: &State) -> tray_icon::menu::Result<Menu> {
     m.append_items(&[
         &MenuItem::with_id("headset", s.headset.replace('&', "&&"), false, None),
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id("open", "Open OpenHeadset", true, None),
+        &MenuItem::with_id("open", "Show OpenPeripherals", true, None),
         &CheckMenuItem::with_id("eq", "Equalizer", true, s.eq_on, None),
         &profiles,
         &PredefinedMenuItem::separator(),
@@ -73,7 +73,7 @@ impl Tray {
         let shown = State::default();
         let icon = TrayIconBuilder::new()
             .with_icon(icon)
-            .with_tooltip("OpenHeadset")
+            .with_tooltip("OpenPeripherals")
             .with_menu(Box::new(menu(&shown).map_err(|e| e.to_string())?))
             .with_menu_on_left_click(false)
             .build()
@@ -115,7 +115,7 @@ impl Tray {
         if let Ok(m) = menu(&s) {
             self.icon.set_menu(Some(Box::new(m)));
         }
-        let _ = self.icon.set_tooltip(Some(format!("OpenHeadset\n{}", s.headset)));
+        let _ = self.icon.set_tooltip(Some(format!("OpenPeripherals\n{}", s.headset)));
         self.shown = s;
     }
 }

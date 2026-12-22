@@ -1,4 +1,4 @@
-use openheadset::{discovery, hid::gear};
+use openperipherals::{discovery, hid::gear};
 fn main() {
     if std::env::args().any(|arg| arg == "--test-g733-key") {
         use std::{sync::mpsc::channel, time::Duration};

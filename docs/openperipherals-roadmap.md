@@ -1,12 +1,12 @@
 # OpenPeripherals roadmap
 
-Draft for discussion, based on OpenHeadset 1.2.0 at d64465b.
+This plan started from version 1.2.0 at d64465b. See the [README](../README.md) for current support.
 
 ## What the first release should do
 
 Open the app on the last selected device. Use the device name to switch between a headset, speakers, a standalone microphone, a mouse and a keyboard. Choose speakers for playback and a USB mic for chat. Tune each independently. Adjust a supported mouse's DPI and a supported keyboard's lighting. Unplug the headset and keep working. Reconnect it and recover its settings without changing the other devices.
 
-Keep Windows, Rust, Slint, the tray and local settings. Build in `native/`. Leave the older Electron app untouched during the transition. Ship the first preview under the OpenPeripherals name after upgrade testing. Decide on the GitHub rename separately with the repository owner.
+Keep Windows, Rust, Slint, the tray and local settings. Build in `native/`. Keep the older Electron interface separate. Test upgrades before publishing the first OpenPeripherals release.
 
 ## Keep the existing Stage
 
@@ -93,6 +93,6 @@ For each model, record vendor/product IDs, firmware, connection type, feature, p
 ### 5. Release and expand
 
 - Audit executable metadata, tray identity, single-instance lock, startup entries, settings directory, Equalizer APO includes and voice plug-in paths. Retain compatibility names where a rename could break installed audio processing. Verify one startup entry and one running app after upgrade.
-- Test a clean install and an upgrade with and without Equalizer APO. Exercise sleep, wake, unplug, reconnect, app restart and failed writes. Run `cargo test` and `cargo build --release` from `native/`. Use an isolated `OPENHEADSET_DIR` for development and real Windows hardware for final acceptance.
+- Test a clean install and an upgrade with and without Equalizer APO. Exercise sleep, wake, unplug, reconnect, app restart and failed writes. Run `cargo test` and `cargo build --release` from `native/`. Use an isolated `OPENPERIPHERALS_DIR` for development and real Windows hardware for final acceptance.
 - Add profiles that reference per-device settings. Preview changes, report partial failures and allow restoring previous values. Add per-game switching and lighting sync after manual switching is reliable.
 - Defer macros, system-wide input interception, firmware updates and additional operating systems until the core device model is proven.

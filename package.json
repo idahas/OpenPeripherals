@@ -1,9 +1,9 @@
 {
-  "name": "openheadset",
+  "name": "openperipherals",
   "version": "0.3.0",
-  "description": "Open source headset configurator",
+  "description": "Open source peripheral configurator",
   "main": "main.js",
-  "author": "OpenHeadset",
+  "author": "OpenPeripherals",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -14,8 +14,9 @@
     "electron-builder": "25.1.8"
   },
   "build": {
-    "appId": "app.openheadset",
-    "productName": "OpenHeadset",
+    "appId": "app.openperipherals",
+    "productName": "OpenPeripherals",
+    "artifactName": "OpenPeripherals.${ext}",
     "files": ["main.js", "preload.js", "index.html"],
     "win": { "target": "portable" }
   }

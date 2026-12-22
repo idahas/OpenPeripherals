@@ -605,16 +605,16 @@ component DevicePage inherits Page {
 component SettingsPage inherits Page {
     name: "settings";
     VerticalLayout {
-        x: 300px;
+        x: (parent.width - self.width) / 2;
         y: 110px;
-        width: 480px;
+        width: 600px;
         spacing: 22px;
         alignment: start;
         Toggle { text: "Start with Windows, in the background"; on: App.autostart; toggled(v) => { App.set-autostart(v); } }
         Toggle { text: "Reduce motion"; on: App.reduce-motion; toggled(v) => { App.set-reduce-motion(v); } }
         Toggle { text: "Start the voice changer with the app"; on: App.voice-autostart; toggled(v) => { App.set-voice-autostart(v); } }
         Text {
-            text: "Everything you change is saved at once. Closing the window keeps OpenHeadset running next to the clock.";
+            text: "Everything you change is saved at once. Closing the window keeps OpenPeripherals running next to the clock.";
             color: Theme.muted;
             font-size: 15px;
             wrap: word-wrap;
@@ -625,10 +625,10 @@ component SettingsPage inherits Page {
             Pill { text: "Sound setup"; on: true; clicked => { App.open-setup(); } }
             Pill { text: "Sound devices"; clicked => { App.sheet = "sound"; } }
             Pill { text: "Settings folder"; clicked => { App.open-folder(); } }
-            Pill { text: "Quit OpenHeadset"; clicked => { App.quit(); } }
+            Pill { text: "Quit OpenPeripherals"; clicked => { App.quit(); } }
         }
         Text {
-            text: "OpenHeadset " + App.version + ". Headphone measurements from AutoEq. Not affiliated with Logitech or HyperX.";
+            text: "OpenPeripherals " + App.version + ". Headphone measurements from AutoEq. Not affiliated with Logitech or HyperX.";
             color: Theme.muted;
             font-size: 13px;
             wrap: word-wrap;
@@ -892,7 +892,7 @@ component SetupSheet inherits Sheet {
     Text {
         text: App.setup-step == 0 ? "What do you listen with?"
             : App.setup-step == 1 ? "Which microphone do you use?"
-            : App.setup-step == 2 ? "What should OpenHeadset add?"
+            : App.setup-step == 2 ? "What should OpenPeripherals add?"
             : App.setup-busy ? "Setting up your sound" : App.setup-failed ? "Not finished yet" : "Your sound is ready";
         color: Theme.text;
         font-size: 28px;
@@ -997,7 +997,7 @@ export struct Peripheral {
 }
 
 export component MainWindow inherits Window {
-    title: "OpenHeadset";
+    title: "OpenPeripherals";
     icon: @image-url("../assets/icon.png");
     background: Theme.bg;
     default-font-family: "Segoe UI";
@@ -1339,7 +1339,7 @@ export component MainWindow inherits Window {
                 wrap: word-wrap; color: Theme.muted;
             }
             if root.device.kind == "Microphone": Label {
-                text: "The voice plug-in will also be installed. Custom voice effects run while OpenHeadset is open, including in the tray.";
+                text: "The voice plug-in will also be installed. Custom voice effects run while OpenPeripherals is open, including in the tray.";
                 wrap: word-wrap; color: Theme.muted;
             }
             HorizontalLayout {

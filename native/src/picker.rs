@@ -1,5 +1,5 @@
 use crate::{App, MainWindow, Peripheral};
-use openheadset::{
+use openperipherals::{
     discovery::Device,
     sound::{Kind, Sound},
 };

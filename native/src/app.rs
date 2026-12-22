@@ -3,7 +3,7 @@ use crate::{App, Choice, Dot, FoundEq, MainWindow, Node, SoundDevice, Theme};
 use crate::{Endpoint, endpoint};
 mod calibration;
 mod shortcuts;
-use openheadset::{
+use openperipherals::{
     apo::{self, ApoError},
     autoeq::{self, Entry},
     discovery,
@@ -247,7 +247,7 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
     if !win::single_instance(|| post(State::show)) {
         return Ok(());
     }
-    let (store, s, loaded) = Store::open(openheadset::store::default_dir());
+    let (store, s, loaded) = openperipherals::store::open_default();
     let ui = MainWindow::new()?;
     let engine = Engine::spawn(|e| post(move |s| s.on_headset(e)));
     let tray = Tray::new(|a| post(move |s| s.on_tray(a)));
@@ -318,7 +318,7 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
         Loaded::Fine => {}
         Loaded::Damaged => state.say("The settings file was damaged. A copy was kept and the defaults are in use."),
         Loaded::Locked => {
-            state.say("Another program is using the settings file. Nothing is saved until you quit and open OpenHeadset again.")
+            state.say("Another program is using the settings file. Nothing is saved until you quit and open OpenPeripherals again.")
         }
     }
     // After Locked the settings in use are not the user's, so autostart stays as it is.
@@ -464,7 +464,7 @@ impl State {
         }
         self.s.prefs.tray_tip_shown = true;
         self.dirty();
-        self.say("OpenHeadset keeps running next to the clock. Open it again from its icon there.");
+        self.say("OpenPeripherals keeps running next to the clock. Open it again from its icon there.");
         self.hide_at = Some(Instant::now() + Duration::from_millis(3500));
     }
 
@@ -657,7 +657,7 @@ impl State {
             return;
         }
         let shared_eq = apo::to_text(&if system { e } else { EqState { on: false, ..e } });
-        let text = openheadset::endpoint_fx::config(
+        let text = openperipherals::endpoint_fx::config(
             &self.s.endpoint_fx, &shared_eq, voice.then_some(&self.s.voice), installed.voice && !self.leaving,
         );
         if !again && self.apo_text.as_ref() == Some(&text) {
@@ -1118,7 +1118,7 @@ impl State {
         thread::spawn(move || {
             let result = if engine::demo() {
                 thread::sleep(Duration::from_secs(4));
-                if std::env::var_os("OPENHEADSET_DEMO_FAILS").is_some() {
+                if std::env::var_os("OPENPERIPHERALS_DEMO_FAILS").is_some() {
                     Err("This is how a problem is shown.".into())
                 } else {
                     Ok("This is how the result is shown.".into())
@@ -1224,13 +1224,13 @@ impl State {
             "mids" => fx.tone[1] = gain,
             "treble" => fx.tone[2] = gain,
             "preset" => {
-                let Some(preset) = openheadset::endpoint_fx::preset(mic, value) else { return };
+                let Some(preset) = openperipherals::endpoint_fx::preset(mic, value) else { return };
                 fx = preset;
                 self.ui().set_sheet("".into());
             }
             "pitch" if mic => fx.pitch = gain,
             "trim" if mic => fx.voice_level = Some(value.clamp(60, 150) as u8),
-            "pebble" if !mic && openheadset::endpoint_fx::is_pebble(&d.maker) => {
+            "pebble" if !mic && openperipherals::endpoint_fx::is_pebble(&d.maker) => {
                 fx = EndpointFx { pebble_v3: true, ..Default::default() };
                 self.ui().set_sheet("".into());
             }
@@ -1255,7 +1255,7 @@ impl State {
         let json = ("OpenPeripherals preset", "json");
         if action == "export" {
             let fx = self.s.endpoint_fx.get(&id).cloned().unwrap_or_default();
-            let text = match openheadset::endpoint_fx::export(mic, fx) {
+            let text = match openperipherals::endpoint_fx::export(mic, fx) {
                 Ok(text) => text,
                 Err(e) => return self.say(e),
             };
@@ -1272,9 +1272,9 @@ impl State {
                 return s.say("Choose a preset smaller than 256 KB.");
             }
             match std::fs::read_to_string(path).map_err(|e| e.to_string())
-                .and_then(|text| openheadset::endpoint_fx::import(mic, &text, apo)) {
+                .and_then(|text| openperipherals::endpoint_fx::import(mic, &text, apo)) {
                 Ok(fx) => {
-                    if fx.pebble_v3 && !s.selected_audio().is_some_and(|d| openheadset::endpoint_fx::is_pebble(&d.maker)) {
+                    if fx.pebble_v3 && !s.selected_audio().is_some_and(|d| openperipherals::endpoint_fx::is_pebble(&d.maker)) {
                         return s.say("This correction is only for the Creative Pebble V3.");
                     }
                     s.store_effects(id, fx);
@@ -1455,7 +1455,7 @@ impl State {
             Some(Gap::Setup) if self.setup_busy => format!("Setting up {name}…"),
             Some(Gap::Setup) => format!("The voice changer is not in {name} yet."),
             None if self.store.locked() => {
-                "Your settings could not be read, so nothing is changed. Start OpenHeadset again.".into()
+                "Your settings could not be read, so nothing is changed. Start OpenPeripherals again.".into()
             }
             None => match (&self.apo_error, &self.voice_error) {
                 (Some(ApoError::Denied | ApoError::Other(_) | ApoError::NotInstalled), _) => {
@@ -1614,7 +1614,7 @@ impl State {
                 self.use_profile(&p.name);
                 self.say(format!("Profile “{}” added", p.name));
             }
-            Ok(_) => self.say("That file is not an OpenHeadset profile."),
+            Ok(_) => self.say("That file is not an OpenPeripherals profile."),
             Err(e) => self.say(format!("The profile could not be read: {e}")),
         }
     }
@@ -2095,12 +2095,12 @@ impl State {
         } else {
             s.say("Choose a profile first.")
         });
-        on!(on_import_profile() => |_s| State::pick("Import profile", None, ("OpenHeadset profile", "json"), State::import_profile));
+        on!(on_import_profile() => |_s| State::pick("Import profile", None, ("OpenPeripherals profile", "json"), State::import_profile));
         on!(on_export_profile() => |s| {
             match s.s.profile.as_ref().and_then(|n| s.s.profiles.iter().find(|p| p.name == *n)) {
                 Some(p) => {
                     let text = serde_json::to_string_pretty(p).unwrap_or_default();
-                    State::pick("Export profile", Some(p.name.clone()), ("OpenHeadset profile", "json"), |s, p| s.written(p, text))
+                    State::pick("Export profile", Some(p.name.clone()), ("OpenPeripherals profile", "json"), |s, p| s.written(p, text))
                 }
                 None => s.say("Choose a profile first."),
             }
@@ -2123,7 +2123,7 @@ impl State {
 fn file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
     let n = n.trim_matches(['.', ' ']);
-    if n.is_empty() { "OpenHeadset".into() } else { n.into() }
+    if n.is_empty() { "OpenPeripherals".into() } else { n.into() }
 }
 
 /// Changes nothing about the sound.

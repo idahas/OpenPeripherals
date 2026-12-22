@@ -1,6 +1,6 @@
 # OpenPeripherals · Windows preview
 
-OpenPeripherals extends OpenHeadset with a device picker for headsets, speakers, microphones, mice and keyboards. Select the device name beside **Settings** to switch views. Browsing leaves your Windows audio defaults alone.
+OpenPeripherals provides a device picker for headsets, speakers, microphones, mice and keyboards. Select the device name beside **Settings** to switch views. Browsing leaves your Windows audio defaults alone.
 
 ![Mouse sensitivity, polling rate and button mapping alongside the G733 headset controls](docs/peripheral-controls.png)
 
@@ -20,14 +20,17 @@ G502 LIGHTSPEED readouts have been checked on hardware. G502 X support, mouse se
 
 ## Run the native app
 
-Install [Rust](https://rustup.rs) and Visual Studio C++ Build Tools on Windows. Quit any running OpenHeadset copy from its tray menu first. Otherwise Windows may bring that copy forward.
+Install [Rust](https://rustup.rs) and Visual Studio C++ Build Tools on Windows. Quit any earlier version from the tray before starting the new build.
 
 ```powershell
 cd native
 cargo test --locked
-cargo run --locked --bin openheadset-app
+cargo build --release --locked
+.\target\release\OpenPeripherals.exe
 ```
 
-The window and settings folder retain the OpenHeadset name. A normal launch uses existing settings and applies the saved startup preference. For a separate preview, set `$env:OPENHEADSET_DIR = "$PWD\target\preview"` before launching. This isolates settings and redirects Equalizer APO configuration to the preview folder. Hardware controls are still live.
+On first launch, OpenPeripherals copies existing settings into `%APPDATA%\OpenPeripherals` and applies the saved startup preference. Existing Equalizer APO includes are reused to avoid applying effects twice. If prompted, use **Sound setup** to install the renamed voice plug-in.
+
+For a separate preview, set `$env:OPENPERIPHERALS_DIR = "$PWD\target\preview"` before launching. This isolates settings and redirects Equalizer APO configuration to the preview folder. Hardware controls are still live.
 
 See the [Windows guide](native/README.md) for audio setup, button mapping and troubleshooting. The [roadmap](docs/openperipherals-roadmap.md) describes planned work. The older Electron files at the repository root are separate from this preview.

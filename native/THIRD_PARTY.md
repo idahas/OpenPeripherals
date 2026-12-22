@@ -19,13 +19,13 @@ Pasanen, MIT licence. The equalizer options name who measured your headset.
 
 ## Programs it can install
 
-It is not part of OpenHeadset. It is downloaded unchanged from its makers when you ask for it.
+It is not part of OpenPeripherals. It is downloaded unchanged from its makers when you ask for it.
 
 - [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), GPL version 2 or later
   How its Device Selector switches it on for a device was learned from its source code. None of that
   code is used.
 
-The voice changer is OpenHeadset's own add-on for it. It is written without any VST development kit.
+The voice changer is OpenPeripherals's own add-on for it. It is written without any VST development kit.
 VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## Libraries

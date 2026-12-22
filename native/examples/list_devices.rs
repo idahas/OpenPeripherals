@@ -1,5 +1,5 @@
 //! Read-only diagnostic. Keep instance IDs and serial numbers out of the output.
-use openheadset::{discovery, sound};
+use openperipherals::{discovery, sound};
 
 fn main() {
     let usb = discovery::inputs().expect("Windows HID enumeration failed");
