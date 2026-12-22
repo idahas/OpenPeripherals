@@ -1,4 +1,5 @@
 use super::{State, post, win};
+use std::sync::mpsc::Sender;
 use crate::Extras;
 use slint::{ComponentHandle, Global};
 use windows::{
@@ -77,6 +78,11 @@ fn lighting(
     *slot = Some(lamp);
     Ok("Applied to all zones.".into())
 }
+/// Device, what to do, three numbers and a colour.
+pub(super) type Job = (i32, String, i32, i32, i32, [u8; 3]);
+/// The same colour for every light, or back to Windows. Nobody waits for the answer.
+pub(super) const PAINT: &str = "paint";
+pub(super) const UNPAINT: &str = "unpaint";
 /// Which of the remembered settings an operation is about: the mouse, the microphone, and the
 /// keyboard's lights and keys.
 fn place(kind: i32, op: &str, a: i32) -> usize {
@@ -89,7 +95,7 @@ fn place(kind: i32, op: &str, a: i32) -> usize {
     }
 }
 impl State {
-    pub(super) fn connect_extras(&self) {
+    pub(super) fn connect_extras(&self) -> Sender<Job> {
         let panel = Extras::get(&self.ui);
         panel.on_link(|keyboard| {
             win::open(if keyboard {
@@ -98,7 +104,8 @@ impl State {
                 "ms-settings:personalization-lighting"
             })
         });
-        let (tx, rx) = std::sync::mpsc::channel::<(i32, String, i32, i32, i32, [u8; 3])>();
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let painter = tx.clone();
         std::thread::spawn(move || {
             let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
             let mut lamps = [None, None];
@@ -106,6 +113,17 @@ impl State {
             // answer. The panel then shows what was last read or applied.
             let mut known: [qk::Settings; 4] = Default::default();
             while let Ok((kind, op, a, b, c, rgb)) = rx.recv() {
+                if op == PAINT || op == UNPAINT {
+                    let _ = match kind {
+                        3 if op == PAINT => qk::run("light", 0, b, 0, rgb),
+                        1 | 2 if initialized => {
+                            let op = if op == PAINT { "light" } else { "release" };
+                            lighting(&mut lamps[kind as usize - 1], kind, op, b, rgb)
+                        }
+                        _ => continue,
+                    };
+                    continue;
+                }
                 let known = &mut known[place(kind, &op, a)];
                 let result = match kind {
                     3 if op == "inspect" => qk::inspect(a == 1).map(|mut s| {
@@ -174,6 +192,7 @@ impl State {
                 panel.set_status("Restart OpenPeripherals to reconnect.".into());
             }
         });
+        painter
     }
 }
 #[cfg(test)]

@@ -270,6 +270,141 @@ pub struct UserPreset {
     pub eq: EqState,
 }
 
+/// The whole desk at one moment. `None` means "leave that as it is".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DeskScene {
+    pub name: String,
+    /// Equalizer, headset light, sidetone and voice.
+    pub sound: Option<Profile>,
+    /// The profile those followed, if they did.
+    pub profile: Option<String>,
+    pub voice_on: Option<bool>,
+    pub output: Option<DeskDevice>,
+    pub input: Option<DeskDevice>,
+    /// DPI and polling rate by mouse.
+    pub mice: BTreeMap<String, (u16, u16)>,
+    pub light: Option<Paint>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Paint {
+    /// Every device keeps its own light.
+    Own,
+    /// One colour for every light.
+    Color([u8; 3]),
+}
+
+/// A sound device, by the id Windows gives it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DeskDevice {
+    pub id: String,
+    pub name: String,
+    pub volume: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum When {
+    /// File name in small letters.
+    App(String),
+    /// Minutes since midnight.
+    Time { from: u16, to: u16 },
+    Headset(bool),
+    Battery(u8),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: u32,
+    pub on: bool,
+    pub when: When,
+    pub scene: String,
+    /// Put everything back when it no longer holds.
+    pub back: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Desk {
+    pub scenes: Vec<DeskScene>,
+    /// The scene chosen last, until something else is.
+    pub scene: Option<String>,
+    pub autopilot: bool,
+    pub rules: Vec<Rule>,
+    /// The rule in charge, and how the desk was before. Kept over a restart.
+    pub active: Option<u32>,
+    pub before: Option<Box<DeskScene>>,
+    pub color: Option<[u8; 3]>,
+    pub popups: bool,
+    pub battery_alerts: bool,
+    /// Sound goes to the headset when it is switched on, and back when it is off.
+    pub follow: bool,
+    /// Where it goes back to.
+    pub speakers: Option<String>,
+    pub mute_light: bool,
+    pub spectrum: bool,
+    pub keyboard_light: bool,
+}
+
+impl Default for Desk {
+    fn default() -> Self {
+        Desk {
+            scenes: vec![],
+            scene: None,
+            autopilot: true,
+            rules: vec![],
+            active: None,
+            before: None,
+            color: None,
+            popups: true,
+            battery_alerts: true,
+            follow: false,
+            speakers: None,
+            mute_light: false,
+            spectrum: true,
+            keyboard_light: false,
+        }
+    }
+}
+
+impl Desk {
+    pub fn put(&mut self, scene: DeskScene) {
+        match self.scenes.iter_mut().find(|s| s.name == scene.name) {
+            Some(s) => *s = scene,
+            None => self.scenes.push(scene),
+        }
+    }
+
+    /// Rules for a scene go with it.
+    pub fn remove(&mut self, name: &str) {
+        self.scenes.retain(|s| s.name != name);
+        self.rules.retain(|r| r.scene != name);
+        self.scene.take_if(|s| s == name);
+    }
+
+    pub fn add(&mut self, when: When, scene: String, back: bool) {
+        let id = self.rules.iter().map(|r| r.id).max().unwrap_or(0).max(self.active.unwrap_or(0)) + 1;
+        self.rules.push(Rule { id, on: true, when, scene, back });
+    }
+
+    fn sanitize(&mut self) {
+        for s in self.scenes.iter_mut().chain(self.before.as_deref_mut()) {
+            if let Some(p) = &mut s.sound {
+                p.eq.sanitize();
+                p.pitch = p.pitch.clamp(-12, 12);
+                p.sidetone = p.sidetone.map(|v| v.min(100));
+            }
+            for d in s.output.iter_mut().chain(&mut s.input) {
+                d.volume = d.volume.map(|v| v.min(100));
+            }
+        }
+        self.scenes.retain(|s| !s.name.trim().is_empty());
+        let names: Vec<_> = self.scenes.iter().map(|s| s.name.clone()).collect();
+        self.rules.retain(|r| names.contains(&r.scene));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -307,6 +442,7 @@ pub struct Settings {
     /// No entry means the endpoint follows the original system-wide filters.
     pub endpoint_fx: BTreeMap<String, EndpointFx>,
     pub prefs: Prefs,
+    pub desk: Desk,
     pub voice: VoiceSettings,
     pub profiles: Vec<Profile>,
     pub profile: Option<String>,
@@ -334,6 +470,18 @@ pub struct EndpointFx {
     pub denoise: bool,
 }
 
+impl EndpointFx {
+    fn sanitize(&mut self) {
+        self.speaker_trim = self.speaker_trim.map(|v| v.clamp(-12, 12));
+        self.voice_level = self.voice_level.map(|v| v.clamp(60, 150));
+        if let Some(eq) = &mut self.imported {
+            eq.sanitize();
+        }
+        self.tone = self.tone.map(|v| v.clamp(-12, 12));
+        self.pitch = self.pitch.clamp(-12, 12);
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let p = |name: &str, preset: usize, color, effect, sidetone| Profile {
@@ -350,6 +498,7 @@ impl Default for Settings {
             custom_keys: BTreeMap::new(),
             endpoint_fx: BTreeMap::new(),
             prefs: Prefs::default(),
+            desk: Desk::default(),
             voice: VoiceSettings::default(),
             profiles: vec![
                 p("Gaming", 2, [0xff, 0xb0, 0x2e], Effect::Breathing, 35),
@@ -365,13 +514,8 @@ impl Default for Settings {
 
 impl Settings {
     pub fn sanitize(&mut self) {
-        for fx in self.endpoint_fx.values_mut() {
-            fx.speaker_trim = fx.speaker_trim.map(|v| v.clamp(-12,12));
-            fx.voice_level = fx.voice_level.map(|v| v.clamp(60, 150));
-            if let Some(eq) = &mut fx.imported { eq.sanitize(); }
-            fx.tone = fx.tone.map(|v| v.clamp(-12, 12));
-            fx.pitch = fx.pitch.clamp(-12, 12);
-        }
+        self.endpoint_fx.values_mut().for_each(EndpointFx::sanitize);
+        self.desk.sanitize();
         for p in &mut self.profiles {
             p.eq.sanitize();
             p.pitch = p.pitch.clamp(-12, 12);
@@ -551,6 +695,23 @@ mod tests {
         let mut s = Settings::default();
         s.apply_profile("Gaming", "g733", Output::Headset);
         assert_eq!(s.snapshot("Gaming", "g733"), s.profiles[0]);
+    }
+
+    #[test]
+    fn the_desk_survives_a_restart_and_loses_dangling_rules() {
+        let mut s = Settings::default();
+        s.desk.put(DeskScene { name: "Night".into(), light: Some(Paint::Color([1, 2, 3])), ..DeskScene::default() });
+        s.desk.add(When::Time { from: 1320, to: 420 }, "Night".into(), true);
+        s.desk.add(When::App("a.exe".into()), "Gone".into(), true);
+        let mut back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        back.sanitize();
+        assert_eq!(back.desk.rules.len(), 1);
+        back.desk.remove("Night");
+        assert!(back.desk.rules.is_empty() && back.desk.scenes.is_empty());
+        // Settings from before there was a desk.
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.desk.popups && !old.desk.follow);
     }
 
     #[test]

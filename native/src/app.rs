@@ -2,6 +2,7 @@
 use crate::{App, Choice, Dot, FoundEq, MainWindow, Node, SoundDevice, Theme};
 use crate::{Endpoint, endpoint};
 mod calibration;
+mod desk;
 mod extras;
 mod shortcuts;
 use openperipherals::{
@@ -177,6 +178,7 @@ impl Finder {
 
 struct State {
     gear: shortcuts::Manager,
+    desk: desk::Runtime,
     ui: MainWindow,
     lists: Lists,
     tray: Option<Tray>,
@@ -246,17 +248,26 @@ struct State {
     timer: Timer,
 }
 
-pub fn run(background: bool) -> Result<(), slint::PlatformError> {
-    if !win::single_instance(|| post(State::show)) {
+/// `asked` when this start came with something to do.
+pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
+    if !win::single_instance(|| post(State::called)) {
         return Ok(());
     }
+    if !asked {
+        // Left over from a copy that ended before it could look.
+        openperipherals::store::asked();
+    }
     let (store, s, loaded) = openperipherals::store::open_default();
+    if loaded == Loaded::Fine {
+        let _ = store.keep_daily(win::today().0);
+    }
     let ui = MainWindow::new()?;
     let engine = Engine::spawn(|e| post(move |s| s.on_headset(e)));
     let tray = Tray::new(|a| post(move |s| s.on_tray(a)));
     let now = Instant::now();
     let mut state = State {
         gear: Default::default(),
+        desk: Default::default(),
         lists: Lists::default(),
         tray: None,
         store,
@@ -344,6 +355,7 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
                     s.usb = devices;
                     s.refresh_gear();
                     s.refresh_picker();
+                    s.paint(true);
                 });
             }
             if watch.is_none() {
@@ -378,6 +390,10 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
         });
     }, |id, data| post(move |s| s.hotkey_pressed(id, data)));
     with(|s| s.start_hotkeys(window));
+    with(State::start_desk);
+    if asked {
+        with(State::called);
+    }
     let result = slint::run_event_loop_until_quit();
     // Dropped here so the tray icon ends before the process does.
     let state = STATE.with(|s| s.borrow_mut().take());
@@ -440,6 +456,8 @@ impl State {
             self.set_timer(FRAME);
         }
         State::present(100);
+        // Windows lets the app in front use the lights.
+        self.paint(true);
         self.apo_retry = Instant::now();
         self.offer_setup();
     }
@@ -502,6 +520,8 @@ impl State {
                 self.edit_eq(|e| e.on = on);
             }
             Action::Profile(name) => self.use_profile(&name),
+            Action::Scene(name) => self.choose_scene(&name),
+            Action::Autopilot => self.set_autopilot(!self.s.desk.autopilot),
             Action::UseDevice(id) => self.use_device(id),
             Action::Quit => return self.quit(),
         }
@@ -588,7 +608,14 @@ impl State {
 
     /// Send what is saved for this headset. The worker leaves out what it already has.
     fn send(&self) {
-        self.engine.send(engine::Command::Apply(self.key.clone(), self.device()));
+        let mut d = self.device();
+        if let Some(l) = self.painted_light() {
+            d.light = Some(l);
+        }
+        if self.desk.comparing && let Some(e) = &mut d.eq {
+            *e = desk::plain(e);
+        }
+        self.engine.send(engine::Command::Apply(self.key.clone(), d));
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut DeviceSettings)) {
@@ -631,6 +658,7 @@ impl State {
         e.sanitize();
         // What is still being loaded would replace this.
         self.finder.clicked = None;
+        self.desk.comparing = false;
         if self.voice_on {
             self.voice_changed();
         } else {
@@ -649,6 +677,9 @@ impl State {
     fn edit_light(&mut self, f: impl FnOnce(&mut Light)) {
         let mut l = self.light();
         f(&mut l);
+        // Its own light again, not the one for the whole desk.
+        self.s.desk.color = None;
+        self.paint(false);
         self.edit(|d| d.light = Some(l));
     }
 
@@ -699,6 +730,7 @@ impl State {
             self.voice_stuck = false;
             return;
         }
+        let e = if self.desk.comparing { desk::plain(&e) } else { e };
         let shared_eq = apo::to_text(&if system { e } else { EqState { on: false, ..e } });
         let text = openperipherals::endpoint_fx::config(
             &self.s.endpoint_fx, &shared_eq, voice.then_some(&self.s.voice), installed.voice && !self.leaving,
@@ -1710,6 +1742,7 @@ impl State {
 
     fn tick(&mut self) {
         self.gear_tick();
+        self.desk_tick();
         self.poll_calibration();
         let now = Instant::now();
         let past = |t: &mut Option<Instant>| t.take_if(|t| *t <= now).is_some();
@@ -1782,7 +1815,9 @@ impl State {
         let page = self.ui().get_page();
         let level = self.voice_level(page == "voice");
         let voice = (page == "voice").then_some((self.s.voice.preset, level));
-        let t = Target { eq: &e, light: self.caps.light.then(|| self.light()), voice, still: self.s.prefs.reduce_motion };
+        let busy = self.show_spectrum(page == "eq" && !speaker);
+        let light = self.painted_light().unwrap_or_else(|| self.light());
+        let t = Target { eq: &e, light: self.caps.light.then_some(light), voice, still: self.s.prefs.reduce_motion };
         let pace = self.scene.step_trimmed(frames, &t, trim);
         let [r, g, b] = self.scene.colour();
         Theme::get(&self.ui).set_glow_color(slint::Color::from_rgb_u8(r, g, b));
@@ -1806,7 +1841,7 @@ impl State {
         } else if page == "eq" {
             self.show_nodes(&e);
         }
-        pace
+        if busy && pace == Pace::Still { Pace::Slow } else { pace }
     }
 
     fn show_nodes(&self, e: &EqState) {
@@ -2013,6 +2048,7 @@ impl State {
         Theme::get(&self.ui).set_palette(self.s.prefs.palette.min(2).into());
         Theme::get(&self.ui).set_daylight(self.s.prefs.daylight);
 
+        self.sync_desk();
         let headset = match &self.name {
             Some(n) if state.is_empty() => n.clone(),
             Some(n) => format!("{n}: {state}"),
@@ -2026,7 +2062,8 @@ impl State {
             };
             let w = self.windows.as_ref().unwrap_or(&none);
             let (outputs, inputs) = (list(&w.outputs, false, &w.output), list(&w.inputs, true, &w.input));
-            t.update(tray::State { eq_on: e.on, profiles, outputs, inputs, headset });
+            let scenes = self.s.desk.scenes.iter().map(|x| (x.name.clone(), self.s.desk.scene.as_ref() == Some(&x.name))).collect();
+            t.update(tray::State { eq_on: e.on, profiles, scenes, autopilot: self.s.desk.autopilot, outputs, inputs, headset });
         }
         self.refresh_batteries();
     }
@@ -2034,7 +2071,8 @@ impl State {
     /// Wire up every control once.
     fn connect(&mut self) {
         self.connect_gear();
-        self.connect_extras();
+        self.desk.lights = Some(self.connect_extras());
+        self.connect_desk();
         let l = &self.lists;
         let ui = self.ui();
         ui.set_version(env!("CARGO_PKG_VERSION").into());

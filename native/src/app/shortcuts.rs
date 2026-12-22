@@ -1,5 +1,7 @@
 mod keys;
 use super::{State, post, with};
+/// The first after the keys of one's own.
+const NEXT_SCENE: u8 = 11;
 use crate::{Gear, mouse};
 use keys::{CUSTOM, Hotkeys, KEYBOARD};
 use openperipherals::model::Chord;
@@ -8,7 +10,7 @@ use openperipherals::{
     hid::gear::{self, Command, Event, HEADSET, Reading, Worker},
     sound::{self, Volume},
 };
-use slint::{Global, ModelRc};
+use slint::{ComponentHandle, Global, ModelRc};
 use std::collections::{BTreeMap, HashMap};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -96,7 +98,37 @@ fn slot_for(map: &BTreeMap<u8, Chord>, key: u16) -> Option<(u8, bool)> {
 }
 
 impl State {
+    /// The mice that answer: name, DPI and polling rate.
+    pub(super) fn mice(&self) -> impl Iterator<Item = (&String, &Reading)> {
+        self.gear.devices.iter().filter(|(id, d)| *id != HEADSET && d.reading.dpi > 0).map(|(id, d)| (id, &d.reading))
+    }
+    pub(super) fn set_mouse(&self, id: &str, dpi: u16, hz: u16) {
+        let Some(d) = self.gear.devices.get(id) else { return };
+        if d.reading.dpi != dpi && d.reading.steps.contains(&dpi) {
+            d.worker.send(Command::Dpi(dpi));
+        }
+        if d.reading.hz != hz && d.reading.rates.contains(&hz) {
+            d.worker.send(Command::Rate(hz));
+        }
+    }
+    pub(super) fn mute_microphone(&mut self) {
+        let msg = run_action(1).unwrap_or_else(|e| e);
+        self.told_mute(&msg);
+        self.say(msg);
+    }
+    /// After other settings were loaded.
+    pub(super) fn restart_hotkeys(&mut self) {
+        for slot in 1..=6 {
+            let _ = self.gear.hotkeys.replace(slot, None);
+        }
+        for (id, d) in &mut self.gear.devices {
+            d.requested = enabled(self.s.button_maps.get(id), id == HEADSET);
+            d.worker.send(Command::Listen(d.requested));
+        }
+        self.start_hotkeys(self.gear.hotkeys.window);
+    }
     pub(super) fn refresh_batteries(&mut self) {
+        self.battery_alerts();
         use openperipherals::tray::battery::Battery;
         if self.leaving || engine::demo() {
             return;
@@ -148,7 +180,7 @@ impl State {
         }
         for slot in 1..=6 {
             let action = mapped(self.s.button_maps.get(KEYBOARD), false, slot);
-            if !(1..=CUSTOM).contains(&action) {
+            if !(1..=NEXT_SCENE).contains(&action) {
                 continue;
             }
             if let Some(&c) = self.s.hotkeys.get(&slot)
@@ -200,8 +232,11 @@ impl State {
             {
                 self.emit_keys(key.to_owned(), c, label, 0);
             }
+        } else if action == NEXT_SCENE {
+            self.next_scene();
         } else {
             let msg = run_action(action).unwrap_or_else(|e| e);
+            self.told_mute(&msg);
             self.feedback(key, msg);
         }
     }
@@ -243,7 +278,7 @@ impl State {
     ) -> Result<(), &'static str> {
         let key = self.gear.mapping.clone();
         let keyboard = key == KEYBOARD;
-        if self.ui().get_sheet() != "buttons" || action > CUSTOM {
+        if self.ui().get_sheet() != "buttons" || action > NEXT_SCENE {
             return Err("Reopen shortcuts.");
         }
         let min = if keyboard || key == HEADSET { 1 } else { 3 };
@@ -422,11 +457,17 @@ impl State {
         else {
             return;
         };
-        let panel = Gear::get(&self.ui);
+        let ui = self.ui.as_weak();
+        let Some(ui) = ui.upgrade() else { return };
+        let panel = Gear::get(&ui);
         match event {
             Event::Update(r) => {
-                d.reading = r;
+                let before = std::mem::replace(&mut d.reading, r).dpi;
                 d.status.clear();
+                let dpi = d.reading.dpi;
+                if before > 0 && dpi > 0 && before != dpi {
+                    self.pop(format!("{dpi} DPI"), false);
+                }
             }
             Event::Offline(reason) => {
                 d.status = reason;
@@ -452,6 +493,7 @@ impl State {
                 return;
             }
         }
+        let Some(d) = self.gear.devices.get(&key) else { return };
         if key == HEADSET {
             panel.set_headset_keys(d.reading.count.into());
         }

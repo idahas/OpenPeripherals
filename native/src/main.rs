@@ -16,7 +16,19 @@ fn main() {
         unsafe { std::env::remove_var("OPENPERIPHERALS_DIR") };
         std::process::exit(openperipherals::setup::admin(&args));
     }
-    if let Err(e) = app::run(args.iter().any(|a| a == "--background")) {
+    let request = match args.first().map(String::as_str) {
+        Some("--scene") => args.get(1).map(|name| format!("scene {name}")),
+        Some("--profile") => args.get(1).map(|name| format!("profile {name}")),
+        Some("--next-scene") => Some("next-scene".into()),
+        Some("--mute") => Some("mute".into()),
+        Some("--equalizer") => Some("equalizer".into()),
+        _ => None,
+    };
+    if let Some(r) = &request {
+        // Whichever copy runs does it: the one already open, or this one.
+        let _ = openperipherals::store::ask(r);
+    }
+    if let Err(e) = app::run(request.is_some() || args.iter().any(|a| a == "--background"), request.is_some()) {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("OpenPeripherals")

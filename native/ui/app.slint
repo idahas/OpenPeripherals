@@ -3,6 +3,8 @@ import { PeripheralShape, MapButton } from "peripherals.slint";
 import { Endpoint, AudioPanel } from "audio.slint";
 import { Gear, MousePanel, ButtonControls } from "gear.slint";
 import { Extras, ExtrasPanel } from "extras.slint";
+import { Desk, DeskPanel, Dot, SceneRow, RuleRow, MixerRow } from "desk.slint";
+export { Desk, Dot, SceneRow, RuleRow, MixerRow }
 export { Extras }
 export { Gear }
 export { Endpoint }
@@ -25,12 +27,6 @@ export struct FoundEq {
     name: string,
     about: string,
     line: string,
-    on: bool,
-}
-
-export struct Dot {
-    color: color,
-    name: string,
     on: bool,
 }
 
@@ -396,6 +392,14 @@ component EqPage inherits Page {
             return reject;
         }
     }
+    Path {
+        x: 0; y: 0; width: 1080px; height: 680px;
+        viewbox-width: 1080; viewbox-height: 680;
+        commands: Desk.bars;
+        stroke: Theme.led; stroke-width: 9px; stroke-line-cap: round;
+        fill: transparent;
+        opacity: 0.2;
+    }
     for n in App.nodes: Rectangle {
         x: n.x - 22px;
         y: n.y - 22px;
@@ -456,6 +460,7 @@ component EqPage inherits Page {
             clicked => { App.open-found(); }
         }
         Pill { text: App.noise ? "Stop test sound" : "Test sound"; on: App.noise; clicked => { App.toggle-noise(); } }
+        Pill { text: Desk.comparing ? "Hearing the original" : "Compare"; on: Desk.comparing; clicked => { Desk.compare(!Desk.comparing); } }
         Pill { text: "More"; clicked => { App.sheet = "eq"; } }
     }
     if App.system-note != "": HorizontalLayout {
@@ -851,7 +856,12 @@ component EqSheet inherits Sheet {
         alignment: start;
         Pill { text: "Import file"; clicked => { App.import-eq(); } }
         Pill { text: "Export file"; clicked => { App.export-eq(); } }
-        if App.own-preset: Pill { text: "Delete “" + App.preset + "”"; clicked => { App.delete-preset(); } }
+        Pill { text: "Copy code"; clicked => { Desk.copy-code(); } }
+        Pill { text: "Paste code"; clicked => { Desk.paste-code(); } }
+    }
+    if App.own-preset: HorizontalLayout {
+        alignment: start;
+        Pill { text: "Delete “" + App.preset + "”"; limit: 440px; clicked => { App.delete-preset(); } }
     }
 }
 
@@ -1290,6 +1300,7 @@ export component MainWindow inherits Window {
             Rectangle { horizontal-stretch: 1; }
             Rectangle { width: 24px; Icon { kind: App.output-kind; color: App.into-cable ? Theme.warn : Theme.muted; } }
             Pill { text: "Output · " + App.output-name; limit: 225px; clicked => { App.sheet = "sound"; } }
+            Pill { text: Desk.scene == "" ? "Desk" : "Desk · " + Desk.scene; limit: 150px; clicked => { App.sheet = "desk"; } }
             Pill { text: "Settings"; on: page == "settings"; clicked => { App.page = page == "settings" ? (root.selected == 0 ? "eq" : "preview") : "settings"; } }
         }
 
@@ -1528,6 +1539,12 @@ export component MainWindow inherits Window {
         EqSheet { }
         FoundSheet { }
         SoundSheet { }
+        Sheet {
+            name: "desk";
+            title: "Desk";
+            panel-width: 740px;
+            if App.sheet == "desk": DeskPanel { }
+        }
         SetupSheet { }
 
         // Messages

@@ -2,6 +2,7 @@
 use crate::apo;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     fs::{File, OpenOptions},
     io::{self, Write},
@@ -29,6 +30,7 @@ use windows_sys::Win32::{
         GetFileInformationByHandle, GetFinalPathNameByHandleW, WRITE_DAC,
     },
     System::{
+        DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
         },
@@ -38,7 +40,8 @@ use windows_sys::Win32::{
             SERVICE_ENUMERATE_DEPENDENTS, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS,
             SERVICE_STOP, SERVICE_STOPPED, StartServiceW,
         },
-        SystemInformation::GetSystemDirectoryW,
+        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+        SystemInformation::{GetLocalTime, GetSystemDirectoryW},
         Threading::{
             CreateEventW, CreateMutexW, GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_TERMINATE, SetEvent,
             TerminateProcess, WaitForSingleObject,
@@ -51,7 +54,8 @@ use windows_sys::Win32::{
             ShellExecuteW,
         },
         WindowsAndMessaging::{
-            AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, IsIconic, RegisterClassW, SPI_GETWORKAREA,
+            AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, EnumWindows, GetForegroundWindow,
+            GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW, SPI_GETWORKAREA,
             SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, SystemParametersInfoW, WM_ENDSESSION,
             WNDCLASSW,
         },
@@ -244,6 +248,110 @@ pub fn end_child(parent: u32, name: &str) -> bool {
         CloseHandle(list);
     }
     ended
+}
+
+/// Every running program: its number and its file name in small letters.
+pub fn programs() -> HashMap<u32, String> {
+    let mut all = HashMap::new();
+    unsafe {
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        let mut p: PROCESSENTRY32W = std::mem::zeroed();
+        p.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(list, &mut p);
+        while more != 0 {
+            let n = p.szExeFile.iter().position(|&c| c == 0).unwrap_or(p.szExeFile.len());
+            all.insert(p.th32ProcessID, String::from_utf16_lossy(&p.szExeFile[..n]).to_lowercase());
+            more = Process32NextW(list, &mut p);
+        }
+        CloseHandle(list);
+    }
+    all
+}
+
+unsafe extern "system" fn note_window(h: HWND, to: LPARAM) -> i32 {
+    unsafe {
+        if IsWindowVisible(h) != 0 && GetWindowTextLengthW(h) > 0 {
+            let mut id = 0;
+            GetWindowThreadProcessId(h, &mut id);
+            (*(to as *mut Vec<u32>)).push(id);
+        }
+    }
+    1
+}
+
+/// Programs with a window, those in front first. Not this one and not Windows' own.
+pub fn open_programs() -> Vec<String> {
+    let mut ids: Vec<u32> = vec![];
+    unsafe { EnumWindows(Some(note_window), &raw mut ids as LPARAM) };
+    let names = programs();
+    let mut found: Vec<String> = vec![];
+    for name in ids.iter().filter(|id| **id != std::process::id()).filter_map(|id| names.get(id)) {
+        let windows = ["explorer.exe", "applicationframehost.exe", "textinputhost.exe", "systemsettings.exe", "shellexperiencehost.exe"];
+        if !windows.contains(&name.as_str()) && !found.contains(name) {
+            found.push(name.clone());
+        }
+    }
+    found
+}
+
+/// One of this program's windows has the keyboard.
+pub fn in_front() -> bool {
+    let mut id = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut id) };
+    id == std::process::id()
+}
+
+/// Year, month, day and the minutes since midnight.
+pub fn today() -> ([u16; 3], u16) {
+    unsafe {
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        ([t.wYear, t.wMonth, t.wDay], t.wHour * 60 + t.wMinute)
+    }
+}
+
+const TEXT: u32 = 13;
+
+pub fn copy_text(text: &str) -> bool {
+    let data = wide(text);
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+        let to = GlobalLock(memory).cast::<u16>();
+        let mut done = false;
+        if !to.is_null() {
+            std::ptr::copy_nonoverlapping(data.as_ptr(), to, data.len());
+            GlobalUnlock(memory);
+            // From here on the memory belongs to Windows.
+            done = !SetClipboardData(TEXT, memory).is_null();
+        }
+        CloseClipboard();
+        done
+    }
+}
+
+pub fn pasted_text() -> Option<String> {
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return None;
+        }
+        let memory = GetClipboardData(TEXT);
+        let from = if memory.is_null() { null_mut() } else { GlobalLock(memory).cast::<u16>() };
+        let text = (!from.is_null()).then(|| {
+            // Not every program ends its text as it should.
+            let most = GlobalSize(memory) / 2;
+            let all = std::slice::from_raw_parts(from, most);
+            String::from_utf16_lossy(&all[..all.iter().position(|&c| c == 0).unwrap_or(most)])
+        });
+        if !from.is_null() {
+            GlobalUnlock(memory);
+        }
+        CloseClipboard();
+        text
+    }
 }
 
 struct Service(SC_HANDLE);

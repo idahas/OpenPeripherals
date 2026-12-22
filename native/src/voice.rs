@@ -59,7 +59,7 @@ fn explain(what: &str, e: &cpal::Error) -> String {
 }
 
 /// Glitches and reroutes are reported through the same callback but end nothing.
-fn fatal(e: &cpal::Error) -> bool {
+pub(crate) fn fatal(e: &cpal::Error) -> bool {
     !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied)
 }
 

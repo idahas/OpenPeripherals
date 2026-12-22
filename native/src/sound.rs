@@ -87,10 +87,10 @@ impl Sound {
 }
 
 /// COM for this thread. Everything made with it must be dropped before it.
-struct Com(bool);
+pub(crate) struct Com(bool);
 
 impl Com {
-    fn new() -> Com {
+    pub(crate) fn new() -> Com {
         Com(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }
 }
@@ -251,6 +251,18 @@ fn set(id: &str, role: ERole) -> Result<()> {
 pub fn use_device(id: &str) -> std::result::Result<(), String> {
     let _com = Com::new();
     ROLES.iter().try_for_each(|&r| set(id, r)).map_err(|e| format!("Windows did not change the sound device: {e}"))
+}
+
+/// A part of one device. The caller holds a `Com`.
+pub(crate) fn activate<T: windows::core::Interface>(id: &str) -> Result<T> {
+    unsafe { enumerator()?.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None) }
+}
+
+/// Whether the microphone Windows uses is muted.
+pub fn microphone_muted() -> Option<bool> {
+    let _com = Com::new();
+    let id = default(&enumerator().ok()?, eCapture, eConsole)?;
+    Some(Volume::open(&id).ok()?.read().ok()?.1)
 }
 
 /// Bound to one exact endpoint for its lifetime. Never fall back to the default

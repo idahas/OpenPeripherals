@@ -125,6 +125,66 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Keep today's first settings, and those of the last days it was used.
+    pub fn keep_daily(&self, [y, m, d]: [u16; 3]) -> io::Result<()> {
+        const DAYS: usize = 7;
+        let dir = self.dir.join("backups");
+        let today = dir.join(format!("settings-{y:04}-{m:02}-{d:02}.json"));
+        if self.locked || !self.path().exists() || today.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(&dir)?;
+        fs::copy(self.path(), today)?;
+        let ours = |p: &PathBuf| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.len() == 24 && name.starts_with("settings-") && name.ends_with(".json")
+        };
+        let mut all: Vec<_> = fs::read_dir(&dir)?.filter_map(|e| Some(e.ok()?.path())).filter(ours).collect();
+        all.sort();
+        for old in &all[..all.len().saturating_sub(DAYS)] {
+            fs::remove_file(old)?;
+        }
+        Ok(())
+    }
+
+    /// Settings from a backup. What is in use is kept beside it first.
+    pub fn read_backup(&self, from: &Path) -> Result<Settings, String> {
+        if fs::metadata(from).is_ok_and(|m| m.len() > 8 << 20) {
+            return Err("it is too large to be a backup".into());
+        }
+        let bytes = fs::read(from).map_err(|e| e.to_string())?;
+        // Every part has a default, so any other JSON file would pass as empty settings.
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "it is not a backup")?;
+        if !["prefs", "voice", "profiles"].iter().all(|k| raw.get(k).is_some()) {
+            return Err("it is not a backup".into());
+        }
+        let mut s: Settings = serde_json::from_value(raw).map_err(|_| "it is not a backup")?;
+        s.sanitize();
+        if self.path().exists() {
+            fs::copy(self.path(), self.dir.join("settings before restoring.json")).map_err(|e| e.to_string())?;
+        }
+        Ok(s)
+    }
+}
+
+/// What a second start of the program asks the running one to do, one line each.
+const REQUESTS: &str = "requests.txt";
+
+pub fn ask(request: &str) -> io::Result<()> {
+    let dir = default_dir();
+    fs::create_dir_all(&dir)?;
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(dir.join(REQUESTS))?;
+    io::Write::write_all(&mut f, format!("{}\n", request.replace(['\r', '\n'], " ")).as_bytes())
+}
+
+pub fn asked() -> Vec<String> {
+    let path = default_dir().join(REQUESTS);
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let _ = fs::remove_file(path);
+    text.lines().take(20).map(str::to_owned).collect()
+}
+
 #[cfg(test)]
 pub(crate) fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("openperipherals-test-{}-{name}", std::process::id()));
@@ -136,6 +196,25 @@ pub(crate) fn temp_dir(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_week_of_backups_is_kept_and_can_be_restored() {
+        let dir = temp_dir("backups");
+        let (store, mut s, _) = Store::open(&dir);
+        s.voice.level = 77;
+        store.save(&s).unwrap();
+        fs::create_dir_all(dir.join("backups")).unwrap();
+        fs::write(dir.join("backups/mine.json"), "x").unwrap();
+        (1..=9).for_each(|d| store.keep_daily([2026, 12, d]).unwrap());
+        let mut names: Vec<_> = fs::read_dir(dir.join("backups")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!((names.len(), names[0].as_str(), names[1].as_str()), (8, "mine.json", "settings-2026-12-03.json"));
+        store.save(&Settings::default()).unwrap();
+        assert_eq!(store.read_backup(&dir.join("backups/settings-2026-12-09.json")).unwrap(), s);
+        assert!(dir.join("settings before restoring.json").exists());
+        fs::write(dir.join("other.json"), "{\"name\":1}").unwrap();
+        assert!(store.read_backup(&dir.join("other.json")).is_err());
+    }
 
     #[test]
     fn upgrade_copies_once_and_preserves_original() {

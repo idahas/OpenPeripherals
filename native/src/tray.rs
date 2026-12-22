@@ -10,6 +10,8 @@ pub enum Action {
     Open,
     ToggleEq,
     Profile(String),
+    Scene(String),
+    Autopilot,
     /// Make a sound device the one Windows uses, by its id.
     UseDevice(String),
     Quit,
@@ -20,6 +22,8 @@ pub enum Action {
 pub struct State {
     pub eq_on: bool,
     pub profiles: Vec<(String, bool)>,
+    pub scenes: Vec<(String, bool)>,
+    pub autopilot: bool,
     /// Id, name and whether it is in use.
     pub outputs: Vec<(String, String, bool)>,
     pub inputs: Vec<(String, String, bool)>,
@@ -35,6 +39,7 @@ pub struct Tray {
 
 const PROFILE: &str = "profile:";
 const DEVICE: &str = "device:";
+const SCENE: &str = "scene:";
 
 fn menu(s: &State) -> tray_icon::menu::Result<Menu> {
     let profiles = Submenu::new("Profiles", !s.profiles.is_empty());
@@ -51,6 +56,10 @@ fn menu(s: &State) -> tray_icon::menu::Result<Menu> {
         Ok(sub)
     };
     let (outputs, inputs) = (devices("Listen with", &s.outputs)?, devices("Microphone", &s.inputs)?);
+    let scenes = Submenu::new("Scenes", !s.scenes.is_empty());
+    for (name, on) in &s.scenes {
+        scenes.append(&CheckMenuItem::with_id(format!("{SCENE}{name}"), name.replace('&', "&&"), true, *on, None))?;
+    }
     let m = Menu::new();
     m.append_items(&[
         &MenuItem::with_id("headset", s.headset.replace('&', "&&"), false, None),
@@ -58,6 +67,8 @@ fn menu(s: &State) -> tray_icon::menu::Result<Menu> {
         &MenuItem::with_id("open", "Show OpenPeripherals", true, None),
         &CheckMenuItem::with_id("eq", "Equalizer", true, s.eq_on, None),
         &profiles,
+        &scenes,
+        &CheckMenuItem::with_id("autopilot", "Autopilot", true, s.autopilot, None),
         &PredefinedMenuItem::separator(),
         &outputs,
         &inputs,
@@ -91,12 +102,15 @@ impl Tray {
             match id {
                 "open" => act(Action::Open),
                 "eq" => act(Action::ToggleEq),
+                "autopilot" => act(Action::Autopilot),
                 "quit" => act(Action::Quit),
                 _ => {
                     if let Some(name) = id.strip_prefix(PROFILE) {
                         act(Action::Profile(name.into()));
                     } else if let Some(id) = id.strip_prefix(DEVICE) {
                         act(Action::UseDevice(id.into()));
+                    } else if let Some(name) = id.strip_prefix(SCENE) {
+                        act(Action::Scene(name.into()));
                     }
                 }
             }

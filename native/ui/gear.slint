@@ -214,8 +214,8 @@ export component ButtonControls inherits VerticalLayout {
             for col in 4: Rectangle {
                 property <int> value: row * 4 + col;
                 width: 152px; height: 36px;
-                if value < 11: Pill {
-                    text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers", "Volume down", "Volume up", "Previous track", "Next track", "Custom keys"][parent.value];
+                if value < 12: Pill {
+                    text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers", "Volume down", "Volume up", "Previous track", "Next track", "Custom keys", "Next scene"][parent.value];
                     width: 152px; strong: root.action == parent.value;
                     enabled: !Gear.keyboard || Gear.triggers[Gear.selected] != "" || parent.value == 0;
                     clicked => { if (parent.value == 10) { Gear.learn(false); Gear.editing = 2; } else { Gear.assign(Gear.selected, parent.value); } }

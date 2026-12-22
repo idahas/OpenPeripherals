@@ -27,6 +27,21 @@ Use **Custom keys** to send a key or combination from a G502 secondary button, G
 
 G502 LIGHTSPEED readouts have been checked on hardware. G502 X support, mouse setting writes and end-to-end mute toggling still need hardware verification.
 
+## Desk
+
+**Desk** in the top bar works across every device.
+
+- **Scenes** keep the sound, playback and microphone devices with their volume, lights and, if you choose it, mouse DPI. Switch from the window, the tray, a shortcut button or a script.
+- **Autopilot** chooses a scene while an app runs, at a time of day, when the headset turns on or off, or when its battery is low. Afterwards it puts back only what the scene changed and you left alone. It looks at the names of running programs, never inside them.
+- **App volume** is the Windows volume of each app on the current output.
+- **Lights & alerts** sets one colour for every light, red lights while muted, pop-ups over games, low battery alerts, and sound that follows the headset. Windows decides whether an app in the background may use Dynamic Lighting for a G502 or Yeti Orb.
+- **Aim** converts mouse sensitivity between games.
+- **Backup** saves and restores everything. A copy is also kept each day, for seven days.
+
+On **Equalizer**, **Compare** takes the curve out at a matched level (system-wide equalizer only for the level), the bars show what is playing, and **More** copies or pastes an equalizer as a short code.
+
+For a Stream Deck or a script, start the program with `--scene "Late night"`, `--next-scene`, `--profile Gaming`, `--mute` or `--equalizer`. The copy that is already open does the work.
+
 ## Run the native app
 
 The Windows x64 app includes Equalizer APO 1.4.2 for offline installation. On first launch, choose your playback device, microphone and effects. Select **Install Equalizer APO** and approve the Windows prompt, or choose **Not now** and return through **Settings → Sound setup**. Existing installations are reused. Audio may pause briefly during setup.
