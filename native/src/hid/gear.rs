@@ -2,6 +2,10 @@
 use hidapi::{DeviceInfo, HidDevice};
 use std::{
     collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 pub type Result<T> = std::result::Result<T, String>;
@@ -13,12 +17,18 @@ pub struct Link {
     notify: Option<(u8, bool)>,
     held: u16,
     pressed: u16,
+    /// Nobody waits for an answer any more.
+    stop: Arc<AtomicBool>,
+    /// Only the last request, which gives the buttons back, is still made.
+    closing: bool,
 }
 impl Link {
-    fn new(hid: HidDevice, slot: u8) -> Self {
+    fn new(hid: HidDevice, slot: u8, stop: Arc<AtomicBool>) -> Self {
         Self {
             hid,
             slot,
+            stop,
+            closing: false,
             tag: 8,
             features: HashMap::new(),
             notify: None,
@@ -27,14 +37,18 @@ impl Link {
         }
     }
     fn request(&mut self, index: u8, function: u8, data: &[u8]) -> Result<[u8; 16]> {
+        let stopped = |l: &Self| !l.closing && l.stop.load(Ordering::Relaxed);
+        if stopped(self) {
+            return Err("Stopped".into());
+        }
         self.tag = self.tag % 15 + 1;
         let tag = function << 4 | self.tag;
         let mut msg = [0u8; 20];
         msg[..4].copy_from_slice(&[0x11, self.slot, index, tag]);
         msg[4..4 + data.len()].copy_from_slice(data);
         self.hid.write(&msg).map_err(|e| e.to_string())?;
-        let limit = Instant::now() + Duration::from_millis(650);
-        while Instant::now() < limit {
+        let limit = Instant::now() + Duration::from_millis(if self.closing { 250 } else { 650 });
+        while Instant::now() < limit && !stopped(self) {
             let mut r = [0; 64];
             let n = self
                 .hid
@@ -379,12 +393,17 @@ impl Link {
 impl Drop for Link {
     fn drop(&mut self) {
         if let Some((_, headset)) = self.notify {
+            self.closing = true;
             let _ = self.listen(headset, false);
         }
     }
 }
 
 pub fn connect(key: &str) -> Result<(Link, Reading)> {
+    connect_until(key, &Arc::default())
+}
+
+fn connect_until(key: &str, stop: &Arc<AtomicBool>) -> Result<(Link, Reading)> {
     let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
     let headset = key == HEADSET;
     let devices: Vec<_> = api
@@ -420,7 +439,7 @@ pub fn connect(key: &str) -> Result<(Link, Reading)> {
         let Ok(h) = api.open_path(d.path()) else {
             continue;
         };
-        let mut link = Link::new(h, slot);
+        let mut link = Link::new(h, slot, stop.clone());
         if let Ok(state) = link.describe(headset) {
             return Ok((link, state));
         }
@@ -443,16 +462,48 @@ pub enum Event {
 }
 pub struct Worker {
     tx: Sender<Command>,
+    stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 impl Worker {
-    pub fn start(key: String, on: bool, emit: impl Fn(Event) + Send + 'static) -> Self {
+    /// `before` is the retired worker of the same device: two at once would undo each other's work.
+    pub fn start(
+        key: String,
+        on: bool,
+        before: Option<thread::JoinHandle<()>>,
+        emit: impl Fn(Event) + Send + 'static,
+    ) -> Self {
+        Self::spawn(before, move |rx, stop| run(&key, on, rx, stop, emit))
+    }
+    fn spawn(
+        before: Option<thread::JoinHandle<()>>,
+        work: impl FnOnce(Receiver<Command>, &Arc<AtomicBool>) + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
-        let handle = thread::spawn(move || run(&key, on, rx, emit));
+        let stop = Arc::<AtomicBool>::default();
+        let stopped = stop.clone();
+        let handle = thread::spawn(move || {
+            if let Some(before) = before {
+                let _ = before.join();
+            }
+            if !stopped.load(Ordering::Relaxed) {
+                work(rx, &stopped);
+            }
+        });
         Self {
             tx,
+            stop,
             handle: Some(handle),
         }
+    }
+    fn quit(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.send(Command::Quit);
+    }
+    /// End it without waiting. It still gives the buttons back to the device.
+    pub fn retire(mut self) -> Option<thread::JoinHandle<()>> {
+        self.quit();
+        self.handle.take()
     }
     pub fn send(&self, c: Command) {
         let _ = self.tx.send(c);
@@ -460,17 +511,25 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.send(Command::Quit);
+        self.quit();
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
     }
 }
 
-fn run(key: &str, mut on: bool, rx: Receiver<Command>, emit: impl Fn(Event)) {
+/// Wait for retired workers, but not for long: one of them may talk to a device that is asleep.
+pub fn finish(workers: Vec<thread::JoinHandle<()>>, limit: Duration) {
+    let end = Instant::now() + limit;
+    while workers.iter().any(|w| !w.is_finished()) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, emit: impl Fn(Event)) {
     let headset = key == HEADSET;
     loop {
-        let result = connect(key);
+        let result = connect_until(key, stop);
         if let Ok((mut link, mut state)) = result {
             emit(Event::Update(state.clone()));
             let mut next = Instant::now() + Duration::from_secs(5);
@@ -551,6 +610,33 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, emit: impl Fn(Event)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retiring_does_not_wait_and_the_next_worker_does() {
+        let (say, heard) = mpsc::channel();
+        let old = say.clone();
+        // Slow to end, like a device that no longer answers.
+        let slow = Worker::spawn(None, move |rx, _| {
+            while !matches!(rx.recv(), Ok(Command::Quit) | Err(_)) {}
+            thread::sleep(Duration::from_millis(300));
+            old.send("old ended").unwrap();
+        });
+        thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        let handle = slow.retire();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        let next = Worker::spawn(handle, move |_, _| say.send("new began").unwrap());
+        assert_eq!(heard.recv().unwrap(), "old ended");
+        assert_eq!(heard.recv().unwrap(), "new began");
+        drop(next);
+    }
+    #[test]
+    fn finishing_has_a_limit() {
+        let stuck = Worker::spawn(None, |_, _| thread::sleep(Duration::from_secs(2)));
+        thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        finish(stuck.retire().into_iter().collect(), Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
     #[test]
     fn receiver_data() {
         assert_eq!(

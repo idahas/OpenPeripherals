@@ -125,13 +125,20 @@ fn hwnd(w: &impl HasWindowHandle) -> Option<HWND> {
     }
 }
 
+/// A colour as Windows wants it: 0x00BBGGRR.
+fn colorref([r, g, b]: [u8; 3]) -> u32 {
+    u32::from_le_bytes([r, g, b, 0])
+}
+
 /// Colour the title bar like the window. Windows 10 ignores the colours and only goes dark.
-pub fn tint(w: &impl HasWindowHandle) {
-    let Some(h) = hwnd(w) else { return };
-    // Colours are 0x00BBGGRR.
-    for (attribute, value) in [(20u32, 1u32), (35, 0x0036_2c0f), (36, 0x00f1_f3e6), (34, 0x0036_2c0f)] {
+/// False if there is no window yet.
+pub fn tint(w: &impl HasWindowHandle, dark: bool, back: [u8; 3], text: [u8; 3]) -> bool {
+    let Some(h) = hwnd(w) else { return false };
+    let (back, text) = (colorref(back), colorref(text));
+    for (attribute, value) in [(20u32, dark as u32), (35, back), (36, text), (34, back)] {
         unsafe { DwmSetWindowAttribute(h, attribute, (&raw const value).cast(), 4) };
     }
+    true
 }
 
 pub fn to_front(w: &impl HasWindowHandle) {

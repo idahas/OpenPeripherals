@@ -95,10 +95,12 @@ pub fn to_text(e: &EqState) -> String {
             e.bands.iter().map(|b| format!("{} {:.1}", b.freq, if b.on { b.gain } else { 0. })).collect();
         return t + "GraphicEQ: " + &points.join("; ") + "\r\n";
     }
+    // Bands without gain do nothing. If there is nothing else they stay, so the text can be read back.
+    let flat = e.bands.iter().all(|b| b.kind.has_gain() && b.gain == 0.);
     for b in &e.bands {
         let on = if b.on { "ON" } else { "OFF" };
         if b.kind.has_gain() {
-            if b.gain != 0. {
+            if b.gain != 0. || flat {
                 t += &format!("Filter: {on} {} Fc {} Hz Gain {:.1} dB Q {}\r\n", code(b.kind), b.freq, b.gain, b.q);
             }
         } else {
@@ -106,6 +108,11 @@ pub fn to_text(e: &EqState) -> String {
         }
     }
     t
+}
+
+/// The curve for a file of its own, whether or not the equalizer is on right now.
+pub fn export(e: &EqState) -> String {
+    to_text(&EqState { on: true, ..e.clone() })
 }
 
 /// Only for what is played: without this a microphone with Equalizer APO on it would get the
@@ -143,6 +150,22 @@ fn parse_points(rest: &str) -> Option<Vec<Band>> {
 
 /// Read an Equalizer APO or AutoEq text. `None` if it holds no filters.
 pub fn parse(text: &str) -> Option<EqState> {
+    parse_all(text).map(|(e, _)| e)
+}
+
+/// What to tell about filters that did not make it.
+pub fn left_out_note(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 filter was left out: too many or not supported.".into()),
+        n => Some(format!("{n} filters were left out: too many or not supported.")),
+    }
+}
+
+/// The same as `parse`, and how many filters that are on had to be left out: those beyond ten and
+/// those of a kind the app does not have.
+pub fn parse_all(text: &str) -> Option<(EqState, usize)> {
+    let mut left_out = 0;
     let mut e = EqState { bands: vec![], auto_preamp: true, preset: "Imported".into(), ..EqState::default() };
     for line in text.lines() {
         let Some((head, rest)) = line.trim().split_once(':') else { continue };
@@ -160,9 +183,17 @@ pub fn parse(text: &str) -> Option<EqState> {
         } else if head == "graphiceq" {
             if let Some(b) = parse_points(rest) {
                 e.bands = b;
+                e.filters = false;
             }
         } else if head.starts_with("filter") {
-            let (Some(on), Some(kind), Some(freq)) = (words.first(), words.get(1), after("Fc")) else { continue };
+            let (Some(on), Some(kind)) = (words.first(), words.get(1)) else { continue };
+            let on = on.eq_ignore_ascii_case("ON");
+            // Room EQ Wizard writes "None" for the places it does not use.
+            let counts = on && !kind.eq_ignore_ascii_case("None");
+            let Some(freq) = after("Fc") else {
+                left_out += counts as usize;
+                continue;
+            };
             let kind = match kind.to_ascii_uppercase().as_str() {
                 "PK" | "PEQ" => BandKind::Peak,
                 "LS" | "LSC" => BandKind::LowShelf,
@@ -170,16 +201,23 @@ pub fn parse(text: &str) -> Option<EqState> {
                 "LP" | "LPQ" => BandKind::LowPass,
                 "HP" | "HPQ" => BandKind::HighPass,
                 "NO" => BandKind::Notch,
-                _ => continue,
+                _ => {
+                    left_out += counts as usize;
+                    continue;
+                }
             };
+            let gain = after("Gain").unwrap_or(0.);
             if e.bands.len() < 10 {
+                e.filters = true;
                 e.bands.push(Band {
-                    on: on.eq_ignore_ascii_case("ON"),
+                    on,
                     kind,
                     freq,
-                    gain: after("Gain").unwrap_or(0.),
+                    gain,
                     q: after("Q").unwrap_or(0.71),
                 });
+            } else if on && !(kind.has_gain() && gain == 0.) {
+                left_out += 1;
             }
         }
     }
@@ -187,7 +225,7 @@ pub fn parse(text: &str) -> Option<EqState> {
         return None;
     }
     e.sanitize();
-    Some(e)
+    Some((e, left_out))
 }
 
 /// Whether our file, as it is now, changes the voice.
@@ -318,6 +356,46 @@ mod tests {
     fn off_means_flat() {
         let e = EqState { on: false, ..EqState::from_gains("x", &[6.; 10]) };
         assert_eq!(to_text(&e), "# OpenPeripherals\r\nPreamp: 0.0 dB\r\n");
+    }
+
+    #[test]
+    fn an_export_keeps_the_curve_while_off() {
+        let e = EqState { on: false, ..EqState::from_gains("x", &[6., 0., 0., 0., 0., 0., 0., 0., 0., -3.]) };
+        assert_eq!(parse(&export(&e)).unwrap().bands, e.bands);
+        let mut flat = EqState::default();
+        flat.bands[0].freq = 50.;
+        assert_eq!(parse(&export(&flat)).unwrap().bands, flat.bands);
+    }
+
+    #[test]
+    fn filters_left_out_are_counted() {
+        let line = |what: &str| format!("Filter: {what} Q 1\n");
+        let ten = line("ON PK Fc 100 Hz Gain 3 dB").repeat(10);
+        let count = |t: &str| parse_all(&(ten.clone() + t)).unwrap().1;
+        assert_eq!(count(""), 0);
+        assert_eq!(count(&line("ON PK Fc 200 Hz Gain 3 dB").repeat(3)), 3);
+        // These would do nothing anyway.
+        assert_eq!(count(&(line("OFF PK Fc 200 Hz Gain 3 dB") + &line("ON PK Fc 200 Hz Gain 0 dB") + "Filter 9: ON None\n")), 0);
+        let (e, n) = parse_all(&(line("ON PK Fc 100 Hz Gain 3 dB") + &line("ON BP Fc 200 Hz"))).unwrap();
+        assert_eq!((e.bands[0].freq, n), (100., 1));
+        assert!(left_out_note(0).is_none() && left_out_note(2).unwrap().starts_with("2 filters"));
+    }
+
+    #[test]
+    fn filters_at_the_standard_bands_stay_filters() {
+        let t: String = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+            .iter()
+            .map(|f| format!("Filter: ON PK Fc {f} Hz Gain 6.0 dB Q 1.41\n"))
+            .collect();
+        let e = parse(&t).unwrap();
+        // Neighbours add up: more than the 6 dB of each.
+        assert!((eq::response(&e, 1000.) - 8.81).abs() < 0.1, "{}", eq::response(&e, 1000.));
+        let out = to_text(&e);
+        assert!(!out.contains("GraphicEQ") && out.matches("Filter:").count() == 10, "{out}");
+        assert_eq!(parse(&out).unwrap().bands, e.bands);
+        // And after the settings were saved and read again.
+        let saved: EqState = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(to_text(&saved), out);
     }
 
     #[test]

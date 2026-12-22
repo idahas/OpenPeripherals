@@ -3,7 +3,7 @@ fn main() {
     if std::env::args().any(|arg| arg == "--test-g733-key") {
         use std::{sync::mpsc::channel, time::Duration};
         let (tx, rx) = channel();
-        let worker = gear::Worker::start(gear::HEADSET.into(), true, move |e| {
+        let worker = gear::Worker::start(gear::HEADSET.into(), true, None, move |e| {
             let _ = tx.send(e);
         });
         while let Ok(event) = rx.recv_timeout(Duration::from_secs(45)) {

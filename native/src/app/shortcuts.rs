@@ -5,7 +5,7 @@ use keys::{CUSTOM, Hotkeys, KEYBOARD};
 use openperipherals::model::Chord;
 use openperipherals::{
     engine,
-    hid::gear::{Command, Event, HEADSET, Reading, Worker},
+    hid::gear::{self, Command, Event, HEADSET, Reading, Worker},
     sound::{self, Volume},
 };
 use slint::{Global, ModelRc};
@@ -24,10 +24,22 @@ struct Device {
 #[derive(Default)]
 pub(super) struct Manager {
     devices: HashMap<String, Device>,
+    /// Workers of devices that went away, until they end.
+    retired: HashMap<String, std::thread::JoinHandle<()>>,
     generation: u64,
     shown: String,
     mapping: String,
     hotkeys: Hotkeys,
+}
+
+impl Manager {
+    /// End every worker at once and give them a moment to hand the buttons back.
+    pub(super) fn stop(&mut self) {
+        let mut ending: Vec<_> = self.devices.drain().filter_map(|(_, d)| d.worker.retire()).collect();
+        ending.extend(self.retired.drain().map(|(_, h)| h));
+        gear::finish(ending, std::time::Duration::from_millis(800));
+        *self = Manager::default();
+    }
 }
 
 fn mapped(map: Option<&BTreeMap<u8, u8>>, headset: bool, button: u8) -> u8 {
@@ -365,7 +377,14 @@ impl State {
         if headset {
             ids.push(HEADSET.into());
         }
-        self.gear.devices.retain(|key, _| ids.contains(key));
+        // Not waited for: a device that is gone does not answer, and this is the window's thread.
+        self.gear.retired.retain(|_, h| !h.is_finished());
+        let gone: Vec<_> = self.gear.devices.keys().filter(|k| !ids.contains(k)).cloned().collect();
+        for key in gone {
+            if let Some(h) = self.gear.devices.remove(&key).and_then(|d| d.worker.retire()) {
+                self.gear.retired.insert(key, h);
+            }
+        }
         self.refresh_batteries();
         for id in ids {
             if self.gear.devices.contains_key(&id) {
@@ -375,7 +394,8 @@ impl State {
             let generation = self.gear.generation;
             let requested = enabled(self.s.button_maps.get(&id), id == HEADSET);
             let name = id.clone();
-            let worker = Worker::start(id.clone(), requested, move |event| {
+            let before = self.gear.retired.remove(&id);
+            let worker = Worker::start(id.clone(), requested, before, move |event| {
                 let key = name.clone();
                 post(move |s| s.on_gear(key, generation, event));
             });

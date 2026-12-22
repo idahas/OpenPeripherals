@@ -77,6 +77,17 @@ fn lighting(
     *slot = Some(lamp);
     Ok("Applied to all zones.".into())
 }
+/// Which of the remembered settings an operation is about: the mouse, the microphone, and the
+/// keyboard's lights and keys.
+fn place(kind: i32, op: &str, a: i32) -> usize {
+    match (kind, op) {
+        (1, _) => 0,
+        (2, _) => 1,
+        (_, "keys" | "pair") => 3,
+        (_, "inspect") if a == 1 => 3,
+        _ => 2,
+    }
+}
 impl State {
     pub(super) fn connect_extras(&self) {
         let panel = Extras::get(&self.ui);
@@ -91,12 +102,16 @@ impl State {
         std::thread::spawn(move || {
             let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
             let mut lamps = [None, None];
+            // Windows does not tell the colour of a mouse or microphone, and a keyboard can fail to
+            // answer. The panel then shows what was last read or applied.
+            let mut known: [qk::Settings; 4] = Default::default();
             while let Ok((kind, op, a, b, c, rgb)) = rx.recv() {
-                let mut settings = qk::Settings::default();
+                let known = &mut known[place(kind, &op, a)];
                 let result = match kind {
-                    3 if op == "inspect" => qk::inspect(a == 1).map(|s| {
-                        settings = s;
-                        std::mem::take(&mut settings.status)
+                    3 if op == "inspect" => qk::inspect(a == 1).map(|mut s| {
+                        let status = std::mem::take(&mut s.status);
+                        *known = s;
+                        status
                     }),
                     3 => qk::run(&op, a, b, c, rgb),
                     1 | 2 if initialized => {
@@ -104,6 +119,10 @@ impl State {
                     }
                     _ => Err(HELP),
                 };
+                if result.is_ok() {
+                    known.applied(&op, a, b, c, rgb);
+                }
+                let settings = known.clone();
                 post(move |s| {
                     let panel = Extras::get(&s.ui);
                     if op == "inspect" {
@@ -155,5 +174,27 @@ impl State {
                 panel.set_status("Restart OpenPeripherals to reconnect.".into());
             }
         });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn each_panel_keeps_its_own_settings() {
+        let mut known: [qk::Settings; 4] = Default::default();
+        for (kind, op, a, b, c, rgb) in [
+            (1, "light", 0, 40, 0, [255, 0, 0]),
+            (2, "light", 0, 90, 0, [0, 0, 255]),
+            (2, "off", 0, 0, 0, [9, 9, 9]),
+            (3, "keys", 1, 12, 5, [0; 3]),
+        ] {
+            known[place(kind, op, a)].applied(op, a, b, c, rgb);
+        }
+        let shown = |kind, a| &known[place(kind, "inspect", a)];
+        assert_eq!((shown(1, 0).level, shown(1, 0).rgb), (40, [255, 0, 0]));
+        // Lights off keeps the colour to come back to.
+        assert_eq!((shown(2, 0).level, shown(2, 0).rgb), (90, [0, 0, 255]));
+        assert_eq!(*shown(3, 0), qk::Settings::default());
+        assert_eq!((shown(3, 1).mode, shown(3, 1).travel, shown(3, 1).reset), (1, 12, 5));
     }
 }

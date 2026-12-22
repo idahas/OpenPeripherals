@@ -156,7 +156,7 @@ fn trigger(rapid: bool, travel: i32, reset: i32) -> Result<Report> {
     p[28..36].copy_from_slice(&[lo, lo, step, step, hi, hi, 0, 0]);
     Ok(p)
 }
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Settings {
     pub mode: i32,
     pub level: i32,
@@ -176,6 +176,17 @@ impl Default for Settings {
             pair: 0,
             rgb: [82, 218, 218],
             status: String::new(),
+        }
+    }
+}
+impl Settings {
+    /// Keep what was just applied.
+    pub fn applied(&mut self, op: &str, a: i32, b: i32, c: i32, rgb: [u8; 3]) {
+        match op {
+            "light" => (self.mode, self.level, self.rgb) = (a, b, rgb),
+            "keys" => (self.mode, self.travel, self.reset) = (a, b, c),
+            "pair" => self.pair = a,
+            _ => {}
         }
     }
 }
