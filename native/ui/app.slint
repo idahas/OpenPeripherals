@@ -1,4 +1,9 @@
-// The Stage: one scene with the headset in it, which moves as the task changes.
+// The Stage: one peripheral at a time.
+import { PeripheralShape } from "peripherals.slint";
+import { Endpoint, AudioPanel } from "audio.slint";
+import { Gear, MousePanel, ButtonControls } from "gear.slint";
+export { Gear }
+export { Endpoint }
 import { Theme, Choice, Label, Pill, Pills, Row, Slide, Toggle, Field, Scroller, Icon, Card, Devices, SoundDevice } from "widgets.slint";
 import { AboutSlint, Palette } from "std-widgets.slint";
 
@@ -42,6 +47,8 @@ export global App {
 
     // Headset
     in property <string> headset: "No headset";
+    in property <string> audio-headset;
+    out property <string> headset-label: connected ? headset : audio-headset != "" ? audio-headset : "Headset";
     in property <string> short-battery;
     in property <bool> connected;
     in property <bool> online;
@@ -551,12 +558,13 @@ component DevicePage inherits Page {
         if !App.has-battery || !App.online: VerticalLayout {
             spacing: 8px;
             padding-bottom: 8px;
-            Text { text: !App.connected ? "No headset found" : App.online ? App.headset : "Headset is off"; color: Theme.text; font-size: 34px; font-weight: 300; wrap: word-wrap; }
+            Text { text: !App.connected ? (App.audio-headset != "" ? App.audio-headset : "No headset found") : App.online ? App.headset : "Headset is off"; color: Theme.text; font-size: 34px; font-weight: 300; wrap: word-wrap; }
             Text {
                 color: Theme.muted;
                 font-size: 15px;
                 wrap: word-wrap;
-                text: !App.connected ? "Plug in the USB receiver or cable of your Logitech or HyperX headset. The system-wide equalizer and the voice changer work without it."
+                text: !App.connected && App.audio-headset != "" ? "Windows detects headset audio. Hardware controls are unavailable."
+                    : !App.connected ? "Plug in the USB receiver or cable of your Logitech or HyperX headset. The system-wide equalizer and the voice changer work without it."
                     : App.online ? App.battery-note
                     : "Switch on your " + App.headset + ". Changes you make now are sent when it connects.";
             }
@@ -587,22 +595,26 @@ component DevicePage inherits Page {
                 Pill { text: "System-wide"; on: !App.in-headset; clicked => { App.set-in-headset(false); } }
             }
         }
+        if Gear.g733: Line {
+            text: "G keys";
+            Pill { text: "Button mapping"; on: true; clicked => { Gear.open-buttons(true); } }
+        }
     }
 }
 
 component SettingsPage inherits Page {
     name: "settings";
     VerticalLayout {
-        x: 300px;
+        x: (parent.width - self.width) / 2;
         y: 110px;
-        width: 480px;
+        width: 600px;
         spacing: 22px;
         alignment: start;
         Toggle { text: "Start with Windows, in the background"; on: App.autostart; toggled(v) => { App.set-autostart(v); } }
         Toggle { text: "Reduce motion"; on: App.reduce-motion; toggled(v) => { App.set-reduce-motion(v); } }
         Toggle { text: "Start the voice changer with the app"; on: App.voice-autostart; toggled(v) => { App.set-voice-autostart(v); } }
         Text {
-            text: "Everything you change is saved at once. Closing the window keeps OpenHeadset running next to the clock.";
+            text: "Everything you change is saved at once. Closing the window keeps OpenPeripherals running next to the clock.";
             color: Theme.muted;
             font-size: 15px;
             wrap: word-wrap;
@@ -613,10 +625,10 @@ component SettingsPage inherits Page {
             Pill { text: "Sound setup"; on: true; clicked => { App.open-setup(); } }
             Pill { text: "Sound devices"; clicked => { App.sheet = "sound"; } }
             Pill { text: "Settings folder"; clicked => { App.open-folder(); } }
-            Pill { text: "Quit OpenHeadset"; clicked => { App.quit(); } }
+            Pill { text: "Quit OpenPeripherals"; clicked => { App.quit(); } }
         }
         Text {
-            text: "OpenHeadset " + App.version + ". Headphone measurements from AutoEq. Not affiliated with Logitech or HyperX.";
+            text: "OpenPeripherals " + App.version + ". Headphone measurements from AutoEq. Not affiliated with Logitech or HyperX.";
             color: Theme.muted;
             font-size: 13px;
             wrap: word-wrap;
@@ -880,7 +892,7 @@ component SetupSheet inherits Sheet {
     Text {
         text: App.setup-step == 0 ? "What do you listen with?"
             : App.setup-step == 1 ? "Which microphone do you use?"
-            : App.setup-step == 2 ? "What should OpenHeadset add?"
+            : App.setup-step == 2 ? "What should OpenPeripherals add?"
             : App.setup-busy ? "Setting up your sound" : App.setup-failed ? "Not finished yet" : "Your sound is ready";
         color: Theme.text;
         font-size: 28px;
@@ -974,8 +986,18 @@ component DockItem inherits Rectangle {
     }
 }
 
+export struct Peripheral {
+    g502: bool,
+    id: string,
+    kind: string,
+    model: string,
+    receiver: bool,
+    first: string,
+    second: string,
+}
+
 export component MainWindow inherits Window {
-    title: "OpenHeadset";
+    title: "OpenPeripherals";
     icon: @image-url("../assets/icon.png");
     background: Theme.bg;
     default-font-family: "Segoe UI";
@@ -985,6 +1007,38 @@ export component MainWindow inherits Window {
     preferred-width: 1080px;
     preferred-height: 680px;
 
+    // View selection is independent of the Windows sound selector and HID engine.
+    property <[Peripheral]> devices: [
+        { id: "", kind: "Headset", model: "", receiver: false, first: "", second: "", g502: false }
+    ];
+    property <int> selected: 0;
+    property <Peripheral> device: devices[selected];
+    out property <string> selected-id: device.id;
+    out property <bool> mouse-view: page == "preview" && device.g502;
+    out property <bool> audio-view: page == "preview" && (device.kind == "Speakers" || device.kind == "Microphone");
+    in-out property <bool> effects;
+    property <int> part: 0;
+    property <string> headset-page: "eq";
+    public function refresh-devices(items: [Peripheral], index: int) {
+        if (items.length == 0 || index < 0 || index >= items.length) { return; }
+        selected = 0;
+        devices = items;
+        selected = index;
+        if (index == 0 && page == "preview") {
+            if (App.sheet == "endpoint-presets" || App.sheet == "endpoint-setup" || App.sheet == "pebble" || App.sheet == "find-voice") { App.sheet = ""; }
+            part = 0;
+            App.page = headset-page == "light" && !App.has-light ? "eq" : headset-page;
+        }
+    }
+    public function select-device(index: int) {
+        if (index < 0 || index >= devices.length) { return; }
+        App.sheet = "";
+        if (selected == 0 && page != "settings") { headset-page = page; }
+        selected = index;
+        part = 0;
+        effects = false;
+        App.page = selected == 0 ? (headset-page == "light" && !App.has-light ? "eq" : headset-page) : "preview";
+    }
     property <string> page: App.page;
     property <bool> scene: page == "eq" || page == "voice" || page == "light" || page == "device";
     property <int> dock-at: page == "eq" ? 0 : page == "voice" ? 1 : page == "device" ? 2 : 3;
@@ -1002,11 +1056,11 @@ export component MainWindow inherits Window {
 
         Rectangle {
             property <length> size: page == "light" ? 1300px : 940px;
-            x: (page == "device" ? 310px : 540px) - self.width / 2;
+            x: (page == "device" || root.audio-view || root.mouse-view ? 310px : 540px) - self.width / 2;
             y: 300px - self.height / 2;
             width: size;
             height: size;
-            opacity: App.glow * (root.scene ? 0.42 : 0.16);
+            opacity: page == "preview" ? 0.24 : App.glow * (root.scene ? 0.42 : 0.16);
             background: @radial-gradient(circle, Theme.led 0%, Theme.led.with-alpha(0.45) 22%, Theme.led.with-alpha(0.12) 46%, Theme.led.with-alpha(0) 68%);
             animate x, size { duration: Theme.slow; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
@@ -1016,7 +1070,7 @@ export component MainWindow inherits Window {
             x: cx - 210px;
             y: cy - 210px;
             transform-scale: page == "light" ? 1.08 : page == "voice" ? 0.86 : page == "device" ? 1.12 : root.scene ? 1 : 0.9;
-            opacity: page == "eq" ? 0.62 : root.scene ? 1 : 0.1;
+            opacity: root.selected != 0 ? 0 : page == "eq" ? 0.62 : root.scene ? 1 : 0.1;
             lit: App.has-light;
             glow: App.glow;
             animate cx, cy, transform-scale { duration: Theme.slow; easing: cubic-bezier(0.2, 0.9, 0.25, 1.12); }
@@ -1050,6 +1104,41 @@ export component MainWindow inherits Window {
             }
         }
 
+        for category in ["Mouse", "Keyboard", "Microphone", "Speakers"]: PeripheralShape {
+            kind: category;
+            part: root.mouse-view ? (App.sheet == "buttons" ? (Gear.selected == 3 ? 2 : 1) : 0) : root.part;
+            property <bool> active: root.device.kind == category && root.page == "preview";
+            x: root.audio-view || root.mouse-view ? -105px : 140px;
+            y: root.audio-view || root.mouse-view ? 105px : 80px;
+            opacity: active ? 1 : 0;
+            visible: self.opacity > 0.01;
+            transform-scale: (category == "Speakers" ? 0.79 : 1) * (active ? 1 : 0.86);
+            animate x, y, transform-scale { duration: Theme.slow; easing: cubic-bezier(0.2, 0.9, 0.25, 1.12); }
+            animate opacity { duration: Theme.slow / 2; }
+        }
+        if root.audio-view: AudioPanel {
+            model: root.device.model;
+            device-id: root.selected-id;
+            mic: root.device.kind == "Microphone";
+            effects <=> root.effects;
+        }
+        if root.mouse-view: MousePanel { device-id: root.selected-id; model: root.device.model; }
+        if !root.audio-view && !root.mouse-view: Page {
+            name: "preview";
+            Label { y: 510px; height: 42px; width: 900px; horizontal-alignment: center; overflow: elide; text: root.device.model; font-size: 30px; font-weight: 300; }
+            Label { y: 558px; height: 24px; text: root.device.receiver ? "USB receiver detected · Wireless status unknown · Preview" : "Device detected · Select a part to preview it"; color: Theme.muted; }
+            Rectangle {
+                y: 616px; height: 46px; width: 354px;
+                border-radius: 23px; background: Theme.panel;
+                HorizontalLayout {
+                    spacing: 4px; padding: 5px;
+                    for title[i] in [root.device.kind, root.device.first, root.device.second]: Pill {
+                        width: 112px; text: title; strong: root.part == i;
+                        clicked => { root.part = i; }
+                    }
+                }
+            }
+        }
         EqPage { }
         VoicePage { }
         LightPage { }
@@ -1063,8 +1152,8 @@ export component MainWindow inherits Window {
             width: 1020px;
             height: 36px;
             spacing: 8px;
-            Label { text: "Profile"; color: Theme.muted; }
-            Pill {
+            if root.selected == 0: Label { text: "Profile"; color: Theme.muted; }
+            if root.selected == 0: Pill {
                 text: App.profile;
                 limit: 240px;
                 clicked => { App.sheet = "profiles"; }
@@ -1076,14 +1165,37 @@ export component MainWindow inherits Window {
                 Icon { kind: App.output-kind; color: App.into-cable ? Theme.warn : Theme.muted; }
             }
             Pill { text: App.output-name; limit: 250px; clicked => { App.sheet = "sound"; } }
-            if App.connected: Label { text: App.headset; overflow: elide; }
-            if App.connected: Label { text: App.short-battery; color: Theme.muted; }
+            Rectangle {
+                width: picker.preferred-width + 16px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.panel;
+                picker := Pill {
+                    x: 0px; width: self.preferred-width;
+                    text: root.selected == 0 ? App.headset-label : root.device.model;
+                    limit: 192px;
+                    clicked => { App.sheet = "peripherals"; }
+                }
+                Path {
+                    x: parent.width - 22px; y: 16px;
+                    width: 10px; height: 5px;
+                    commands: "M 0 0 L 5 5 L 10 0";
+                    stroke: Theme.muted; stroke-width: 2px; stroke-line-cap: round;
+                }
+                TouchArea {
+                    x: parent.width - 28px; width: 28px;
+                    mouse-cursor: pointer;
+                    clicked => { App.sheet = "peripherals"; }
+                }
+            }
+            if root.selected == 0 && App.connected: Label { text: App.short-battery; color: Theme.muted; }
             Rectangle { width: 10px; }
-            Pill { text: "Settings"; on: page == "settings"; clicked => { App.page = page == "settings" ? "eq" : "settings"; } }
+            Pill { text: "Settings"; on: page == "settings"; clicked => { App.page = page == "settings" ? (root.selected == 0 ? "eq" : "preview") : "settings"; } }
         }
 
         // Dock
         Rectangle {
+            visible: root.selected == 0;
             y: 616px;
             width: (App.has-light ? 4 : 3) * 112px + 10px;
             height: 46px;
@@ -1111,6 +1223,169 @@ export component MainWindow inherits Window {
             }
         }
 
+        Sheet {
+            name: "peripherals";
+            title: "Choose a device";
+            Scroller {
+              height: min(420px, root.devices.length * 52px);
+              content-height: root.devices.length * 52px;
+              for item[i] in root.devices: HorizontalLayout {
+                y: i * 52px + 8px; height: 36px; width: parent.width - 16px;
+                spacing: 12px;
+                Pill {
+                    width: 132px; text: item.kind; strong: root.selected == i;
+                    clicked => { root.select-device(i); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Label {
+                        width: 100%; height: 100%; overflow: elide;
+                        text: i != 0 ? item.model : App.connected ? App.headset + (App.online ? "" : " · Off")
+                            : App.audio-headset != "" ? App.audio-headset + " · Audio only" : "No headset connected";
+                        color: Theme.muted;
+                    }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.select-device(i); } }
+                }
+                if item.receiver: Label { text: "Receiver"; color: Theme.muted; }
+              }
+            }
+            Label { text: "Keyboard controls are still in preview."; color: Theme.muted; }
+        }
+        Sheet {
+            name: "buttons";
+            title: "Button mapping";
+            panel-width: 620px;
+            ButtonControls { }
+        }
+        Sheet {
+            name: "pebble";
+            panel-width: 560px;
+            title: "Pebble V3 · Measured EQ";
+            Label { text: "Nine filters soften peaks in the upper mids and treble. Bass stays close to the original sound."; wrap: word-wrap; }
+            Rectangle {
+                height: 126px; background: Theme.bg; border-radius: 22px;
+                for cut[i] in [6.2, 5.2, 4.2, 6.9, 5.2, 1.1, 17.0, 6.0, 1.4]: Rectangle {
+                    x: 27px + 54px * i; y: 15px; width: 22px; height: cut * 4px + 4px;
+                    background: Theme.led; border-radius: 11px;
+                    Label { y: 78px; text: ["1.8k", "2.1k", "2.6k", "3.6k", "6.5k", "7.7k", "11.4k", "13.6k", "15.1k"][i]; color: Theme.muted; font-size: 13px; }
+                }
+            }
+            Label { text: "Individual cuts by frequency (Hz) · Deepest cut −17 dB"; color: Theme.muted; }
+            Label { wrap: word-wrap; text: "Based on a community measurement from June 2021. Your room and speaker placement can change the result. Applying replaces this device’s custom EQ."; }
+            HorizontalLayout {
+                Pill { text: "View measurement ↗"; clicked => { App.open-link("https://gall.dcinside.com/mgallery/board/view/?id=speakers&no=181872"); } }
+                Rectangle { horizontal-stretch: 1; }
+                Pill { text: Endpoint.installed ? "Apply correction" : "Save correction"; strong: true; clicked => { Endpoint.edit("pebble", 1); } }
+            }
+        }
+        Sheet {
+            name: "find-voice";
+            title: "Find My Voice";
+            panel-width: 570px;
+            property <bool> quiet: Endpoint.elapsed < 5;
+            Label { text: root.device.model; color: Theme.led; font-weight: 600; overflow: elide; }
+            if Endpoint.phase == 0: VerticalLayout {
+                spacing: 14px;
+                Label { text: "First, stay quiet for 5 seconds."; font-size: 23px; }
+                Label { text: "Then read the sentence on screen for 8 seconds at your usual distance. Use a normal speaking voice."; wrap: word-wrap; }
+                Label { text: "The test uses the current microphone signal. For a clean baseline, switch off any voice effects first."; wrap: word-wrap; color: Theme.muted; }
+            }
+            if Endpoint.phase == 1: VerticalLayout {
+                spacing: 18px;
+                Label { font-size: 24px; text: Endpoint.elapsed >= 13 ? "Finding your settings…" : quiet ? "Stay quiet · Measuring the room" : "Read aloud"; }
+                Label { font-size: 18px; wrap: word-wrap;
+                    text: quiet ? "Get ready to speak when the sentence appears." : "“The sun is out, the sky is clear, and I’m checking how my voice sounds when I talk to my friends.”";
+                }
+                HorizontalLayout {
+                    height: 24px; spacing: 10px;
+                    Rectangle {
+                        height: 12px; vertical-stretch: 0; horizontal-stretch: 1;
+                        background: Theme.bg; border-radius: 6px;
+                        Rectangle { x: 0px; width: parent.width * min(1, Endpoint.elapsed / 13); background: Theme.led; border-radius: 6px; }
+                    }
+                    Label { text: max(0, ceil((quiet ? 5 : 13) - Endpoint.elapsed)) + " s"; }
+                }
+            }
+            if Endpoint.phase == 2: VerticalLayout {
+                spacing: 14px;
+                Label { font-size: 23px; text: "Your suggested settings"; }
+                Label { text: Endpoint.readings; color: Theme.muted; }
+                Label { text: Endpoint.recommendation; }
+                Label { text: Endpoint.processing; }
+                Label { text: "Compare on your current Windows output. Applying replaces your custom effects and keeps pitch natural."; wrap: word-wrap; color: Theme.muted; }
+                HorizontalLayout {
+                    alignment: start; spacing: 10px;
+                    if Endpoint.playing == "": Pill { text: "Play original"; on: true; clicked => { Endpoint.calibrate("original"); } }
+                    if Endpoint.playing == "": Pill { text: "Play preview"; on: true; clicked => { Endpoint.calibrate("preview"); } }
+                    if Endpoint.playing != "": Pill { text: "Stop " + Endpoint.playing; on: true; clicked => { Endpoint.calibrate("stop"); } }
+                }
+            }
+            if Endpoint.problem != "": Label { text: Endpoint.problem; color: Theme.warn; wrap: word-wrap; }
+            Label { text: "Audio stays in memory on this PC and clears when you close this panel."; color: Theme.muted; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end; spacing: 10px;
+                if Endpoint.phase == 0: Pill { text: "Start recording"; strong: true; clicked => { Endpoint.calibrate("record"); } }
+                if Endpoint.phase == 1: Pill { text: "Cancel recording"; on: true; clicked => { Endpoint.calibrate("cancel"); } }
+                if Endpoint.phase == 2 && Endpoint.playing == "": Pill { text: "Record again"; clicked => { Endpoint.calibrate("record"); } }
+                if Endpoint.phase == 2 && Endpoint.playing == "": Pill { text: Endpoint.installed ? "Apply settings" : "Save settings"; strong: true; clicked => { Endpoint.calibrate("apply"); } }
+            }
+        }
+        Sheet {
+            name: "endpoint-setup";
+            title: "Sound setup";
+            Label { text: "Enable effects on " + root.device.model + "?"; font-size: 19px; wrap: word-wrap; }
+            Label {
+                text: "This installs Equalizer APO if needed and enables processing for this device in all apps. Windows will ask for permission and sound may stop briefly.";
+                wrap: word-wrap; color: Theme.muted;
+            }
+            if root.device.kind == "Microphone": Label {
+                text: "The voice plug-in will also be installed. Custom voice effects run while OpenPeripherals is open, including in the tray.";
+                wrap: word-wrap; color: Theme.muted;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Pill { text: "Cancel"; clicked => { App.sheet = ""; } }
+                Pill { text: "Enable effects"; strong: true; clicked => { Endpoint.enable-effects(); } }
+            }
+        }
+        Sheet {
+            name: "endpoint-presets";
+            panel-width: 580px;
+            property <bool> mic: root.device.kind == "Microphone";
+            title: mic ? "Find a voice preset" : "Find a speaker preset";
+            Label { text: "Starting points for " + root.device.model; color: Theme.muted; overflow: elide; }
+            for entry[i] in (mic ? [
+                { name: "Clear calls", note: "Less rumble, clearer speech and noise reduction" },
+                { name: "Warm voice", note: "A little more body and softer highs" },
+                { name: "Natural", note: "Flat tone, original pitch and no noise reduction" }
+            ] : [
+                { name: "Dialogue", note: "Bring voices forward in films and games" },
+                { name: "Music", note: "A gentle lift in the bass and highs" },
+                { name: "Late night", note: "Less bass and softer highs" }
+            ]): HorizontalLayout {
+                spacing: 12px;
+                Pill { width: 130px; text: entry.name; on: true; clicked => { Endpoint.edit("preset", i); } }
+                Label { text: entry.note; horizontal-stretch: 1; wrap: word-wrap; }
+            }
+            Label { text: "Share OpenPeripherals presets"; font-weight: 600; }
+            HorizontalLayout {
+                alignment: start;
+                Pill { text: "Import JSON"; clicked => { Endpoint.transfer("import"); } }
+                if Endpoint.mode == 2: Pill { text: "Export JSON"; clicked => { Endpoint.transfer("export"); } }
+                if !mic: Pill { text: "Import APO EQ"; clicked => { Endpoint.transfer("apo"); } }
+            }
+            Label { wrap: word-wrap; color: Theme.muted;
+                text: mic ? "Logitech community presets run in G HUB. The guide explains how to browse them there."
+                    : "Look for your exact speaker model. Import up to ten supported EQ bands from an Equalizer APO text file.";
+            }
+            HorizontalLayout {
+                alignment: start;
+                Pill { text: mic ? "BLUE VO!CE guide ↗" : "Spinorama speaker library ↗"; on: true;
+                    clicked => { App.open-link(mic ? "https://www.logitechg.com/en-us/software/guides/blue-voice" : "https://www.spinorama.org/"); }
+                }
+                if !mic: Pill { text: "Sound of the Future ↗"; clicked => { App.open-link("https://sotf.spinorama.org/"); } }
+            }
+        }
         ProfilesSheet { }
         EqSheet { }
         FoundSheet { }

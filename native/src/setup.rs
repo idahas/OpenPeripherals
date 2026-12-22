@@ -82,7 +82,7 @@ impl Package {
         let agent: ureq::Agent =
             ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(600))).build().into();
         // SourceForge sends a web page instead of the file to anything that looks like a browser.
-        let mut answer = agent.get(self.url).header("User-Agent", "OpenHeadset").call().map_err(explain)?;
+        let mut answer = agent.get(self.url).header("User-Agent", "OpenPeripherals").call().map_err(explain)?;
         let mut reader = answer.body_mut().as_reader().take(self.size as u64 + 1);
         let mut data = Vec::with_capacity(self.size);
         let mut shown = usize::MAX;
@@ -144,7 +144,7 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
     if wanted.voice.is_some() {
         arguments += &format!(" {VOICE_ARG}");
     }
-    let dir = std::env::temp_dir().join("OpenHeadset-setup");
+    let dir = std::env::temp_dir().join("OpenPeripherals-setup");
     // Left over if the app was closed half-way.
     let _ = fs::remove_dir_all(&dir);
     let fresh = !installed().equalizer;
@@ -293,7 +293,7 @@ fn switch_on(guids: &[&str]) {
 /// be swapped or added between the check and the start.
 fn in_safe_folder(p: &Package, file: &Path, install: fn(&Path, &[u8]) -> Option<()>) -> Option<()> {
     let data = fs::read(file).ok().filter(|d| p.genuine(d))?;
-    let dir = win::program_files()?.join(format!("OpenHeadset setup {}", p.name));
+    let dir = win::program_files()?.join(format!("OpenPeripherals setup {}", p.name));
     let _ = fs::remove_dir_all(&dir);
     // Fails if the folder is still there, because then its content is not known.
     fs::create_dir(&dir).ok()?;

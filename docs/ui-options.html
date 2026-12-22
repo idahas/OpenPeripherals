@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenHeadset UI options</title>
+<title>OpenPeripherals UI options</title>
 <style>
 *{box-sizing:border-box;margin:0}
 button,select,input{font:inherit;color:inherit}
@@ -165,7 +165,7 @@ const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 const b=(k,v,c,t=v)=>`<button class="${c}" data-set="${k}:${v}">${t}</button>`;
 const dots=c=>Object.entries(COL).map(([n,h])=>`<button class="${c}" data-set="led:${n}" aria-label="${n}" title="${n}" style="background:${h}"></button>`).join('');
 const band=(i,x='')=>`<div class="band" data-i="${i}" role="slider" tabindex="0" aria-label="${FR[i]} Hz" aria-valuemin="-12" aria-valuemax="12" ${x}>`;
-const bar=`<b style="font-weight:600">OpenHeadset</b><label>Profile <select data-prof>${Object.keys(PROF).map(p=>`<option>${p}</option>`).join('')}</select></label><span class="saved">Saved</span><span class="grow"></span>`;
+const bar=`<b style="font-weight:600">OpenPeripherals</b><label>Profile <select data-prof>${Object.keys(PROF).map(p=>`<option>${p}</option>`).join('')}</select></label><span class="saved">Saved</span><span class="grow"></span>`;
 const wc='<span class="wc" aria-hidden="true"><span>&#x2013;</span><span>&#x2715;</span></span>';
 
 $('#stage').innerHTML=`<div class="glow"></div>

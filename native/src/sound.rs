@@ -5,7 +5,7 @@ use windows::{
         Devices::FunctionDiscovery::{PKEY_Device_DeviceDesc, PKEY_DeviceInterface_FriendlyName},
         Foundation::PROPERTYKEY,
         Media::Audio::{
-            AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, EDataFlow, ERole, Endpoints::IAudioMeterInformation,
+            AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, EDataFlow, ERole, Endpoints::{IAudioEndpointVolume, IAudioMeterInformation},
             IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, eCapture, eCommunications,
             eConsole, eMultimedia, eRender,
         },
@@ -246,6 +246,37 @@ fn set(id: &str, role: ERole) -> Result<()> {
 pub fn use_device(id: &str) -> std::result::Result<(), String> {
     let _com = Com::new();
     ROLES.iter().try_for_each(|&r| set(id, r)).map_err(|e| format!("Windows did not change the sound device: {e}"))
+}
+
+/// Bound to one exact endpoint for its lifetime. Never fall back to the default
+/// device if the requested one disappears while a slider is being dragged.
+pub struct Volume {
+    volume: IAudioEndpointVolume,
+    _com: Com,
+}
+
+impl Volume {
+    pub fn open(id: &str) -> Result<Self> {
+        let com = Com::new();
+        let device = unsafe { enumerator()?.GetDevice(&HSTRING::from(id))? };
+        let volume = unsafe { device.Activate(CLSCTX_ALL, None)? };
+        Ok(Self { volume, _com: com })
+    }
+
+    pub fn read(&self) -> Result<(i32, bool)> {
+        unsafe {
+            let level = self.volume.GetMasterVolumeLevelScalar()?;
+            Ok(((level * 100.).round() as i32, self.volume.GetMute()?.as_bool()))
+        }
+    }
+
+    pub fn level(&self, percent: i32) -> Result<()> {
+        unsafe { self.volume.SetMasterVolumeLevelScalar(percent.clamp(0, 100) as f32 / 100., std::ptr::null()) }
+    }
+
+    pub fn mute(&self, muted: bool) -> Result<()> {
+        unsafe { self.volume.SetMute(muted, std::ptr::null()) }
+    }
 }
 
 /// How loud a microphone is right now, 0 to 1, as programs hear it. Windows measures only while

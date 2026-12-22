@@ -5,7 +5,11 @@ fn main() {
     addon();
     slint_build::compile("ui/app.slint").expect("the window description has an error");
     let mut r = winresource::WindowsResource::new();
-    r.set_icon("assets/icon.ico").set("ProductName", "OpenHeadset").set("FileDescription", "OpenHeadset");
+    r.set_icon("assets/icon.ico")
+        .set("ProductName", "OpenPeripherals")
+        .set("FileDescription", "OpenPeripherals")
+        .set("OriginalFilename", "OpenPeripherals.exe")
+        .set("InternalName", "OpenPeripherals");
     r.compile().expect("icon and version could not be added");
 }
 
@@ -23,5 +27,5 @@ fn addon() {
     }
     assert!(c.status().expect("cargo could not be started").success(), "the voice add-on could not be built");
     let to = Path::new(&env::var("OUT_DIR").unwrap()).join("addon.dll");
-    fs::copy(target.join("release/openheadset_voice.dll"), to).expect("the voice add-on is missing");
+    fs::copy(target.join("release/openperipherals_voice.dll"), to).expect("the voice add-on is missing");
 }

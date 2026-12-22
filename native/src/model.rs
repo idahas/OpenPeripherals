@@ -282,6 +282,9 @@ impl Default for Prefs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub button_maps: BTreeMap<String, BTreeMap<u8, u8>>,
+    /// No entry means the endpoint follows the original system-wide filters.
+    pub endpoint_fx: BTreeMap<String, EndpointFx>,
     pub prefs: Prefs,
     pub voice: VoiceSettings,
     pub profiles: Vec<Profile>,
@@ -289,6 +292,21 @@ pub struct Settings {
     pub presets: Vec<UserPreset>,
     /// Keyed by headset model. "none" holds what is set while no headset is connected.
     pub devices: BTreeMap<String, DeviceSettings>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EndpointFx {
+    /// Keep the trusted correction separate from arbitrary imported filters.
+    pub pebble_v3: bool,
+    /// Optional Find My Voice output trim, in percent.
+    pub voice_level: Option<u8>,
+    pub imported: Option<EqState>,
+    pub shared: bool,
+    pub bypass: bool,
+    pub tone: [i8; 3],
+    pub pitch: i8,
+    pub denoise: bool,
 }
 
 impl Default for Settings {
@@ -302,6 +320,8 @@ impl Default for Settings {
             pitch: 0,
         };
         Settings {
+            button_maps: BTreeMap::new(),
+            endpoint_fx: BTreeMap::new(),
             prefs: Prefs::default(),
             voice: VoiceSettings::default(),
             profiles: vec![
@@ -318,6 +338,12 @@ impl Default for Settings {
 
 impl Settings {
     pub fn sanitize(&mut self) {
+        for fx in self.endpoint_fx.values_mut() {
+            fx.voice_level = fx.voice_level.map(|v| v.clamp(60, 150));
+            if let Some(eq) = &mut fx.imported { eq.sanitize(); }
+            fx.tone = fx.tone.map(|v| v.clamp(-12, 12));
+            fx.pitch = fx.pitch.clamp(-12, 12);
+        }
         for p in &mut self.profiles {
             p.eq.sanitize();
             p.pitch = p.pitch.clamp(-12, 12);

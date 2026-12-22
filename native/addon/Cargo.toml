@@ -1,8 +1,8 @@
 [package]
-name = "openheadset-voice"
+name = "openperipherals-voice"
 version = "1.0.0"
 edition = "2024"
-description = "The OpenHeadset voice changer inside a microphone, loaded by Equalizer APO"
+description = "The OpenPeripherals voice changer inside a microphone, loaded by Equalizer APO"
 license = "MIT"
 
 [lib]

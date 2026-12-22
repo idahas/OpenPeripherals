@@ -1,8 +1,12 @@
 //! Connects the window, the tray, the headset worker, the voice changer and the settings file.
 use crate::{App, Choice, Dot, FoundEq, MainWindow, Node, SoundDevice, Theme};
-use openheadset::{
+use crate::{Endpoint, endpoint};
+mod calibration;
+mod shortcuts;
+use openperipherals::{
     apo::{self, ApoError},
     autoeq::{self, Entry},
+    discovery,
     engine::{self, Engine},
     eq,
     hid::{Caps, Sidetone, Status},
@@ -169,6 +173,7 @@ impl Finder {
 }
 
 struct State {
+    gear: shortcuts::Manager,
     ui: MainWindow,
     lists: Lists,
     tray: Option<Tray>,
@@ -197,6 +202,10 @@ struct State {
     /// For the microphone with this id.
     meter: Option<(String, Option<Meter>)>,
     windows: Option<Sound>,
+    usb: Vec<discovery::Device>,
+    controls: Option<endpoint::Controls>,
+    calibration: Option<calibration::Session>,
+    leaving: bool,
     noise: Option<Sender<()>>,
 
     scene: Scene,
@@ -238,12 +247,13 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
     if !win::single_instance(|| post(State::show)) {
         return Ok(());
     }
-    let (store, s, loaded) = Store::open(openheadset::store::default_dir());
+    let (store, s, loaded) = openperipherals::store::open_default();
     let ui = MainWindow::new()?;
     let engine = Engine::spawn(|e| post(move |s| s.on_headset(e)));
     let tray = Tray::new(|a| post(move |s| s.on_tray(a)));
     let now = Instant::now();
     let mut state = State {
+        gear: Default::default(),
         lists: Lists::default(),
         tray: None,
         store,
@@ -263,6 +273,10 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
         other_filters: false,
         meter: None,
         windows: None,
+        usb: Vec::new(),
+        controls: None,
+        calibration: None,
+        leaving: false,
         noise: None,
         scene: Scene::default(),
         hover: None,
@@ -304,7 +318,7 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
         Loaded::Fine => {}
         Loaded::Damaged => state.say("The settings file was damaged. A copy was kept and the defaults are in use."),
         Loaded::Locked => {
-            state.say("Another program is using the settings file. Nothing is saved until you quit and open OpenHeadset again.")
+            state.say("Another program is using the settings file. Nothing is saved until you quit and open OpenPeripherals again.")
         }
     }
     // After Locked the settings in use are not the user's, so autostart stays as it is.
@@ -317,9 +331,18 @@ pub fn run(background: bool) -> Result<(), slint::PlatformError> {
     state.keep_profile(true);
     thread::spawn(|| {
         let mut watch = None;
+        let mut previous = Vec::new();
         let mut seen = vec![];
         let mut full = Instant::now();
         loop {
+            if !engine::demo() && let Some(devices) = discovery::inputs() && devices != previous {
+                previous = devices.clone();
+                post(move |s| {
+                    s.usb = devices;
+                    s.refresh_gear();
+                    s.refresh_picker();
+                });
+            }
             if watch.is_none() {
                 watch = sound::Watch::new();
             }
@@ -367,9 +390,12 @@ impl State {
 
     /// The last things to do, before the program or Windows ends.
     fn leave(&mut self) {
+        self.gear = Default::default();
+        self.calibration = None;
         self.save_now();
+        self.leaving = true;
         // Nobody should talk with a changed voice and not see why.
-        if std::mem::take(&mut self.voice_on) {
+        if std::mem::take(&mut self.voice_on) || !self.s.endpoint_fx.is_empty() {
             for _ in 0..10 {
                 self.write_apo(true);
                 if !self.voice_stuck {
@@ -422,6 +448,7 @@ impl State {
     }
 
     fn hide(&mut self) {
+        self.calibration = None;
         self.hide_at = None;
         self.noise = None;
         self.ui().set_sheet("".into());
@@ -431,12 +458,13 @@ impl State {
     }
 
     fn close_requested(&mut self) {
+        if self.calibration.is_some() { self.calibration("cancel"); }
         if self.s.prefs.tray_tip_shown || self.tray.is_none() {
             return self.hide();
         }
         self.s.prefs.tray_tip_shown = true;
         self.dirty();
-        self.say("OpenHeadset keeps running next to the clock. Open it again from its icon there.");
+        self.say("OpenPeripherals keeps running next to the clock. Open it again from its icon there.");
         self.hide_at = Some(Instant::now() + Duration::from_millis(3500));
     }
 
@@ -528,6 +556,7 @@ impl State {
             }
             engine::Event::Error(e) => self.say(e),
         }
+        self.refresh_gear();
         self.sync();
     }
 
@@ -620,21 +649,23 @@ impl State {
         let dir = apo::config_dir();
         let exists = apo::our_file(&dir).exists();
         let chosen = self.device().eq.is_some() || self.s.devices.get(NO_HEADSET).is_some_and(|d| d.eq.is_some());
-        if !exists && !(system && chosen) && !voice {
+        let installed = self.installed.unwrap_or_default();
+        let custom = installed.equalizer && self.s.endpoint_fx.values().any(|fx| !fx.shared);
+        if !exists && !(system && chosen) && !voice && !custom {
             self.apo_error = None;
             self.voice_stuck = false;
             return;
         }
-        let mut text = apo::for_playback(&apo::to_text(&if system { e } else { EqState { on: false, ..e } }));
-        if voice {
-            text += &apo::for_microphones(&self.s.voice);
-        }
+        let shared_eq = apo::to_text(&if system { e } else { EqState { on: false, ..e } });
+        let text = openperipherals::endpoint_fx::config(
+            &self.s.endpoint_fx, &shared_eq, voice.then_some(&self.s.voice), installed.voice && !self.leaving,
+        );
         if !again && self.apo_text.as_ref() == Some(&text) {
             return;
         }
-        let used = system || voice;
+        let used = system || voice || custom;
         let written = apo::write(&dir, &text);
-        self.voice_stuck = !voice && written.is_err() && apo::changes_voice(&dir);
+        self.voice_stuck = !text.contains("VSTPlugin:") && written.is_err() && apo::changes_voice(&dir);
         self.other_filters = voice && apo::others_on_microphone(&dir);
         let result = written.and_then(|included| if included || !used { Ok(()) } else { apo::include(&dir) });
         let result = result.and_then(|_| if system && self.silent_output().is_some() { Err(ApoError::NoDevice) } else { Ok(()) });
@@ -1087,7 +1118,7 @@ impl State {
         thread::spawn(move || {
             let result = if engine::demo() {
                 thread::sleep(Duration::from_secs(4));
-                if std::env::var_os("OPENHEADSET_DEMO_FAILS").is_some() {
+                if std::env::var_os("OPENPERIPHERALS_DEMO_FAILS").is_some() {
                     Err("This is how a problem is shown.".into())
                 } else {
                     Ok("This is how the result is shown.".into())
@@ -1103,6 +1134,7 @@ impl State {
                 s.setup_note = note;
                 // The audio service may have been started again.
                 s.meter = None;
+                s.controls = None;
                 if !engine::demo() {
                     s.on_sound(now);
                 } else if !s.setup_failed {
@@ -1137,6 +1169,122 @@ impl State {
         self.windows.as_ref()?.listening()
     }
 
+    fn refresh_picker(&self) {
+        crate::picker::update(&self.ui, &discovery::inventory(&self.usb, self.windows.as_ref()));
+    }
+
+    fn selected_audio(&self) -> Option<&Device> {
+        endpoint::selected(&self.ui, self.windows.as_ref()?)
+    }
+
+    fn poll_audio(&mut self) {
+        let panel = Endpoint::get(&self.ui);
+        let Some(w) = self.windows.as_ref() else { return };
+        let Some(d) = endpoint::selected(&self.ui, w) else {
+            if self.controls.take().is_some() { panel.set_id("".into()); }
+            return;
+        };
+        if engine::demo() {
+            panel.set_id(d.id.as_str().into());
+            panel.set_ready(false);
+            panel.set_current(true);
+            return;
+        }
+        if self.controls.as_ref().is_none_or(|c| c.id != d.id) {
+            self.controls = Some(endpoint::Controls::new(&d.id));
+        }
+        if let Some(c) = &mut self.controls {
+            c.refresh(&self.ui, w);
+        }
+        let ready = d.equalizer && self.installed.is_some_and(|i| i.equalizer && (d.kind != Kind::Microphone || i.voice));
+        panel.set_installed(ready);
+        let error = self.apo_error.as_ref().filter(|e| ready && !matches!(e, ApoError::NoDevice));
+        panel.set_error(error.map(ToString::to_string).unwrap_or_default().into());
+        endpoint::show_fx(&self.ui, self.s.endpoint_fx.get(&d.id));
+    }
+
+    fn change_volume(&mut self, level: Option<i32>, muted: Option<bool>) {
+        if engine::demo() || self.selected_audio().is_none() { return; }
+        if let Some(c) = &mut self.controls && c.id == self.ui.get_selected_id().as_str() {
+            if let Err(e) = c.change(level, muted) { self.say(e); }
+            self.poll_audio();
+        }
+    }
+
+    fn edit_endpoint(&mut self, field: &str, value: i32) {
+        let Some(d) = self.selected_audio() else { return };
+        if d.id != Endpoint::get(&self.ui).get_id().as_str() || engine::demo() { return; }
+        let id = d.id.clone();
+        let mic = d.kind == Kind::Microphone;
+        let mut fx = self.s.endpoint_fx.get(&id).cloned().unwrap_or_default();
+        let gain = value.clamp(-12, 12) as i8;
+        match field {
+            "mode" => { fx.shared = value == 0; fx.bypass = value == 1; }
+            "bass" => fx.tone[0] = gain,
+            "mids" => fx.tone[1] = gain,
+            "treble" => fx.tone[2] = gain,
+            "preset" => {
+                let Some(preset) = openperipherals::endpoint_fx::preset(mic, value) else { return };
+                fx = preset;
+                self.ui().set_sheet("".into());
+            }
+            "pitch" if mic => fx.pitch = gain,
+            "trim" if mic => fx.voice_level = Some(value.clamp(60, 150) as u8),
+            "pebble" if !mic && openperipherals::endpoint_fx::is_pebble(&d.maker) => {
+                fx = EndpointFx { pebble_v3: true, ..Default::default() };
+                self.ui().set_sheet("".into());
+            }
+            "denoise" if mic => fx.denoise = value != 0,
+            "reset" => fx = EndpointFx::default(),
+            _ => return,
+        }
+        self.store_effects(id, fx);
+    }
+
+    fn store_effects(&mut self, id: String, fx: EndpointFx) {
+        endpoint::show_fx(&self.ui, Some(&fx));
+        self.s.endpoint_fx.insert(id, fx);
+        self.dirty();
+        self.apo_due = Some(Instant::now() + Duration::from_millis(180));
+    }
+
+    fn transfer_effects(&mut self, action: &str) {
+        let Some(d) = self.selected_audio() else { return };
+        let mic = d.kind == Kind::Microphone;
+        let id = d.id.clone();
+        let json = ("OpenPeripherals preset", "json");
+        if action == "export" {
+            let fx = self.s.endpoint_fx.get(&id).cloned().unwrap_or_default();
+            let text = match openperipherals::endpoint_fx::export(mic, fx) {
+                Ok(text) => text,
+                Err(e) => return self.say(e),
+            };
+            Self::pick("Export custom settings", Some(d.maker.clone()), json, move |s, path| s.written(path, text));
+            return;
+        }
+        let apo = action == "apo" && !mic;
+        let kind = if apo { ("Equalizer APO filters", "txt") } else { json };
+        Self::pick("Import a preset", None, kind, move |s, path| {
+            if s.selected_audio().is_none_or(|d| d.id != id) {
+                return s.say("The selected device changed. Import cancelled.");
+            }
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > 262144) {
+                return s.say("Choose a preset smaller than 256 KB.");
+            }
+            match std::fs::read_to_string(path).map_err(|e| e.to_string())
+                .and_then(|text| openperipherals::endpoint_fx::import(mic, &text, apo)) {
+                Ok(fx) => {
+                    if fx.pebble_v3 && !s.selected_audio().is_some_and(|d| openperipherals::endpoint_fx::is_pebble(&d.maker)) {
+                        return s.say("This correction is only for the Creative Pebble V3.");
+                    }
+                    s.store_effects(id, fx);
+                    s.ui().set_sheet("".into());
+                }
+                Err(e) => s.say(e),
+            }
+        });
+    }
+
     fn on_sound(&mut self, now: Option<Sound>) {
         let Some(now) = now else { return };
         if self.windows.as_ref() == Some(&now) {
@@ -1144,7 +1292,10 @@ impl State {
         }
         let changed = |f: fn(&Sound) -> &Option<String>| self.windows.as_ref().is_some_and(|w| f(w) != f(&now));
         let (output, input) = (changed(|s| &s.output), changed(|s| &s.input));
+        crate::picker::audio_headset(&self.ui, &now);
         self.windows = Some(now);
+        self.show_mic();
+        self.refresh_picker();
         // Another device may not be set up yet.
         self.apo_text = None;
         self.apo_due.get_or_insert(Instant::now());
@@ -1304,7 +1455,7 @@ impl State {
             Some(Gap::Setup) if self.setup_busy => format!("Setting up {name}…"),
             Some(Gap::Setup) => format!("The voice changer is not in {name} yet."),
             None if self.store.locked() => {
-                "Your settings could not be read, so nothing is changed. Start OpenHeadset again.".into()
+                "Your settings could not be read, so nothing is changed. Start OpenPeripherals again.".into()
             }
             None => match (&self.apo_error, &self.voice_error) {
                 (Some(ApoError::Denied | ApoError::Other(_) | ApoError::NotInstalled), _) => {
@@ -1463,7 +1614,7 @@ impl State {
                 self.use_profile(&p.name);
                 self.say(format!("Profile “{}” added", p.name));
             }
-            Ok(_) => self.say("That file is not an OpenHeadset profile."),
+            Ok(_) => self.say("That file is not an OpenPeripherals profile."),
             Err(e) => self.say(format!("The profile could not be read: {e}")),
         }
     }
@@ -1478,6 +1629,8 @@ impl State {
     // ---------- Keeping the window up to date ----------
 
     fn tick(&mut self) {
+        self.gear_tick();
+        self.poll_calibration();
         let now = Instant::now();
         let past = |t: &mut Option<Instant>| t.take_if(|t| *t <= now).is_some();
         if past(&mut self.hide_at) {
@@ -1513,9 +1666,11 @@ impl State {
             }
         }
         if !self.ui.window().is_visible() || self.ui.window().is_minimized() {
+            self.controls = None;
             self.last_frame = now;
             return self.set_timer(IDLE);
         }
+        self.poll_audio();
         let passed = now.duration_since(self.last_frame).as_secs_f32() * 60.;
         let frames = (passed.round() as u32).clamp(1, 6);
         self.last_frame = now;
@@ -1764,6 +1919,7 @@ impl State {
 
     /// Wire up every control once.
     fn connect(&mut self) {
+        self.connect_gear();
         let l = &self.lists;
         let ui = self.ui();
         ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -1795,6 +1951,27 @@ impl State {
             };
         }
         on!(on_close_message() => |s| { s.message_until = None; s.ui().set_message("".into()) });
+        let panel = Endpoint::get(&self.ui);
+        panel.on_volume(|v| { with(|s| s.change_volume(Some(v), None)); });
+        panel.on_calibrate(|action| { with(|s| s.calibration(action.as_str())); });
+        panel.on_measurement(|| { with(|s| s.ui().set_sheet("pebble".into())); });
+        panel.on_mute(|v| { with(|s| s.change_volume(None, Some(v))); });
+        panel.on_make_default(|| { with(|s| {
+            if let Some(d) = s.selected_audio() { s.use_device(d.id.clone()); }
+        }); });
+        panel.on_edit(|field, v| { with(|s| s.edit_endpoint(field.as_str(), v)); });
+        panel.on_presets(|| { with(|s| s.ui().set_sheet("endpoint-presets".into())); });
+        panel.on_transfer(|action| { with(|s| s.transfer_effects(action.as_str())); });
+        panel.on_setup(|| { with(|s| s.ui().set_sheet("endpoint-setup".into())); });
+        panel.on_enable_effects(|| { with(|s| {
+            let Some(d) = s.selected_audio().cloned() else { return };
+            if s.ui().get_sheet() != "endpoint-setup" || d.id != Endpoint::get(&s.ui).get_id().as_str() { return; }
+            s.install(if d.kind == Kind::Microphone {
+                Wanted { on: None, voice: Some(d) }
+            } else {
+                Wanted { on: Some(d), voice: None }
+            });
+        }); });
 
         on!(on_set_sidetone(v) => |s| s.edit(|d| d.sidetone = Some(v.round() as u8)));
         on!(on_set_auto_off(i) => |s| s.edit(|d| d.auto_off = Some(AUTO_OFF[i as usize].1)));
@@ -1918,12 +2095,12 @@ impl State {
         } else {
             s.say("Choose a profile first.")
         });
-        on!(on_import_profile() => |_s| State::pick("Import profile", None, ("OpenHeadset profile", "json"), State::import_profile));
+        on!(on_import_profile() => |_s| State::pick("Import profile", None, ("OpenPeripherals profile", "json"), State::import_profile));
         on!(on_export_profile() => |s| {
             match s.s.profile.as_ref().and_then(|n| s.s.profiles.iter().find(|p| p.name == *n)) {
                 Some(p) => {
                     let text = serde_json::to_string_pretty(p).unwrap_or_default();
-                    State::pick("Export profile", Some(p.name.clone()), ("OpenHeadset profile", "json"), |s, p| s.written(p, text))
+                    State::pick("Export profile", Some(p.name.clone()), ("OpenPeripherals profile", "json"), |s, p| s.written(p, text))
                 }
                 None => s.say("Choose a profile first."),
             }
@@ -1946,7 +2123,7 @@ impl State {
 fn file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
     let n = n.trim_matches(['.', ' ']);
-    if n.is_empty() { "OpenHeadset".into() } else { n.into() }
+    if n.is_empty() { "OpenPeripherals".into() } else { n.into() }
 }
 
 /// Changes nothing about the sound.

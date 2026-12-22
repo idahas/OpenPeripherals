@@ -4,22 +4,31 @@ const fs = require('fs');
 
 const LOGITECH = 0x046d;
 
-// Equalizer APO: write openheadset.txt into its config folder
+// Equalizer APO: write openperipherals.txt into its config folder
 const apoDir = () => path.join(process.env.ProgramFiles || 'C:\\Program Files', 'EqualizerAPO', 'config');
-const included = (d) => { try { return /^\s*Include:\s*openheadset\.txt/im.test(fs.readFileSync(path.join(d, 'config.txt'), 'utf8')); } catch { return false; } };
+function includedFile(d) {
+  try {
+    const config = fs.readFileSync(path.join(d, 'config.txt'), 'utf8');
+    if (/^\s*Include:\s*openperipherals\.txt\s*$/im.test(config)) return 'openperipherals.txt';
+    if (/^\s*Include:\s*openheadset\.txt\s*$/im.test(config)) return 'openheadset.txt';
+  } catch { /* No readable config yet. */ }
+  return null;
+}
 ipcMain.handle('apo:write', (_e, text) => {
   const d = apoDir();
   try {
     if (!fs.existsSync(d)) return { ok: false, error: 'Equalizer APO was not found in ' + d + '. Install it and enable it for your headset in its Configurator.' };
-    const p = path.join(d, 'openheadset.txt');
+    const active = includedFile(d);
+    const p = path.join(d, active || 'openperipherals.txt');
     fs.writeFileSync(p, String(text));
-    return { ok: true, path: p, included: included(d) };
+    return { ok: true, path: p, included: !!active };
   } catch (e) {
-    return { ok: false, error: (e.code === 'EPERM' || e.code === 'EACCES') ? 'Windows blocked writing to ' + d + '. Run OpenHeadset as administrator once, or give your user modify rights on that folder.' : e.message };
+    return { ok: false, error: (e.code === 'EPERM' || e.code === 'EACCES') ? 'Windows blocked writing to ' + d + '. Run OpenPeripherals as administrator once, or give your user modify rights on that folder.' : e.message };
   }
 });
 ipcMain.handle('apo:include', () => {
-  try { fs.appendFileSync(path.join(apoDir(), 'config.txt'), '\r\nInclude: openheadset.txt\r\n'); return { ok: true }; }
+  if (includedFile(apoDir())) return { ok: true };
+  try { fs.appendFileSync(path.join(apoDir(), 'config.txt'), '\r\nInclude: openperipherals.txt\r\n'); return { ok: true }; }
   catch (e) { return { ok: false, error: e.message }; }
 });
 

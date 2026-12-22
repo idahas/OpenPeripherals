@@ -8,10 +8,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FILE: &str = "openheadset.txt";
+const FILE: &str = "openperipherals.txt";
+// Existing installations may grant write access only to the previously included file.
+const LEGACY_FILE: &str = "openheadset.txt";
 /// The voice changer for Equalizer APO. The number goes up whenever the add-on changes, so that a
 /// new version is installed beside one that Windows still has open.
-pub const ADDON: &str = "openheadset-voice-1.dll";
+pub const ADDON: &str = "openperipherals-voice-1.dll";
 
 #[derive(Debug, PartialEq)]
 pub enum ApoError {
@@ -46,7 +48,7 @@ impl From<io::Error> for ApoError {
 /// Equalizer APO's config folder, from its registry key or the default place. A copy with its
 /// own settings folder leaves the real one alone.
 pub fn config_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("OPENHEADSET_DIR") {
+    if let Some(d) = std::env::var_os("OPENPERIPHERALS_DIR") {
         return PathBuf::from(d).join("apo");
     }
     winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
@@ -83,7 +85,7 @@ fn code(k: BandKind) -> &'static str {
 }
 
 pub fn to_text(e: &EqState) -> String {
-    let mut t = String::from("# OpenHeadset\r\n");
+    let mut t = String::from("# OpenPeripherals\r\n");
     if !e.on {
         return t + "Preamp: 0.0 dB\r\n";
     }
@@ -190,7 +192,7 @@ pub fn parse(text: &str) -> Option<EqState> {
 
 /// Whether our file, as it is now, changes the voice.
 pub fn changes_voice(dir: &Path) -> bool {
-    fs::read_to_string(dir.join(FILE)).is_ok_and(|t| t.contains("VSTPlugin:"))
+    fs::read_to_string(our_file(dir)).is_ok_and(|t| t.contains("VSTPlugin:"))
 }
 
 /// Whether the user has filters of their own in Equalizer APO that a microphone gets as well:
@@ -204,7 +206,7 @@ pub fn others_on_microphone(dir: &Path) -> bool {
         match key.as_str() {
             "device" => everywhere = value == "all",
             "stage" => recorded = value.split_whitespace().any(|s| s == "capture"),
-            "include" if value == FILE => {}
+            "include" if value == FILE || value == LEGACY_FILE => {}
             "channel" | "if" | "elseif" | "else" | "endif" | "eval" => {}
             k if k.starts_with('#') => {}
             "preamp" | "graphiceq" | "include" | "convolution" | "delay" | "copy" | "vstplugin"
@@ -222,18 +224,24 @@ pub fn write(dir: &Path, text: &str) -> Result<bool, ApoError> {
         return Err(ApoError::NotInstalled);
     }
     // Equalizer APO reads the file again whenever it is written.
-    if fs::read(dir.join(FILE)).ok().as_deref() != Some(text.as_bytes()) {
-        fs::write(dir.join(FILE), text)?;
+    let path = our_file(dir);
+    if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+        fs::write(path, text)?;
     }
     Ok(included(dir))
 }
 
 pub fn included(dir: &Path) -> bool {
+    active_file(dir).is_some()
+}
+
+fn active_file(dir: &Path) -> Option<&'static str> {
     let text = fs::read(dir.join("config.txt")).unwrap_or_default();
-    String::from_utf8_lossy(&text).lines().any(|l| {
-        l.trim()
-            .split_once(':')
-            .is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("include") && v.trim().eq_ignore_ascii_case(FILE))
+    let config = String::from_utf8_lossy(&text);
+    [FILE, LEGACY_FILE].into_iter().find(|file| {
+        config.lines().any(|line| line.split_once(':').is_some_and(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("include") && v.trim().eq_ignore_ascii_case(file)
+        }))
     })
 }
 
@@ -261,8 +269,8 @@ pub fn start_clean(dir: &Path) -> io::Result<()> {
     let config = dir.join("config.txt");
     if config.exists() {
         let free = (1..).map(|i| match i {
-            1 => dir.join("config before OpenHeadset.txt"),
-            i => dir.join(format!("config before OpenHeadset {i}.txt")),
+            1 => dir.join("config before OpenPeripherals.txt"),
+            i => dir.join(format!("config before OpenPeripherals {i}.txt")),
         });
         fs::rename(&config, free.into_iter().find(|p| !p.exists()).unwrap_or_else(|| dir.join("config.bak")))?;
     }
@@ -270,7 +278,7 @@ pub fn start_clean(dir: &Path) -> io::Result<()> {
 }
 
 pub fn our_file(dir: &Path) -> PathBuf {
-    dir.join(FILE)
+    dir.join(active_file(dir).unwrap_or(FILE))
 }
 
 #[cfg(test)]
@@ -309,13 +317,13 @@ mod tests {
     #[test]
     fn off_means_flat() {
         let e = EqState { on: false, ..EqState::from_gains("x", &[6.; 10]) };
-        assert_eq!(to_text(&e), "# OpenHeadset\r\nPreamp: 0.0 dB\r\n");
+        assert_eq!(to_text(&e), "# OpenPeripherals\r\nPreamp: 0.0 dB\r\n");
     }
 
     #[test]
     fn microphones_are_left_out() {
         let t = for_playback(&to_text(&EqState::from_gains("x", &[1.; 10])));
-        assert!(t.starts_with("If: stage != \"capture\"\r\n# OpenHeadset\r\nPreamp: "), "{t}");
+        assert!(t.starts_with("If: stage != \"capture\"\r\n# OpenPeripherals\r\nPreamp: "), "{t}");
         assert!(t.ends_with("\r\nEndIf:\r\n"), "{t}");
     }
 
@@ -324,7 +332,7 @@ mod tests {
         let v = VoiceSettings { preset: VoicePreset::ALL[2], pitch: -4, level: 150, denoise: true, ..VoiceSettings::default() };
         assert_eq!(
             for_microphones(&v),
-            "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library openheadset-voice-1.dll Preset 2 Pitch -4 Level 150 Denoise 1\r\nEndIf:\r\n"
+            "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library openperipherals-voice-1.dll Preset 2 Pitch -4 Level 150 Denoise 1\r\nEndIf:\r\n"
         );
     }
 
@@ -339,7 +347,7 @@ mod tests {
         assert!(!others(&include_lines()));
         assert!(!others("# Preamp: -6 dB\r\nDevice: Speakers\r\nPreamp: -6 dB"));
         assert!(!others("Stage: post-mix\r\nFilter 1: ON PK Fc 100 Hz Gain 3 dB Q 1"));
-        assert!(others("Preamp: -6 dB\r\nInclude: openheadset.txt"));
+        assert!(others("Preamp: -6 dB\r\nInclude: openperipherals.txt"));
         assert!(others("Device: Speakers\r\nDevice: all\r\nInclude: example.txt"));
         assert!(others("Filter 1: ON PK Fc 100 Hz Gain 3 dB Q 1"));
         assert!(!changes_voice(&d));
@@ -355,12 +363,25 @@ mod tests {
         start_clean(&d).unwrap();
         include(&d).unwrap();
         assert!(!fs::read_to_string(d.join("config.txt")).unwrap().contains("example"));
-        assert_eq!(fs::read_to_string(d.join("config before OpenHeadset.txt")).unwrap(), "Include: example.txt");
+        assert_eq!(fs::read_to_string(d.join("config before OpenPeripherals.txt")).unwrap(), "Include: example.txt");
     }
 
     #[test]
     fn missing_folder_means_not_installed() {
         assert_eq!(write(Path::new("C:\\does\\not\\exist"), ""), Err(ApoError::NotInstalled));
+    }
+
+    #[test]
+    fn existing_include_is_reused_on_upgrade() {
+        let d = temp_dir("apo-upgrade");
+        let config = format!("Include: {LEGACY_FILE}\r\n");
+        fs::write(d.join("config.txt"), &config).unwrap();
+        include(&d).unwrap();
+        assert!(write(&d, "Preamp: -1 dB").unwrap());
+        assert_eq!(fs::read_to_string(d.join("config.txt")).unwrap(), config);
+        assert_eq!(fs::read_to_string(d.join(LEGACY_FILE)).unwrap(), "Preamp: -1 dB");
+        assert!(!d.join(FILE).exists());
+        assert!(!others_on_microphone(&d));
     }
 
     #[test]

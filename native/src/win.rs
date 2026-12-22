@@ -59,7 +59,7 @@ use windows_sys::Win32::{
 };
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const NAME: &str = "OpenHeadset";
+const NAME: &str = "OpenPeripherals";
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
@@ -68,7 +68,7 @@ fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
 /// With its own settings folder the app is a separate copy: it has its own lock and leaves
 /// autostart alone.
 fn portable() -> bool {
-    std::env::var_os("OPENHEADSET_DIR").is_some()
+    std::env::var_os("OPENPERIPHERALS_DIR").is_some()
 }
 
 /// Returns false if another copy is running; that copy is then asked to show its window.
@@ -103,12 +103,16 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
     let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
     if on {
         let command = format!("\"{}\" --background", std::env::current_exe()?.display());
-        if key.get_value::<String, _>(NAME).is_ok_and(|v| v == command) {
-            return Ok(());
+        if !key.get_value::<String, _>(NAME).is_ok_and(|v| v == command) {
+            key.set_value(NAME, &command)?;
         }
-        return key.set_value(NAME, &command);
+    } else if let Err(e) = key.delete_value(NAME)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
     }
-    match key.delete_value(NAME) {
+    // Retire the previous startup entry only after the new preference succeeded.
+    match key.delete_value("OpenHeadset") {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -380,7 +384,7 @@ pub fn apo_setup(dir: &Path) -> io::Result<()> {
     let mut new = OpenOptions::new();
     new.create_new(true).write(true).access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC);
     let mut file = open_in_place(dir, name, &mut new)?;
-    file.write_all(b"# OpenHeadset\r\nPreamp: 0.0 dB\r\n")?;
+    file.write_all(b"# OpenPeripherals\r\nPreamp: 0.0 dB\r\n")?;
     let_users_change(&file)?;
     if !apo::included(dir) {
         let config = open_in_place(dir, "config.txt", OpenOptions::new().create(true).append(true).read(true));
@@ -407,7 +411,7 @@ unsafe extern "system" fn session(window: HWND, message: u32, w: WPARAM, l: LPAR
 /// `f` runs when the user signs out or Windows shuts down. For the thread with the windows.
 pub fn at_session_end(f: fn()) {
     AT_THE_END.set(Some(f));
-    let name = wide("OpenHeadsetSession");
+    let name = wide("OpenPeripheralsSession");
     unsafe {
         let mut class: WNDCLASSW = std::mem::zeroed();
         class.lpfnWndProc = Some(session);
@@ -426,7 +430,7 @@ mod tests {
     #[test]
     fn only_the_named_child_is_ended() {
         let mut c = Command::new(system_dir().join("waitfor.exe"))
-            .args(["/T", "30", "OpenHeadsetTest"])
+            .args(["/T", "30", "OpenPeripheralsTest"])
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -448,7 +452,7 @@ mod tests {
         apo_setup(&dir).unwrap();
         let config = std::fs::read_to_string(dir.join("config.txt")).unwrap();
         assert_eq!(config, format!("Preamp: -1 dB{}", apo::include_lines()));
-        assert!(std::fs::read_to_string(apo::our_file(&dir)).unwrap().starts_with("# OpenHeadset"));
+        assert!(std::fs::read_to_string(apo::our_file(&dir)).unwrap().starts_with("# OpenPeripherals"));
         let rights = Command::new(system_dir().join("icacls.exe")).arg(apo::our_file(&dir)).output().unwrap();
         let rights = String::from_utf8_lossy(&rights.stdout).into_owned();
         assert!(rights.contains(":(M)") && rights.contains("(I)"), "{rights}");

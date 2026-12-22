@@ -1,0 +1,128 @@
+import { Theme } from "widgets.slint";
+
+// The same rounded outlines, highlights and recessed details as HeadsetShape.
+component Bubble inherits Rectangle {
+    border-radius: min(self.width, self.height) / 2;
+    background: #376472;
+    animate background { duration: Theme.fast; }
+}
+
+component Mouse inherits Rectangle {
+    in property <int> part;
+    width: 300px;
+    height: 384px;
+    Bubble { x: 8px; y: 138px; width: 134px; height: 202px; background: #2c5563; }
+    Bubble { x: 40px; width: 246px; height: 384px; background: #1b414d; }
+    Bubble { x: 54px; y: 10px; width: 220px; height: 354px; background: #2c5563; }
+    Bubble { x: 62px; y: 128px; width: 204px; height: 228px; }
+    for i in 2: Rectangle {
+        x: 54px + i * 117px; y: 10px; width: 103px; height: 152px;
+        border-radius: 30px;
+        border-top-left-radius: i == 0 ? 98px : 16px;
+        border-top-right-radius: i == 1 ? 98px : 16px;
+        background: #4a7c8a;
+    }
+    Bubble { x: 138px; y: 42px; width: 52px; height: 108px; background: #1b414d; }
+    Bubble {
+        x: 148px; y: 53px; width: 32px; height: 72px;
+        background: root.part == 2 ? Theme.led : #93b5b8;
+        for i in 5: Bubble { y: 13px + i * 11px; width: 22px; height: 4px; background: #2c5563; }
+    }
+    for i in 2: Bubble {
+        x: 37px; y: 156px + i * 54px; width: 21px; height: 46px;
+        background: root.part == 1 ? Theme.led : #4a7c8a;
+    }
+    Bubble { x: 154px; y: 179px; width: 20px; height: 33px; background: #1b414d; }
+    Bubble { x: 159px; y: 188px; width: 10px; height: 15px; background: Theme.led; }
+}
+
+component Keyboard inherits Rectangle {
+    in property <int> part;
+    width: 740px;
+    height: 286px;
+    Rectangle { border-radius: 36px; background: #1b414d; }
+    Rectangle {
+        y: 0px; height: 274px; border-radius: 36px; background: #376472;
+        Rectangle { width: 708px; height: 242px; border-radius: 22px; background: #173945; }
+    }
+    // Key widths in units of one standard key, with a 15-unit row.
+    for row[r] in [
+        { sizes: [1,1,1,1,1,1,1,1,1,1,1,1,1,2.0] },
+        { sizes: [1.5,1,1,1,1,1,1,1,1,1,1,1,1,1.5] },
+        { sizes: [1.75,1,1,1,1,1,1,1,1,1,1,1,2.25] },
+        { sizes: [2.25,1,1,1,1,1,1,1,1,1,1,2.75] },
+        { sizes: [1.25,1.25,1.25,6.25,1.25,1.25,1.25,1.25] }
+    ]: HorizontalLayout {
+        x: 25px; y: 22px + r * 46px; height: 44px;
+        spacing: 6px;
+        for units[c] in row.sizes: Rectangle {
+            width: units * 46px - 6px; height: 44px;
+            border-radius: 11px; background: #2c5563;
+            Rectangle {
+                y: 0px; height: 39px; border-radius: 11px;
+                background: (root.part == 1 && ((r == 1 && c == 2) || (r == 2 && c >= 1 && c <= 3)))
+                    || (root.part == 2 && r == 4 && c == 3) ? Theme.led
+                    : r == 0 && c == 0 ? #93b5b8 : units > 1 ? #376472 : #4a7c8a;
+                animate background { duration: Theme.fast; }
+            }
+        }
+    }
+}
+
+component Orb inherits Rectangle {
+    in property <int> part;
+    width: 320px;
+    height: 396px;
+    Bubble { y: 356px; width: 228px; height: 40px; background: #1b414d; }
+    Bubble { y: 348px; width: 220px; height: 32px; }
+    Bubble { y: 244px; width: 56px; height: 118px; background: root.part == 2 ? Theme.led : #2c5563; }
+    Bubble { y: 0px; width: 320px; height: 320px; background: #1b414d; }
+    Bubble { y: 3px; width: 304px; height: 302px; }
+    Bubble {
+        y: 15px; width: 280px; height: 270px; background: #2c5563;
+        for i in 13: HorizontalLayout {
+            alignment: center;
+            y: 20px + i * 18px; height: 10px; spacing: 9px;
+            for j in (i == 0 || i == 12 ? 6 : i == 1 || i == 11 ? 9 : i == 2 || i == 10 ? 11 : 13): Bubble {
+                width: 10px; height: 10px; background: root.part == 1 ? Theme.led : #1b414d;
+            }
+        }
+    }
+    Bubble { y: 258px; width: 72px; height: 16px; background: #1b414d; }
+    Bubble { y: 262px; width: 56px; height: 8px; background: Theme.led; }
+}
+
+component Pebble inherits Rectangle {
+    in property <bool> lit;
+    in property <bool> right;
+    width: 268px;
+    height: 278px;
+    Bubble { y: 246px; width: 170px; height: 32px; background: #1b414d; }
+    Bubble { y: 0px; width: 268px; height: 266px; background: #2c5563; }
+    Bubble { y: 4px; width: 252px; height: 242px; }
+    Bubble { y: 22px; width: 206px; height: 184px; background: root.lit ? Theme.led : #4a7c8a; }
+    Bubble { y: 32px; width: 186px; height: 164px; background: #1b414d; }
+    Bubble { y: 49px; width: 152px; height: 132px; background: #2c5563; }
+    Bubble { y: 80px; width: 80px; height: 70px; background: root.lit ? Theme.led : #93b5b8; }
+    if right: Bubble {
+        x: 155px; y: 208px; width: 46px; height: 46px; background: #1b414d;
+        Bubble { width: 34px; height: 34px; background: #4a7c8a; }
+        Bubble { y: 7px; width: 4px; height: 12px; background: Theme.text; }
+    }
+    if right: Bubble { x: 132px; y: 226px; width: 9px; height: 9px; background: Theme.led; }
+}
+
+export component PeripheralShape inherits Rectangle {
+    in property <string> kind;
+    in property <int> part;
+    width: 800px;
+    height: 420px;
+    if kind == "Mouse": Mouse { part: root.part; }
+    if kind == "Keyboard": Keyboard { part: root.part; }
+    if kind == "Microphone": Orb { part: root.part; }
+    if kind == "Speakers": HorizontalLayout {
+        width: 590px; height: 278px; spacing: 54px;
+        Pebble { lit: root.part == 1; }
+        Pebble { right: true; lit: root.part == 2; }
+    }
+}
