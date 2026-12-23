@@ -1944,7 +1944,7 @@ impl State {
                 self.wear(&p.name);
                 self.say(format!("Profile “{}” added", p.name));
             }
-            true => self.say("That file is not an Perimate profile."),
+            true => self.say("That file is not a Perimate profile."),
         }
     }
 

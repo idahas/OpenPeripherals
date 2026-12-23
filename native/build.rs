@@ -40,12 +40,19 @@ fn addon() {
     for p in ["addon/src", "addon/Cargo.toml", "addon/Cargo.lock", "src/eq.rs", "src/model.rs", "src/resample.rs", "src/ring.rs"] {
         println!("cargo:rerun-if-changed={p}");
     }
-    let target = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("target/addon");
+    // Set by package.ps1. Cargo keeps RUSTFLAGS itself from programs like this one.
+    println!("cargo:rerun-if-env-changed=ADDON_RUSTFLAGS");
+    let flags = env::var("ADDON_RUSTFLAGS").ok();
+    let target = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join(if flags.is_some() { "target/package/addon" } else { "target/addon" });
     let mut c = Command::new(env::var("CARGO").unwrap());
     c.args(["build", "--release", "--locked", "--target-dir"]).arg(&target).current_dir("addon");
     // Meant for the app's own build, such as the checks of `cargo clippy`.
     for v in ["CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"] {
         c.env_remove(v);
+    }
+    if let Some(f) = flags {
+        c.env("RUSTFLAGS", f);
     }
     assert!(c.status().expect("cargo could not be started").success(), "the voice add-on could not be built");
     let to = Path::new(&env::var("OUT_DIR").unwrap()).join("addon.dll");

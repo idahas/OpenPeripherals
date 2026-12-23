@@ -8,6 +8,12 @@ Choose a device in the upper left to edit it. The round buttons in the corners o
 
 All pictures use simulated hardware so you can see which controls appear when a device supports them.
 
+## Download
+
+**[Download Perimate for Windows (64-bit)](https://github.com/idahas/OpenPeripherals/releases/latest/download/Perimate-Windows-x64.zip)**
+
+Unpack the zip and start `Perimate.exe`; there is nothing to install. Windows may say it does not know the publisher, because the program is not signed: choose **More info → Run anyway**. Every version is listed under [Releases](https://github.com/idahas/OpenPeripherals/releases). If you used OpenPeripherals, quit it first. Your settings come along on the first start.
+
 ## What you can try
 
 The device picker sorts by category and model, with the headset first. Speakers open on **Equalizer**, with **Volume** second. In **Settings**, choose one of eight themes, in dark, light or as Windows is set, and a colour of your own on top of it.

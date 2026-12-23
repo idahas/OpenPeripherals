@@ -170,7 +170,7 @@ pub fn import(mic: bool, text: &str, apo_text: bool) -> Result<EndpointFx, Strin
         }
     } else {
         let p: Preset =
-            serde_json::from_str(text).map_err(|_| "Choose an Perimate preset file.")?;
+            serde_json::from_str(text).map_err(|_| "Choose a Perimate preset file.")?;
         if p.version != 1 || p.microphone != mic {
             return Err("This preset doesn’t match this device type or version.".into());
         }
