@@ -31,6 +31,13 @@ const KNOWN: [(&str, &str, usize); 26] = [
     ("helldivers2.exe", "Helldivers 2", 0),
 ];
 
+/// Whether a game kicks players whose keyboard sorts out opposite keys for them.
+pub fn forbids_socd(exe: &str) -> bool {
+    FORBID.contains(&exe)
+}
+
+pub const FORBID: [&str; 1] = ["cs2.exe"];
+
 /// Starting points, by kind of game.
 pub const SOUNDS: [(&str, [f32; 10]); 4] = [
     ("Footsteps", BUILT_IN[2].1),

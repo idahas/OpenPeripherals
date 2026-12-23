@@ -90,17 +90,48 @@ pub fn is_microphone(guid: &str) -> bool {
     device(guid).is_ok_and(|(_, microphone)| microphone)
 }
 
+/// Where a microphone gets its effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// For each program, after Windows' own echo and noise filters. Programs that ask for the raw
+    /// microphone go past it.
+    Program,
+    /// In the device, where nothing goes past.
+    Device,
+}
+
+/// Where a microphone has its effect now, if it could be in either place.
+pub fn place(guid: &str) -> Option<Place> {
+    let (device, microphone) = device(guid).ok()?;
+    if microphone { place_in(&device, &device.open_subkey("FxProperties").ok()?) } else { None }
+}
+
+fn place_in(device: &RegKey, fx: &RegKey) -> Option<Place> {
+    let at = |n| text(fx, &effect(n)).ok().flatten().is_some_and(|v| ours(&v));
+    match () {
+        _ if at(7) => Some(Place::Device),
+        _ if at(5) && !combined(device) => Some(Place::Program),
+        _ => None,
+    }
+}
+
+fn combined(device: &RegKey) -> bool {
+    device.open_subkey("Properties").is_ok_and(|p| p.get_raw_value(COMBINED).is_ok())
+}
+
 /// What switching on changed, to take back exactly that.
 #[derive(Debug, PartialEq)]
 pub struct Undo {
     added: bool,
+    /// It was in another place before.
+    moved: Option<Place>,
     effects_off: Option<u32>,
 }
 
 impl Undo {
     /// False if it was switched on already. Then the audio service can go on running.
     pub fn needed(&self) -> bool {
-        self.added || self.effects_off.is_some()
+        self.added || self.moved.is_some() || self.effects_off.is_some()
     }
 }
 
@@ -137,10 +168,10 @@ fn with_keys<T>(guid: &str, f: impl FnOnce(&RegKey, &RegKey, bool) -> io::Result
 }
 
 /// Needs administrator rights, and works once Windows' audio service was started again.
-pub fn switch_on(guid: &str) -> io::Result<Undo> {
+pub fn switch_on(guid: &str, place: Place) -> io::Result<Undo> {
     with_keys(guid, |device, backups, microphone| {
         loadable()?;
-        add(device, backups, guid, microphone)
+        add(device, backups, guid, microphone.then_some(place))
     })
 }
 
@@ -152,15 +183,28 @@ fn take_back(device: &RegKey, backups: &RegKey, guid: &str, u: &Undo) -> io::Res
     if let Some(v) = u.effects_off {
         effects_of(device)?.set_value(EFFECTS_OFF, &v)?;
     }
-    if u.added { remove_from(device, backups, guid) } else { Ok(()) }
+    match u.moved {
+        Some(place) => {
+            remove_from(device, backups, guid)?;
+            add(device, backups, guid, Some(place)).map(|_| ())
+        }
+        None if u.added => remove_from(device, backups, guid),
+        None => Ok(()),
+    }
 }
 
 fn effects_of(device: &RegKey) -> io::Result<RegKey> {
     device.open_subkey_with_flags("FxProperties", KEY_READ | KEY_SET_VALUE)
 }
 
-fn add(device: &RegKey, backups: &RegKey, guid: &str, microphone: bool) -> io::Result<Undo> {
+/// `microphone`: where, if it is one.
+fn add(device: &RegKey, backups: &RegKey, guid: &str, microphone: Option<Place>) -> io::Result<Undo> {
     let fx = effects_of(device)?;
+    // In the wrong place: first everything as it was.
+    let moved = place_in(device, &fx).filter(|now| microphone.is_some_and(|want| want != *now) && backups.open_subkey(guid).is_ok());
+    if moved.is_some() {
+        remove_from(device, backups, guid)?;
+    }
     let mut before = vec![];
     for n in EFFECTS {
         before.push((n, text(&fx, &effect(n))?));
@@ -171,12 +215,12 @@ fn add(device: &RegKey, backups: &RegKey, guid: &str, microphone: bool) -> io::R
         let had = |n: u32| before.iter().find(|(m, _)| *m == n).and_then(|(_, v)| v.clone());
         let multiple = [13, 14, 15].iter().any(|&n| fx.get_raw_value(effect(n)).is_ok());
         let newer = multiple || [5, 6, 7].iter().any(|&n| had(n).is_some());
-        let combined = device.open_subkey("Properties").is_ok_and(|p| p.get_raw_value(COMBINED).is_ok());
         // Where the two effects go: the old pair only if the driver knows nothing else, and
         // "mode" instead of "whole device" for combined devices, where the latter is not used.
         let (pre, post) = match () {
             _ if !newer && (had(1).is_some() || had(2).is_some()) => (1, 2),
-            _ if combined => (5, 6),
+            _ if combined(device) => (5, 6),
+            _ if microphone == Some(Place::Device) => (7, 5),
             _ => (5, 7),
         };
         // The driver's own effects in those places go on working, called by Equalizer APO.
@@ -185,7 +229,7 @@ fn add(device: &RegKey, backups: &RegKey, guid: &str, microphone: bool) -> io::R
             own => own,
         };
         // A microphone has only the first of the two; what its driver has in the other stays.
-        let own_post = own_post.filter(|_| !microphone);
+        let own_post = own_post.filter(|_| microphone.is_none());
 
         // First the way back, then the change.
         let (backup, _) = backups.create_subkey(guid)?;
@@ -198,13 +242,13 @@ fn add(device: &RegKey, backups: &RegKey, guid: &str, microphone: bool) -> io::R
         backup.set_value("Version", &"2")?;
 
         let change = || {
-            for &(n, ours) in &[(pre, PRE_MIX), (post, POST_MIX)][..if microphone { 1 } else { 2 }] {
+            for &(n, ours) in &[(pre, PRE_MIX), (post, POST_MIX)][..if microphone.is_some() { 1 } else { 2 }] {
                 fx.set_value(effect(n), &ours)?;
                 if n >= 5 && fx.get_raw_value(modes(n)).is_err() {
                     fx.set_value(modes(n), &vec![DEFAULT_MODE])?;
                 }
             }
-            if pre == 5 {
+            if pre >= 5 {
                 remove(&fx, &effect(1))?;
                 remove(&fx, &effect(2))?;
             }
@@ -212,11 +256,14 @@ fn add(device: &RegKey, backups: &RegKey, guid: &str, microphone: bool) -> io::R
         };
         if let Err(e) = change() {
             let _ = remove_from(device, backups, guid);
+            if let Some(before) = moved {
+                let _ = add(device, backups, guid, Some(before));
+            }
             return Err(e);
         }
     }
     remove(&fx, EFFECTS_OFF)?;
-    Ok(Undo { added, effects_off })
+    Ok(Undo { added: added && moved.is_none(), moved, effects_off })
 }
 
 fn remove_from(device: &RegKey, backups: &RegKey, guid: &str) -> io::Result<()> {
@@ -276,7 +323,7 @@ mod tests {
             let (device, backups, fx) = registry(name, effects);
             let before = all(&fx);
             assert!(!on_in(&fx));
-            add(&device, &backups, ID, false).unwrap();
+            add(&device, &backups, ID, None).unwrap();
             assert!(on_in(&fx), "{name}");
             assert_eq!(text(&fx, &effect(pre)).unwrap().as_deref(), Some(PRE_MIX), "{name}");
             assert_eq!(text(&fx, &effect(post)).unwrap().as_deref(), Some(POST_MIX), "{name}");
@@ -285,7 +332,7 @@ mod tests {
             assert_eq!(text(&b, "PostMixChild").unwrap().as_deref(), Some(own_post), "{name}");
             // A second time changes nothing, above all not the backup.
             let (changed, saved) = (all(&fx), all(&b));
-            add(&device, &backups, ID, false).unwrap();
+            add(&device, &backups, ID, None).unwrap();
             assert_eq!((all(&fx), all(&b)), (changed, saved), "{name}");
             drop(b);
 
@@ -302,7 +349,7 @@ mod tests {
     fn microphones_get_one_effect_and_keep_the_rest() {
         let (device, backups, fx) = registry("apo-mic", &[(5, "{stream}"), (6, "{mode}"), (7, "{all}")]);
         let before = all(&fx);
-        let undo = add(&device, &backups, ID, true).unwrap();
+        let undo = add(&device, &backups, ID, Some(Place::Program)).unwrap();
         assert!(on_in(&fx));
         let now = [5, 6, 7].map(|n| text(&fx, &effect(n)).unwrap().unwrap());
         assert_eq!(now, [PRE_MIX, "{mode}", "{all}"]);
@@ -317,10 +364,34 @@ mod tests {
     }
 
     #[test]
+    fn a_microphone_changes_its_place_and_back() {
+        let (device, backups, fx) = registry("apo-place", &[(5, "{stream}"), (7, "{all}")]);
+        let before = all(&fx);
+        let clean = |fx: &RegKey| {
+            let mut now = all(fx);
+            now.retain(|n, _| !n.starts_with("{d3993a3f"));
+            now
+        };
+        let now = || [5, 7].map(|n| text(&fx, &effect(n)).unwrap().unwrap());
+        let own = || text(&backups.open_subkey(ID).unwrap(), "PreMixChild").unwrap().unwrap();
+        add(&device, &backups, ID, Some(Place::Program)).unwrap();
+        assert_eq!((place_in(&device, &fx), now()), (Some(Place::Program), [PRE_MIX.into(), "{all}".into()]));
+        let undo = add(&device, &backups, ID, Some(Place::Device)).unwrap();
+        assert!(undo.needed() && !undo.added);
+        // The driver's own effects go on working in both places.
+        assert_eq!((place_in(&device, &fx), now(), own()), (Some(Place::Device), ["{stream}".into(), PRE_MIX.into()], "{all}".into()));
+        assert!(!add(&device, &backups, ID, Some(Place::Device)).unwrap().needed());
+        take_back(&device, &backups, ID, &undo).unwrap();
+        assert_eq!((place_in(&device, &fx), now(), own()), (Some(Place::Program), [PRE_MIX.into(), "{all}".into()], "{stream}".into()));
+        remove_from(&device, &backups, ID).unwrap();
+        assert_eq!(clean(&fx), before);
+    }
+
+    #[test]
     fn combined_devices_use_the_mode_effect() {
         let (device, backups, fx) = registry("apo-combined", &[]);
         device.create_subkey("Properties").unwrap().0.set_value(COMBINED, &1u32).unwrap();
-        add(&device, &backups, ID, false).unwrap();
+        add(&device, &backups, ID, None).unwrap();
         assert_eq!(text(&fx, &effect(6)).unwrap().as_deref(), Some(POST_MIX));
         assert_eq!(text(&fx, &effect(7)).unwrap(), None);
     }
@@ -330,20 +401,20 @@ mod tests {
         let (device, backups, fx) = registry("apo-enh", &[]);
         fx.set_value(EFFECTS_OFF, &1u32).unwrap();
         let before = all(&fx);
-        let first = add(&device, &backups, ID, false).unwrap();
+        let first = add(&device, &backups, ID, None).unwrap();
         take_back(&device, &backups, ID, &first).unwrap();
         let mut after = all(&fx);
         after.retain(|n, _| !n.starts_with("{d3993a3f"));
         assert_eq!(after, before, "as before, with enhancements off");
 
-        add(&device, &backups, ID, false).unwrap();
+        add(&device, &backups, ID, None).unwrap();
         fx.set_value(EFFECTS_OFF, &1u32).unwrap();
         assert!(!on_in(&fx));
-        let again = add(&device, &backups, ID, false).unwrap();
+        let again = add(&device, &backups, ID, None).unwrap();
         assert!(on_in(&fx));
         assert!(again.needed());
         // It was there before, so taking back leaves it there.
-        assert_eq!(again, Undo { added: false, effects_off: Some(1) });
+        assert_eq!(again, Undo { added: false, moved: None, effects_off: Some(1) });
         take_back(&device, &backups, ID, &again).unwrap();
         assert!(!on_in(&fx));
         assert!(backups.open_subkey(ID).is_ok());
@@ -353,7 +424,7 @@ mod tests {
     fn a_device_without_effects_is_left_alone() {
         let root = RegKey::load_app_key(temp_dir("apo-nokey").join("hive"), false).unwrap();
         let (device, backups) = (root.create_subkey("d").unwrap().0, root.create_subkey("b").unwrap().0);
-        assert!(add(&device, &backups, ID, false).is_err());
+        assert!(add(&device, &backups, ID, None).is_err());
         assert!(backups.open_subkey(ID).is_err());
         assert!(remove_from(&device, &backups, ID).is_err(), "nothing to go back to");
     }
@@ -363,7 +434,7 @@ mod tests {
         assert!(is_guid(ID));
         for bad in ["", "{}", "58e8a8a1-98e1-4e4e-883b-0b15bb81f827", "{58e8a8a1-98e1-4e4e-883b-0b15bb81f8\\7}"] {
             assert!(!is_guid(bad), "{bad}");
-            assert!(switch_on(bad).is_err());
+            assert!(switch_on(bad, Place::Program).is_err());
         }
     }
 }

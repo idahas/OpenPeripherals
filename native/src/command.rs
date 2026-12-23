@@ -14,12 +14,13 @@ pub struct Item {
 }
 
 /// Title, what it is, command, more words.
-pub const FIXED: [(&str, &str, &str, &str); 40] = [
+pub const FIXED: [(&str, &str, &str, &str); 55] = [
     ("Mute my microphone", "Microphone", "mute", "mic unmute"),
     ("Push to talk", "Microphone · for hold: on only while you hold the button", "talk", "ptt mic"),
     ("Play / pause", "Media", "play", "music stop"),
     ("Next track", "Media", "next", "music skip"),
     ("Previous track", "Media", "previous", "music back"),
+    ("Stop the music", "Media", "stop-music", "pause silence"),
     ("Volume up", "Volume", "volume +5", "louder"),
     ("Volume down", "Volume", "volume -5", "quieter"),
     ("Mute speakers", "Volume", "speakers", "sound output silence"),
@@ -43,11 +44,25 @@ pub const FIXED: [(&str, &str, &str, &str); 40] = [
     ("Stop all sounds", "Soundboard", "stop-sounds", "silence clips"),
     ("Next scene", "Scenes", "next-scene", "switch"),
     ("Autopilot on or off", "Scenes", "autopilot", "rules automatic"),
+    ("Desk on or off", "Scenes", "desk", "lights"),
+    ("Lights follow the music", "Lights", "music-lights", "rgb beat"),
     ("Mouse DPI up", "Mouse", "dpi +1", "sensitivity faster"),
     ("Mouse DPI down", "Mouse", "dpi -1", "sensitivity slower"),
     ("Fix my sound", "Finds out why you hear nothing or nobody hears you", "show fix", "repair problem broken help no audio"),
+    ("Put the PC to sleep", "PC", "sleep", "standby suspend"),
+    ("Record the game or app", "PC · Xbox Game Bar", "record", "video capture clip"),
+    ("Show the desktop", "PC", "desktop", "minimize windows"),
+    ("Clipboard history", "PC", "clipboard", "paste copy"),
+    ("Keep the window in front on top", "PC", "pin", "always above"),
+    ("Screens brighter", "Screens", "brightness +10", "monitor"),
+    ("Screens darker", "Screens", "brightness -10", "monitor dim"),
+    ("Stop the music in 30 minutes", "Timer", "timer 30 stop-music", "sleep"),
+    ("PC to sleep in 60 minutes", "Timer", "timer 60 sleep", "standby"),
+    ("Cancel the timer", "Timer", "timer off", "stop"),
+    ("Shortcuts on or off", "OpenPeripherals", "pause-shortcuts", "disable hotkeys"),
     ("Quick panel", "OpenPeripherals", "panel", "search"),
     ("Open OpenPeripherals", "OpenPeripherals", "window", "main show"),
+    ("Everyday buttons and timer", "Open", "show quick", "control tiles"),
     ("Shortcuts", "Open", "show shortcuts", "keys hotkeys macros buttons"),
     ("Sound devices and their order", "Open", "show devices", "ranking priority"),
     ("Games", "Open", "show games", "setup profile"),
@@ -102,6 +117,23 @@ pub fn turned(text: &str, now: i32) -> Option<i32> {
     Some(to.clamp(0, 100))
 }
 
+/// "30 sleep": minutes, and what to do then. Only what is harmless when nobody is there.
+pub fn timer(text: &str) -> Option<(u64, &str)> {
+    let (minutes, what) = text.trim().split_once(' ')?;
+    let minutes = minutes.parse().ok().filter(|m| (1..=720).contains(m))?;
+    ["stop-music", "sleep"].contains(&what.trim()).then_some((minutes, what.trim()))
+}
+
+/// Shortcuts to start from: name, what a tap, a double tap and a hold do.
+pub const IDEAS: [(&str, &[&str], &[&str], &[&str]); 6] = [
+    ("Tap mutes, hold talks", &["mute"], &[], &["talk"]),
+    ("One key for music", &["play"], &["next"], &["previous"]),
+    ("Next output, hold mutes", &["next-output"], &["equalizer"], &["speakers"]),
+    ("Game quieter or louder", &["front -10"], &["front +10"], &["front-mute"]),
+    ("Next scene, hold for lights", &["next-scene"], &[], &["music-lights"]),
+    ("Mouse slower or faster", &["dpi -1"], &["dpi +1"], &[]),
+];
+
 /// Sends keys or text. Several of these in a row are what some games forbid.
 pub fn types(step: &str) -> bool {
     step.starts_with("keys ") || step.starts_with("type ")
@@ -136,6 +168,26 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_does_only_harmless_things() {
+        assert_eq!(timer("30 sleep"), Some((30, "sleep")));
+        for t in ["", "30", "0 sleep", "-5 sleep", "9999 sleep", "30 open calc.exe", "30 type hello", "30 lock", "x sleep"] {
+            assert_eq!(timer(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn everything_offered_is_a_known_command() {
+        let known: Vec<&str> = FIXED.iter().map(|f| f.2).collect();
+        for step in IDEAS.iter().flat_map(|i| i.1.iter().chain(i.2).chain(i.3)).chain(&crate::model::TILES) {
+            assert!(known.contains(step), "{step}");
+        }
+        let mut once = known.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), known.len());
+    }
+
+    #[test]
     fn numbers_are_steps_or_places() {
         assert_eq!([turned("+5", 98), turned("-10", 4), turned("40", 4), turned("x", 4)], [Some(100), Some(0), Some(40), None]);
     }
@@ -143,7 +195,7 @@ mod tests {
     #[test]
     fn a_phone_cannot_type_or_open() {
         assert!(for_phone("scene Music") && for_phone("volume +5"));
-        for c in ["type hello", "keys Ctrl+A", "open calc.exe", "show fix", "restart-sound", "setup-game x.exe", ""] {
+        for c in ["lock", "sleep", "timer 5 sleep", "type hello", "keys Ctrl+A", "open calc.exe", "show fix", "restart-sound", "setup-game x.exe", ""] {
             assert!(!for_phone(c), "{c}");
         }
     }

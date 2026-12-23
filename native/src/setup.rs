@@ -3,7 +3,8 @@
 //!
 //! The elevated copy verifies its own embedded installer before staging it under Program Files.
 use crate::{
-    apo, apo_device,
+    apo,
+    apo_device::{self, Place},
     sound::{self, Device},
     win,
 };
@@ -24,6 +25,7 @@ static ADDON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/addon.dll"));
 pub const ADMIN: &str = "--setup-as-admin";
 const EQUALIZER_ARG: &str = "--install-equalizer";
 const VOICE_ARG: &str = "--voice";
+const RAW_ARG: &str = "--raw-too";
 const ON_ARG: &str = "--on=";
 const RESTART_ARG: &str = "--restart-sound";
 
@@ -61,6 +63,8 @@ pub struct Wanted {
     pub on: Option<Device>,
     /// The microphone to put the voice changer in.
     pub voice: Option<Device>,
+    /// That microphone also for programs that ask for it raw.
+    pub raw: bool,
 }
 
 /// What is there now.
@@ -68,13 +72,23 @@ pub struct Wanted {
 pub struct Installed {
     pub equalizer: bool,
     pub voice: bool,
-    /// The add-on is the one that belongs to this version of the app.
+    /// The add-on knows voices of one's own and the soundboard.
     pub current: bool,
+    /// It is the one that belongs to this version of the app.
+    pub newest: bool,
+    /// Its file.
+    pub library: Option<&'static str>,
 }
 
 pub fn installed() -> Installed {
-    let current = apo::addon().is_some_and(|f| f.is_file());
-    Installed { equalizer: apo::install_dir().is_some(), voice: current || apo::old_addon(), current }
+    let library = apo::library();
+    Installed {
+        equalizer: apo::install_dir().is_some(),
+        voice: library.is_some(),
+        current: library.is_some_and(apo::able),
+        newest: library == Some(apo::ADDON),
+        library,
+    }
 }
 
 /// Install and switch on, reporting each step. Takes minutes; not for the window's
@@ -90,6 +104,9 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
     }
     if wanted.voice.is_some() {
         arguments += &format!(" {VOICE_ARG}");
+        if wanted.raw {
+            arguments += &format!(" {RAW_ARG}");
+        }
     }
     let fresh = !installed().equalizer;
     if fresh {
@@ -114,7 +131,7 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
         return Err("The equalizer's folder could not be prepared. Run this setup again.".into());
     }
     let on = |d: &Device| apo_device::is_on(d.guid());
-    report(&wanted, wanted.on.as_ref().is_some_and(on), there.current && wanted.voice.as_ref().is_some_and(on))
+    report(&wanted, wanted.on.as_ref().is_some_and(on), there.newest && wanted.voice.as_ref().is_some_and(on))
 }
 
 /// What the user is told at the end.
@@ -189,7 +206,8 @@ pub fn admin(arguments: &[String]) -> i32 {
         code |= VOICE_FAILED;
     }
     if there {
-        switch_on(&on);
+        let raw = arguments.iter().any(|a| a == RAW_ARG);
+        switch_on(&on, if raw { Place::Device } else { Place::Program });
     }
     code
 }
@@ -217,11 +235,11 @@ fn install_addon(file: &Path) -> std::io::Result<()> {
 }
 
 /// The window reads afterwards whether it worked, so nothing is reported here.
-fn switch_on(guids: &[&str]) {
+fn switch_on(guids: &[&str], place: Place) {
     let mut changed = vec![];
     for g in guids {
         let opened = sound::opens(g);
-        match apo_device::switch_on(g) {
+        match apo_device::switch_on(g, place) {
             Ok(undo) if undo.needed() => changed.push((g, opened, undo)),
             _ => {}
         }
@@ -317,12 +335,12 @@ mod tests {
         let d = |name: &str| {
             Some(Device { id: String::new(), name: name.into(), maker: String::new(), kind: sound::Kind::Headset, equalizer: false })
         };
-        let both = Wanted { on: d("G733"), voice: d("Mic") };
+        let both = Wanted { on: d("G733"), voice: d("Mic"), raw: true };
         assert!(report(&both, true, true).unwrap().contains("The voice changer is in Mic."));
         let half = report(&both, true, false).unwrap_err();
         assert!(half.contains("switched on for G733") && half.contains("could not be put into Mic"), "{half}");
-        assert!(report(&Wanted { on: None, voice: d("Mic") }, false, true).is_ok());
-        assert!(report(&Wanted { on: d("G733"), voice: None }, false, false).is_err());
+        assert!(report(&Wanted { voice: d("Mic"), ..Wanted::default() }, false, true).is_ok());
+        assert!(report(&Wanted { on: d("G733"), ..Wanted::default() }, false, false).is_err());
     }
 
     #[test]

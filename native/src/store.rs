@@ -94,6 +94,7 @@ impl Store {
         match serde_json::from_slice::<Settings>(&bytes) {
             Ok(mut s) => {
                 s.sanitize();
+                crate::endpoint_fx::tidy_all(&mut s);
                 (store, s, Loaded::Fine)
             }
             Err(_) => {
@@ -161,6 +162,7 @@ impl Store {
         }
         let mut s: Settings = serde_json::from_value(raw).map_err(|_| "it is not a backup")?;
         s.sanitize();
+        crate::endpoint_fx::tidy_all(&mut s);
         if self.path().exists() {
             fs::copy(self.path(), self.dir.join("settings before restoring.json")).map_err(|e| e.to_string())?;
         }

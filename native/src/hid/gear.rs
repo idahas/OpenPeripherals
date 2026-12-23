@@ -556,6 +556,8 @@ pub fn finish(workers: Vec<thread::JoinHandle<()>>, limit: Duration) {
     }
 }
 
+const ASLEEP: &str = "Asleep. Move it to wake it up.";
+
 fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, emit: impl Fn(Event)) {
     let headset = key == HEADSET;
     loop {
@@ -567,6 +569,9 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
             let mut active = false;
             let mut down = 0u16;
             let mut armed = Instant::now();
+            // A mouse that is not moved goes to sleep within seconds and answers nothing. It is
+            // still there, so the line to it stays open: its next button press is not missed.
+            let mut asleep: Option<Instant> = None;
             loop {
                 if active != on {
                     if let Err(e) = link.listen(headset, on) {
@@ -607,6 +612,9 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
                         down &= !(1 << bit);
                     }
                 }
+                if asleep.is_some() && link.pressed != 0 {
+                    next = Instant::now();
+                }
                 link.pressed = 0;
                 if Instant::now() >= next {
                     next = Instant::now() + Duration::from_secs(5);
@@ -616,8 +624,20 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
                         }
                     } else {
                         let (Ok(dpi), Ok(hz)) = (link.dpi(), link.hz()) else {
-                            break;
+                            let since = *asleep.get_or_insert_with(|| {
+                                emit(Event::Offline(ASLEEP.into()));
+                                Instant::now()
+                            });
+                            if since.elapsed() > Duration::from_secs(60) {
+                                break;
+                            }
+                            next = Instant::now() + Duration::from_millis(1200);
+                            continue;
                         };
+                        if asleep.take().is_some() {
+                            // It may have forgotten who listens.
+                            active = false;
+                        }
                         state.dpi = dpi;
                         state.hz = hz;
                         if last.elapsed() >= Duration::from_secs(30) {
@@ -630,11 +650,11 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
                     }
                 }
             }
-            emit(Event::Offline("Connection lost. Retrying…".into()));
+            emit(Event::Offline(if headset { "Connection lost. Retrying…" } else { ASLEEP }.into()));
         } else if let Err(e) = result {
             emit(Event::Offline(e))
         }
-        match rx.recv_timeout(Duration::from_secs(4)) {
+        match rx.recv_timeout(Duration::from_secs(if headset { 4 } else { 2 })) {
             Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
             Ok(Command::Listen(v)) => on = v,
             Ok(_) => emit(Event::Error("Device is offline".into())),

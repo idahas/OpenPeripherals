@@ -3,13 +3,22 @@
 use super::logitech::{effect_id, light_bytes};
 use crate::model::{Effect, Light};
 use hidapi::HidDevice;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 pub type Result<T> = std::result::Result<T, String>;
 /// Lights of mice, and those of newer devices.
 const LEDS: u16 = 0x8070;
 const RGB: u16 = 0x8071;
-const ORB: u16 = 0x0ad5;
+pub const ORB: u16 = 0x0ad5;
+/// How a wireless device says that it is back.
+const WIRELESS: u16 = 0x1d4b;
+/// Two threads may ask devices on the same receiver. One waits until the other has its answer.
+/// The microphone has a cable of its own and is slow, so nobody else waits for it.
+static RECEIVER: Mutex<()> = Mutex::new(());
+static CABLE: Mutex<()> = Mutex::new(());
 /// `gear` counts its requests from 1 to 7 on the same receiver, so that no answer is mixed up.
 const TAGS: std::ops::RangeInclusive<u8> = 8..=14;
 
@@ -72,6 +81,8 @@ pub struct Lamp {
     claimed: bool,
     zones: Vec<Zone>,
     foreign: bool,
+    wireless: Option<u8>,
+    back: bool,
 }
 
 impl Lamp {
@@ -99,10 +110,49 @@ impl Lamp {
         Err(why)
     }
 
+    /// Any other Logitech device behind this door, and its name. `None`: its lights belong to
+    /// another page of the app.
+    pub fn open_any(api: &hidapi::HidApi, path: &std::ffi::CStr, short: Option<&std::ffi::CStr>, receiver: bool) -> Result<Option<(Lamp, String)>> {
+        let (mut why, mut other) = ("No lights found".to_string(), false);
+        for slot in if receiver { 1..=6 } else { 255..=255 } {
+            let long = api.open_path(path).map_err(|e| e.to_string())?;
+            // A receiver says through the short door that nobody is there.
+            let short = short.and_then(|p| api.open_path(p).ok());
+            match Lamp::any(Box::new(Doors { long, short }), slot) {
+                Ok(Some(l)) => return Ok(Some(l)),
+                Ok(None) => other = true,
+                Err(e) => why = e,
+            }
+        }
+        if other { Ok(None) } else { Err(why) }
+    }
+
+    fn any(wire: Box<dyn Wire>, slot: u8) -> Result<Option<(Lamp, String)>> {
+        let mut l = Lamp { wire, slot, tag: 0, index: 0, set: 0, asks: false, claimed: false, zones: vec![], foreign: false, wireless: None, back: false };
+        let at = l.find(0x0005)?;
+        let size = l.request(at, 0, &[])?[0].min(64);
+        let mut name = vec![];
+        while name.len() < size as usize {
+            name.extend(l.request(at, 1, &[name.len() as u8])?);
+        }
+        name.truncate(size as usize);
+        let name = String::from_utf8_lossy(&name).trim_matches(['\0', ' ']).to_string();
+        // Side tone and an equalizer: a headset, which the engine looks after.
+        let headset = [0x8300, 0x8310].into_iter().any(|f| l.find(f).is_ok());
+        let feature = [LEDS, RGB].into_iter().find(|f| l.find(*f).is_ok());
+        let own_page = name.to_uppercase().contains("G502") && feature == Some(LEDS);
+        let Some(feature) = feature.filter(|_| !headset && !own_page) else { return Ok(None) };
+        let wireless = l.find(WIRELESS).ok();
+        let Lamp { wire, .. } = l;
+        let mut l = Lamp::start(wire, slot, feature, None)?;
+        l.wireless = wireless;
+        Ok(Some((l, name)))
+    }
+
     fn start(wire: Box<dyn Wire>, slot: u8, feature: u16, name: Option<&str>) -> Result<Lamp> {
         let mouse = feature == LEDS;
         let set = if mouse { 3 } else { 1 };
-        let mut l = Lamp { wire, slot, tag: 0, index: 0, set, asks: mouse, claimed: false, zones: vec![], foreign: false };
+        let mut l = Lamp { wire, slot, tag: 0, index: 0, set, asks: mouse, claimed: false, zones: vec![], foreign: false, wireless: None, back: false };
         if let Some(name) = name {
             let at = l.find(0x0005)?;
             let part = l.request(at, 1, &[0])?;
@@ -118,7 +168,8 @@ impl Lamp {
             for place in 0..8 {
                 // The end of the list is an error.
                 let Ok(r) = l.request(l.index, ask, &[index, place, 0]) else { break };
-                if r[..2] != [index, place] {
+                // Some name effect 0 once more after the last.
+                if r[..2] != [index, place] || place > 0 && r[2..4] == [0, 0] {
                     break;
                 }
                 effects.push((u16::from_be_bytes([r[2], r[3]]), place));
@@ -140,6 +191,9 @@ impl Lamp {
 
     /// Asked again if nothing comes: reports of other programs can push an answer out.
     fn request(&mut self, index: u8, function: u8, data: &[u8]) -> Result<[u8; 16]> {
+        let _turn = if self.slot == 255 { &CABLE } else { &RECEIVER }.lock();
+        // Answers to somebody else may still lie here.
+        self.hear()?;
         for _ in 0..2 {
             self.tag = if TAGS.contains(&self.tag) && self.tag < *TAGS.end() { self.tag + 1 } else { *TAGS.start() };
             let tag = function << 4 | self.tag;
@@ -170,10 +224,22 @@ impl Lamp {
 
     fn watch(&mut self, r: &[u8]) {
         self.foreign |= r.len() >= 4 && matches!(r[0], 0x10 | 0x11) && r[1..3] == [self.slot, self.index] && r[3] >> 4 == self.set && r[3] & 15 != 0;
+        self.back |= r.len() >= 5 && self.wireless == Some(r[2]) && r[1] == self.slot && r[3] == 0 && r[4] == 1;
     }
 
     /// Another program has set these lights since the last look.
     pub fn touched(&mut self) -> Result<bool> {
+        self.hear()?;
+        Ok(std::mem::take(&mut self.foreign))
+    }
+
+    /// The device was off or asleep and is back. It has forgotten its light.
+    pub fn returned(&mut self) -> Result<bool> {
+        self.hear()?;
+        Ok(std::mem::take(&mut self.back))
+    }
+
+    fn hear(&mut self) -> Result<()> {
         for _ in 0..64 {
             let r = self.wire.read(Duration::ZERO)?;
             if r.is_empty() {
@@ -181,7 +247,7 @@ impl Lamp {
             }
             self.watch(&r);
         }
-        Ok(std::mem::take(&mut self.foreign))
+        Ok(())
     }
 
     /// `passing`: for a moment only, so nothing is stored in the device.
@@ -208,6 +274,13 @@ impl Lamp {
         // What was heard meanwhile came before this change.
         self.foreign = false;
         if done { Ok(()) } else { Err("This effect is not available here".into()) }
+    }
+
+    /// Ask a newer device to leave its lights to the app. Not all of them have to be asked.
+    pub fn take(&mut self, all: bool) {
+        if !self.asks {
+            let _ = self.request(self.index, 5, if all { &[1, 3, 5] } else { &[1, 0, 0] });
+        }
     }
 
     /// The mouse shows the lights of its own profile again. False if the device has none.
@@ -302,6 +375,39 @@ mod tests {
         let m: Vec<_> = sent.lock().unwrap().iter().map(|m| (m[3] >> 4, m[4], m[5], m[16])).collect();
         // Only a light that stays is stored.
         assert_eq!(m, [(1, 0, 3, 1), (1, 1, 3, 1), (1, 0, 1, 0), (1, 1, 1, 0)]);
+    }
+    #[test]
+    fn other_models_are_found_by_what_they_can_do() {
+        let any = |headset| {
+            let mut answers = VecDeque::from([
+                // Name: where it is, how long it is, and its text.
+                vec![2], vec![4], b"G915".to_vec(),
+            ]);
+            answers.extend(if headset { vec![vec![5]] } else { vec![vec![0], vec![0]] });
+            // No mouse lights, newer lights, wireless.
+            answers.extend([vec![0], vec![7], vec![8]]);
+            // Newer lights again, one zone with one effect, then the end of the list.
+            answers.extend([vec![7], vec![0xff, 0xff, 1], vec![0, 0, 0, 1], vec![9, 9]]);
+            struct List(VecDeque<Vec<u8>>, Vec<u8>);
+            impl Wire for List {
+                fn write(&mut self, m: &[u8]) -> Result<()> {
+                    self.1 = vec![0; 20];
+                    self.1[..4].copy_from_slice(&m[..4]);
+                    let a = self.0.pop_front().unwrap_or_default();
+                    self.1[4..4 + a.len()].copy_from_slice(&a);
+                    Ok(())
+                }
+                fn read(&mut self, _: Duration) -> Result<Vec<u8>> {
+                    Ok(std::mem::take(&mut self.1))
+                }
+            }
+            Lamp::any(Box::new(List(answers, vec![])), 1).unwrap()
+        };
+        let (mut l, name) = any(false).unwrap();
+        assert_eq!((name.as_str(), l.index, l.zones.len(), l.wireless), ("G915", 7, 1, Some(8)));
+        l.watch(&[0x11, 1, 8, 0, 1, 1]);
+        assert!(l.returned().unwrap() && !l.returned().unwrap());
+        assert!(any(true).is_none());
     }
     #[test]
     fn asks_again_when_nothing_came() {

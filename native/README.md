@@ -25,25 +25,38 @@ Use **Display** for physical monitor settings. Windows may expose an audio endpo
 
 ## Lighting drivers
 
-Enable the SDK server in OpenRGB on port 6742, then turn on **Settings → OpenRGB**. Discovery polls the local server. An RGB entry appears for each supported controller. Choose a color, a spatial rainbow (two or more LEDs) or Off and click **Apply lights**. This changes every LED on the selected controller and selects direct mode. The server needs to support the [OpenRGB SDK protocol](https://github.com/ornicar/OpenRGB/blob/master/Documentation/OpenRGBSDK.md) legacy controller format. Single-color-only controllers may ignore direct mode. The app does not launch or install OpenRGB.
+The app sets these lights itself over USB. No other lighting program, server or driver is needed. A mouse or keyboard gets a **Lighting** menu, anything else its own entry in the picker. Solid, breathing, rainbow, brightness and speed work the same everywhere, are saved for each device and come back when it is plugged in again. The colour of the desk, the red light of a muted microphone and lights that follow the music include them.
 
-The experimental direct USB lighting paths use these protocol references. Close competing lighting software and use only one lighting path per device. A successful send does not guarantee a visible color change.
+| Hardware | What works |
+| --- | --- |
+| Razer | 184 mice, keyboards, mats, headsets and docks, each light on its own |
+| Logitech | Devices with HID++ lights (features 8070 and 8071), using the effects of the device |
+| SteelSeries | Rival 3, 5, 100, 300, 310 and Sensei, Aerox 3, 5 and 9, Apex 5, 7, 9 and Pro, QcK Prism |
+| HyperX | Pulsefire Haste, FPS Pro, Core, Surge and Mat, Alloy Origins and Origins Core, QuadCast S, DuoCast |
+| Corsair | Lighting Node Pro and Core, Commander Pro, LS100, LT100, Obsidian 1000D |
+| ASUS | Motherboards with Aura over USB, Aura connectors and the ROG Aura Terminal |
+| Gigabyte | Motherboards with RGB Fusion 2 over USB, one colour for the whole board |
+| ASRock | Motherboards with Polychrome over USB, one colour for each connector |
+| NZXT | Hue 2, Kraken X3, Elite and Plus 2024, Smart Device V2, RGB and fan controllers |
+| Keyboards with QMK and VIA | One colour for the board. What it showed before is put back afterwards |
+| Any brand | Devices that follow the HID LampArray standard (Windows Dynamic Lighting) |
 
-| Hardware | USB IDs | Behavior |
-| --- | --- | --- |
-| [Razer](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c) DeathAdder V2 and Viper Mini | 1532:0084, 1532:008A | Extended matrix reports on vendor HID collections. Requires a successful feature reply. |
-| [SteelSeries](https://github.com/flozz/rivalcfg/blob/master/rivalcfg/devices/rival3.py) Rival 3 wired | 1038:1824, 1038:184C | All four zones via interface 3. |
-| [Corsair](https://github.com/liquidctl/liquidctl/blob/main/liquidctl/driver/commander_pro.py) Commander Pro and Lighting Node Pro | 1B1C:0C10, 1B1C:0C0B | Replaces the hardware lighting effect on both LED ports. Leaves fans and sensors alone. |
+Only the G733, G502, Yeti Orb and QK61 were tried on real hardware. The other drivers are checked against the documented reports, not against the devices.
 
-The three USB families, webcams and controllers need physical testing. Run `cargo run --example check_hardware` for a read-only inventory including monitor capabilities. It contacts only the local OpenRGB port for RGB discovery and does not open a camera for capture.
+- The app leaves a device alone until you pick a light for it or for the desk. Then it sends colours only. It never stores them in the device and never speaks to fans or pumps.
+- Close other lighting programs, since two of them would compete for the same lights.
+- Memory, graphics cards and motherboards without a USB lighting controller are not supported. Their lights hang on the SMBus, which needs a kernel driver.
+- MSI motherboards are left out on purpose, because wrong reports are known to have damaged some.
+
+Webcams and controllers need physical testing as well. Run `cargo run --example check_hardware` for an inventory that changes nothing. It asks lighting devices what they have, reads monitor capabilities and does not open a camera for capture.
 
 ## Keyboard hardware
 
-On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. **Apply to WASD** replaces the trigger settings for all four movement keys, including any differences between them. Rapid Trigger uses the same reset distance in both directions. Use [QwertyKey Studio](https://he.qwertykey.eu/) for finer or per-key changes. Close Studio before using OpenPeripherals.
+On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. Choose **WASD**, **Whole keyboard** or **Choose keys**, which opens a picture of the keyboard. **Apply** gives all of these keys the same trigger settings, including any that differed. Keys with a function of their own, set in Studio, are left alone. Some games forbid SOCD, so the app warns when you switch it on. It switches every SOCD rule off while Counter-Strike 2 runs and on again afterwards. Under **Control → Games** you choose that, or other triggers, for each game. While the page is open the keyboard reports how far each key is pressed: a key of the picture fills with its travel and lights up once Windows notices the press. Rapid Trigger uses the same reset distance in both directions. Use [QwertyKey Studio](https://he.qwertykey.eu/) for finer or per-key changes. Close Studio before using OpenPeripherals.
 
 **Apply A + D** changes how the keyboard handles simultaneous presses. Last wins favors the most recent press, Neutral cancels both and A wins or D wins gives one key priority. Off removes the pair. Check game rules before enabling SOCD. The app declines changes that would activate unrelated rules or conflict with another pair.
 
-**Lighting** offers any colour or a rainbow with solid, breathe, wave and ripple effects. The QK61HE-AL has five firmware steps for brightness and speed. Manual changes turn off keyboard sync in Desk so that a saved desk color does not override them on restart. Re-enable it in **Desk → Lights & alerts**. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
+**Lighting** offers any colour or a rainbow with solid, breathe, wave and ripple effects. The QK61HE-AL has five firmware steps for brightness and speed. Manual changes turn off keyboard sync in Desk so that a saved desk color does not override them on restart. Re-enable it in **Desk → Lights**. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
 
 The app sets the lights of the G502 LIGHTSPEED and the Yeti Orb directly over HID++, without G HUB or Windows Dynamic Lighting: solid, breathing, rainbow or off, in any colour, across all zones. The chosen light is saved and set again when the app starts, when the device comes back, and when another program changes it. **Use the mouse’s own lights** hands the G502 back to its onboard profile. The QK61 stores its light in the keyboard, including the rainbow.
 
@@ -62,7 +75,7 @@ The app sets the lights of the G502 LIGHTSPEED and the Yeti Orb directly over HI
   APO, so games and chat programs hear it without changing anything in them.
 - **Headset**: battery, sidetone, automatic power-off. Only what your headset really has is shown.
 - **Lighting**: colour, effect, brightness and speed (G733 and similar Logitech headsets).
-- **Profiles**: equalizer, lighting, sidetone and voice together, also in the tray menu. What you
+- **Profiles**, in the lower left corner: equalizer, lighting, sidetone and voice together, also in the tray menu. What you
   change is saved in the chosen profile at once. Click the chosen one again to change things without
   saving them in it.
 - **Sound devices**: choose what you listen with and your microphone, in the window or in the tray
@@ -93,7 +106,8 @@ return to Level. A speaker cone opens presets and its knob returns to Volume.
 
 ### Battery icons
 
-**Settings → Battery icons** has separate headset and mouse switches. Choose **Numbers**
+**Settings → Battery icons** has separate headset, mouse and keyboard switches. Bluetooth mice
+and keyboards appear when Windows knows their battery. A keyboard with a cable has none. Choose **Numbers**
 for a percentage, **Rings** for a device silhouette with a charge arc or **Bars** for a
 horizontal gauge. The preview uses example values. Live icons appear when a device reports
 a percentage and disappear when the reading becomes unavailable. Hover for the model and
@@ -121,7 +135,8 @@ shortcuts sent to elevated applications. Each press sends one action.
 
 ## Logitech mouse and headset buttons
 
-Select your G502 in the device picker. The mouse must be awake. The Mouse page reads
+Select your G502 in the device picker. A mouse that sleeps keeps its last reading and is read
+again once you move it. The Mouse page reads
 the current sensitivity, supported DPI steps, polling rates and battery. A percentage
 marked ≈ is estimated from battery voltage. Adjust the slider or use + and − for one
 step at a time. **Apply** requests live changes and reads the settings back. The app
@@ -179,7 +194,14 @@ or explore [Sound of the Future](https://sotf.spinorama.org/). For the Yeti Orb,
 [BLUE VO!CE guide](https://www.logitechg.com/en-us/software/guides/blue-voice) explains
 how to browse presets inside G HUB. G HUB presets cannot be imported directly here.
 
-### Pebble V3 listening presets
+### Default sound
+
+While no headset is on, the first entry of the device list is **Default sound**: whatever
+Windows plays through and listens to. It has the equalizer, the voice changer and the volume, and the device
+is not listed a second time. Other outputs keep a page of their own. Settings that the default
+output had there before moved into the equalizer.
+
+### Listening presets for speakers
 
 Try **Balanced** for everyday use, **Music** for warmth, **Dialogue** for voices or
 **Late night** for softer bass and highs. **Gaming** retains impact and reduces low-mid
@@ -190,14 +212,6 @@ These are original listening curves. The bass choices reflect [Creative's specif
 and [TechBros' single-unit measurements](https://techbros.co.kr/creative-pebble-v3/).
 The cue emphasis follows [SteelSeries' gaming EQ guidance](https://steelseries.com/blog/best-eq-settings-for-gaming).
 Results depend on speaker placement and the game's mix.
-
-### Pebble V3 measured EQ
-
-Select **Pebble V3 → Equalizer → Measured EQ**. The nine parametric cuts come from
-[a June 2021 community measurement](https://gall.dcinside.com/mgallery/board/view/?id=speakers&no=181872).
-They target the speaker model, not your room. The built-in curve preserves the 17 dB cut at
-11,397 Hz. Other imports and sliders keep their usual limits. Applying replaces this endpoint's
-custom EQ. Choose **Off** to compare without it or **Reset** to return to flat EQ.
 
 ### Find My Voice
 

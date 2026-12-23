@@ -7,6 +7,7 @@ export global Board {
     in property <[MixerRow]> parts;
     in property <bool> mic;
     in property <bool> ear;
+    in property <bool> raw;
     in property <float> volume;
     in property <string> note;
     in property <string> action;
@@ -20,6 +21,7 @@ export global Board {
     callback add();
     callback set-mic(bool);
     callback set-ear(bool);
+    callback set-raw(bool);
     callback set-volume(float);
     callback fix();
     callback set-part(int, float);
@@ -87,6 +89,7 @@ export component BoardPanel inherits VerticalLayout {
     }
     Toggle { text: "Others hear it through my microphone"; on: Board.mic; toggled(v) => { Board.set-mic(v); } }
     Toggle { text: "I hear it"; on: Board.ear; toggled(v) => { Board.set-ear(v); } }
+    if Board.mic: Toggle { text: "Also for programs that take the microphone raw"; on: Board.raw; toggled(v) => { Board.set-raw(v); } }
     HorizontalLayout {
         spacing: 10px; height: 36px;
         Label { text: Board.note; font-size: 14px; color: Board.action != "" ? Theme.warn : Theme.muted; horizontal-stretch: 1; overflow: elide; }

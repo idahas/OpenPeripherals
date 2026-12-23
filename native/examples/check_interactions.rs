@@ -33,7 +33,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ("Screen", "HDMI Display"),
         ("Camera", "Studio Webcam"),
         ("Controller", "XInput controller 1"),
-        ("RGB", "Case lighting · OpenRGB"),
+        ("RGB", "Case lighting"),
     ]
     .map(|(kind, name)| Device {
         id: name.into(),
@@ -44,9 +44,10 @@ fn main() -> Result<(), slint::PlatformError> {
     picker::update_targets(
         &ui,
         &devices,
-        &[("HDMI Display".to_string(), "ddc:1".to_string())]
-            .into_iter()
-            .collect(),
+        &[("HDMI Display", "ddc:1"), ("Bluetooth Keyboard", "rgb:1")]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .into(),
+        &[("Bluetooth Keyboard".to_string(), (64, false))].into(),
     );
     let hub = ui.global::<Hub>();
     hub.set_axes([0.3f32, 0.2, -0.5, -0.6, 0.35, 0.7].as_slice().into());
@@ -73,9 +74,10 @@ fn main() -> Result<(), slint::PlatformError> {
     a.set_output_name("Speakers (Pebble V3)".into());
     a.set_show_headset(true);
     a.set_show_mouse(true);
-    let images: Vec<_> = (0..6)
+    a.set_show_keyboard(true);
+    let images: Vec<_> = (0..9)
         .map(|i| {
-            let p = battery::pixels(i / 2, i % 2 == 1, if i % 2 == 1 { 62 } else { 84 });
+            let p = battery::pixels(i / 3, i % 3, [84, 62, 47][i as usize % 3]);
             slint::Image::from_rgba8(
                 slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&p, 32, 32),
             )
@@ -109,6 +111,21 @@ fn main() -> Result<(), slint::PlatformError> {
             .global::<App>()
             .set_sheet("endpoint-presets".into())
     });
+    // W half way, A down and D just touched.
+    let mut keys = vec![KeyNow::default(); 61];
+    keys[16] = KeyNow { depth: 0.5, down: true };
+    keys[29] = KeyNow { depth: 1., down: true };
+    keys[31] = KeyNow { depth: 0.25, down: false };
+    let x = ui.global::<Extras>();
+    x.set_presses(keys.as_slice().into());
+    x.set_live(true);
+    x.set_deepest(3.4);
+    x.set_deepest_key("A".into());
+    x.set_deepest_down(true);
+    let mut down = [false; 12];
+    down[1] = true;
+    down[7] = true;
+    g.set_down(down.as_slice().into());
     ui.invoke_select_device(2);
     ui.show()?;
     let timer = slint::Timer::default();
@@ -167,7 +184,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     assert!(ui.get_speaker_eq());
                     click(&ui, 598., 639.);
                     assert!(!ui.get_speaker_eq());
-                    e.set_pebble(true);
                     e.set_id("Pebble V3".into());
                     e.set_voicing(4);
                     click(&ui, 165., 295.);
@@ -175,7 +191,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 6 => {
                     assert_eq!(a.get_sheet(), "endpoint-presets");
                     a.set_sheet("".into());
-                    let fx = openperipherals::endpoint_fx::pebble_preset(4).unwrap();
+                    let fx = openperipherals::endpoint_fx::speaker_preset(4).unwrap();
                     let eq = openperipherals::endpoint_fx::speaker_eq(&fx);
                     let mut scene = openperipherals::stage::Scene::default();
                     let target = openperipherals::stage::Target {
@@ -259,15 +275,17 @@ fn main() -> Result<(), slint::PlatformError> {
                     assert_eq!(ui.get_light_kind(), 0);
                 }
                 12 => {
+                    // A keyboard with lights has them in a menu of its own.
                     ui.invoke_select_device(6);
-                    click(&ui, 652., 639.);
+                    assert_eq!((ui.get_light_kind(), ui.get_light_id().as_str()), (4, "rgb:1"));
+                    click(&ui, 596., 639.);
                     assert_eq!(ui.get_menu_at(), 2);
-                    assert_eq!(ui.get_light_kind(), 0);
+                    click(&ui, 708., 639.);
+                    assert_eq!(ui.get_menu_at(), 3);
                 }
                 13 => {
                     ui.invoke_select_device(7);
                     e.set_id("Studio Headphones".into());
-                    e.set_pebble(false);
                     assert!(ui.get_speaker_eq());
                     click(&ui, 596., 639.);
                     assert_eq!(ui.get_menu_at(), 1);
@@ -280,12 +298,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 15 => {
                     ui.invoke_select_device(1);
-                    click(&ui, 596., 639.);
+                    click(&ui, 540., 639.);
                     assert_eq!(ui.get_menu_at(), 2);
+                    click(&ui, 652., 639.);
+                    assert_eq!(ui.get_menu_at(), 3, "aim");
                 }
                 16 => {
-                    click(&ui, 708., 639.);
-                    assert_eq!(ui.get_menu_at(), 3);
+                    click(&ui, 764., 639.);
+                    assert_eq!(ui.get_menu_at(), 4);
                     assert_eq!(a.get_sheet(), "");
                 }
                 17 => {
@@ -372,6 +392,58 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 26 => {
                     a.set_page("settings".into());
+                }
+                27 => {
+                    // Without a headset row zero is the default output, with its own volume.
+                    ui.invoke_select_device(0);
+                    a.set_headset_here(false);
+                    assert_eq!(a.get_headset_label(), "Default sound");
+                    a.set_page("eq".into());
+                }
+                28 => {
+                    assert!(!ui.get_default_view());
+                    click(&ui, 652., 639.);
+                    assert_eq!(a.get_page(), "volume");
+                    assert!(ui.get_default_view() && !ui.get_audio_view());
+                }
+                29 => {
+                    ui.invoke_select_device(4);
+                    assert!(!ui.get_default_view());
+                    ui.invoke_select_device(0);
+                    assert_eq!(a.get_page(), "volume", "it opens where it was left");
+                }
+                30 => {
+                    // The corner: sound devices above the volume of the apps. A second click closes.
+                    click(&ui, 1040., 584.);
+                    assert_eq!(a.get_sheet(), "sound");
+                }
+                31 => {
+                    click(&ui, 1040., 634.);
+                    assert_eq!(a.get_sheet(), "mixer");
+                }
+                32 => {
+                    click(&ui, 1040., 634.);
+                    assert_eq!(a.get_sheet(), "");
+                }
+                33 => {
+                    click(&ui, 1040., 534.);
+                    assert_eq!(a.get_sheet(), "board");
+                }
+                34 => {
+                    // The other corner, also while a sheet is open.
+                    click(&ui, 40., 634.);
+                    assert_eq!(a.get_sheet(), "profiles");
+                }
+                35 => {
+                    a.set_sheet("".into());
+                    a.set_page("settings".into());
+                }
+                36 => {
+                    // Neither the tabs nor the corners are there.
+                    for (x, y) in [(422., 639.), (40., 634.), (1040., 534.), (1040., 634.)] {
+                        click(&ui, x, y);
+                    }
+                    assert_eq!((a.get_page().as_str(), a.get_sheet().as_str()), ("settings", ""));
                 }
                 _ => slint::quit_event_loop().unwrap(),
             }

@@ -15,6 +15,17 @@ The commands for these headsets follow the work of these projects, all under the
 The byte layouts of a few models (Cloud III wired, Cloud Alpha S, Cloud Alpha 2) were learned from
 the documentation in [HeadsetControl](https://github.com/Sapd/HeadsetControl). None of its code is used.
 
+## Lighting protocols
+
+The reports for Razer, SteelSeries, HyperX, Corsair, ASUS, Gigabyte, ASRock, NZXT and Logitech lights
+in `src/hardware/rgb` follow [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) by Adam Honse and
+contributors, GNU General Public License, version 2 or later. The list of Razer models comes from there
+too, and goes back to [OpenRazer](https://github.com/openrazer/openrazer), GPL version 2 or later.
+
+The parts for Gigabyte boards, HID LampArray and VIA keyboards were written for this app, from the
+documented bytes, the [HID usage tables](https://usb.org/document-library/hid-usage-tables-15) and the
+protocol of [QMK](https://github.com/qmk/qmk_firmware).
+
 ## Measurements
 
 The app downloads corrections from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko

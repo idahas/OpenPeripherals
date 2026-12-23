@@ -1,8 +1,11 @@
 //! Inventory and read monitor capabilities only. No setting writes or camera activation.
-use openperipherals::hardware::{camera, display, native, openrgb, pad};
+//! Lighting devices are only asked what they have. No light changes.
+use openperipherals::hardware::{camera, display, pad, rgb};
 use windows::Win32::System::Com::*;
 fn main() {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() }
+    let clock = std::time::Instant::now();
+    let took = |what: &str| println!("  ({what} after {} ms)", clock.elapsed().as_millis());
     for d in display::list() {
         println!(
             "{} {:?}",
@@ -13,13 +16,19 @@ fn main() {
                 .collect::<Vec<_>>())
         );
     }
-    for d in camera::list()
-        .into_iter()
-        .chain(native::list())
-        .chain(openrgb::list())
-        .chain(pad::list())
-    {
+    took("displays");
+    for d in camera::list().into_iter().chain(pad::list()) {
         println!("{} {}", d.kind, d.name)
     }
+    took("cameras and controllers");
+    let mut rig = rgb::Rig::default();
+    rig.scan();
+    for (family, name, info) in rig.seen() {
+        println!("Lights may be behind {:04x}:{:04x} {name} {family:?}", info.vendor, info.product);
+    }
+    for f in rig.list() {
+        println!("Lights {} {} {:?}", f.id, f.name, f.home);
+    }
+    took("lights");
     unsafe { CoUninitialize() }
 }

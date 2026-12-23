@@ -1,4 +1,5 @@
-import { Label, Theme, Pill, Slide, Toggle, LightMenu, Scroller, Icon } from "widgets.slint";
+import { Label, Theme, Pill, Slide, Toggle, Scroller, Icon } from "widgets.slint";
+import { Extras } from "extras.slint";
 
 export struct Port { value: int, label: string }
 export struct HardwareRow {
@@ -12,11 +13,8 @@ export global Hub {
     in property <string> pad-note;
     in property <[float]> axes: [0,0,0,0,0,0];
     in property <bool> hide-screens;
-    in property <bool> openrgb;
-    in property <int> rgb-count;
     callback write(int,int,bool);
-    callback configure(bool,bool);
-    callback light(color,bool,int);
+    callback configure(bool);
     callback refresh();
     callback rumble();
 }
@@ -70,17 +68,26 @@ component Stick inherits Rectangle {
     }
 }
 
+// A device with lights that is neither a mouse nor a keyboard. It shows what was picked.
+export component LitThing inherits Rectangle {
+    property <bool> off: !Extras.chosen || Extras.mode == 3;
+    x: 137px; y: 166px; width: 300px; height: 300px; border-radius: 82px; background: Theme.edge;
+    Rectangle { width: 260px; height: 260px; border-radius: 130px; background: Theme.shell; }
+    for i in 12: Rectangle {
+        x: 130px + cos(i * 30deg) * 102px; y: 130px + sin(i * 30deg) * 102px;
+        width: 40px; height: 40px; border-radius: 20px;
+        background: root.off ? Theme.rim : Extras.mode == 2 ? hsv(i*30,0.9,1) : Extras.tint;
+        opacity: root.off ? 1 : max(0.15, Extras.level / 100);
+        animate background, opacity { duration: Theme.fast; }
+    }
+    Rectangle { width: 110px; height: 110px; border-radius: 55px; background: Theme.rim; Icon {kind:"rgb"; color:Theme.text; width:46px; height:46px;} }
+}
+
 export component HardwarePanel inherits Rectangle {
     in property <string> kind;
     in property <string> title;
-    in property <bool> network;
     property <int> dead: 12;
-    property <color> tint: Theme.led;
-    property <int> level: 75;
-    property <int> mode;
-    changed title => { mode = 0; level = 75; tint = Theme.led; }
     property <bool> pad: kind == "Controller";
-    property <bool> rgb: kind == "RGB";
     property <bool> camera: kind == "Camera";
     if root.camera: Rectangle {
         x: 115px; y: 203px; width: 340px; height: 200px; border-radius: 75px; background: Theme.shell;
@@ -105,20 +112,9 @@ export component HardwarePanel inherits Rectangle {
         }
         Rectangle { width: 42px; height: 42px; border-radius: 21px; background: Theme.led; Icon {kind:"controller"; color: Theme.bg;} }
     }
-    if root.rgb: Rectangle {
-        x: 137px; y: 166px; width: 300px; height: 300px; border-radius: 82px; background: Theme.edge;
-        Rectangle { width: 260px; height: 260px; border-radius: 130px; background: Theme.shell; }
-        for i in 12: Rectangle {
-            x: 130px + cos(i * 30deg) * 102px; y: 130px + sin(i * 30deg) * 102px;
-            width: 40px; height: 40px; border-radius: 20px;
-            background: root.mode == 2 ? Theme.rim : root.mode == 1 ? hsv(i*30,0.9,1) : root.tint;
-            opacity: root.mode == 1 && !root.network ? 1 : max(0.1, root.level / 100);
-        }
-        Rectangle { width: 110px; height: 110px; border-radius: 55px; background: Theme.rim; Icon {kind:"rgb"; color:Theme.text; width:46px; height:46px;} }
-    }
     VerticalLayout {
         x: 554px; width: 464px; height: self.preferred-height; y: 325px - self.height / 2; spacing: 12px;
-        if !root.rgb: Label { text: root.title; overflow: elide; font-size: 28px; font-weight: 300; }
+        Label { text: root.title; overflow: elide; font-size: 28px; font-weight: 300; }
         if root.pad: VerticalLayout {
             spacing: 18px;
             Label { text: Hub.pad-note; wrap: word-wrap; color: Theme.led; }
@@ -128,17 +124,7 @@ export component HardwarePanel inherits Rectangle {
             Label { text: "Move each stick outside the circle to light it up. This test leaves game settings unchanged."; color: Theme.muted; wrap: word-wrap; }
             HorizontalLayout { alignment: start; Pill { text: "Test vibration"; strong: true; enabled: !Hub.busy; clicked => { Hub.rumble(); } } }
         }
-        if root.rgb: LightMenu {
-            title: root.title; tint: root.tint; level: root.level; rainbow: root.mode == 1; dark: root.mode == 2;
-            effects: [{text:"Solid",on:root.mode==0},{text:"Rainbow",on:root.mode==1},{text:"Off",on:root.mode==2}];
-            coloured(c) => { root.mode = 0; root.tint = c; }
-            rainbowed => { root.mode = 1; }
-            chosen(i) => { root.mode = i; }
-            leveled(v) => { root.level = round(v); }
-            note: root.network ? "OpenRGB · Rainbow spans the device’s LEDs." : "Direct USB · Replaces all lighting zones. Rainbow uses device brightness.";
-            HorizontalLayout { alignment: start; Pill { text: "Apply lights"; strong: true; enabled: !Hub.busy; clicked => { Hub.light(root.tint,root.mode==1,root.mode==2 ? 0 : root.level); } } }
-        }
-        if !root.pad && !root.rgb: VerticalLayout {
+        if !root.pad: VerticalLayout {
             spacing: 10px;
             Label { color: Theme.muted; wrap: word-wrap; text: root.camera ? "Camera controls · No video is recorded." : "DDC/CI · Switching inputs can disconnect this display."; }
             Scroller {
