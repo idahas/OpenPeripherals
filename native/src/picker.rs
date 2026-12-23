@@ -23,7 +23,15 @@ pub fn audio_headset(ui: &MainWindow, sound: &Sound) {
 
 /// Keep the current device selected across reordering. Row zero always leads
 /// back to the original headset and software audio controls.
+#[allow(dead_code)]
 pub fn update(ui: &MainWindow, devices: &[Device]) {
+    update_targets(ui, devices, &Default::default())
+}
+pub fn update_targets(
+    ui: &MainWindow,
+    devices: &[Device],
+    targets: &std::collections::BTreeMap<String, String>,
+) {
     let selected = ui.get_selected_id();
     let mut index = 0;
     let mut rows = vec![Peripheral {
@@ -35,6 +43,7 @@ pub fn update(ui: &MainWindow, devices: &[Device]) {
             "Mouse" => ("Side buttons", "Wheel"),
             "Keyboard" => ("WASD", "Shortcuts"),
             "Microphone" => ("Grille", "Stand"),
+            "Display" | "Camera" | "Controller" | "RGB" => ("", ""),
             "Speakers" | "Headphones" | "Screen" => ("Equalizer", "Volume"),
             _ => continue,
         };
@@ -44,6 +53,7 @@ pub fn update(ui: &MainWindow, devices: &[Device]) {
         rows.push(Peripheral {
             orb: d.kind == "Microphone" && d.name.to_ascii_lowercase().contains("yeti orb"),
             g502: d.kind == "Mouse" && d.name.to_ascii_uppercase().contains("G502"),
+            hardware: targets.get(&d.id).map_or("", String::as_str).into(),
             id: d.id.as_str().into(),
             kind: d.kind.into(),
             icon: d.kind.to_ascii_lowercase().into(),

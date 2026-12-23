@@ -15,13 +15,35 @@ Pointer speed, scroll amount, key repeat rate and delay are [Windows user prefer
 
 Headphone and display audio endpoints have separate **Equalizer** and **Volume** tabs. Volume, mute and metering depend on the Windows audio driver. Install Equalizer APO on the selected output for custom EQ. Virtual cables stay out of the device picker.
 
+## Displays, cameras and controllers
+
+Use **Display** for physical monitor settings. Windows may expose an audio endpoint separately when the display name cannot be matched. The picker hides both entries with **Settings → Hide screens**. Windows playback routing stays available under Output. For DDC/CI, enable the option on your monitor and connect it directly if the dock blocks commands. Switching inputs requires an explicit **Switch** and can make this PC disappear from the monitor. Cloned outputs are skipped when the physical target is ambiguous. The G27Q reported brightness. The Odyssey G61SD reported brightness, contrast and three inputs. Only the reads have been checked on these screens.
+
+**Camera** uses driver-reported DirectShow ranges. Opening it can activate the camera indicator. No video stream is recorded or sent by the app. A driver may reset its own values on reconnect or when another app opens the camera.
+
+**Test** shows XInput controller input and available battery information. The adjustable deadzone is a visual test only. The vibration button runs both motors for about a third of a second. Drivers can expose a non-Xbox controller to Windows as an XInput device.
+
+## Lighting drivers
+
+Enable the SDK server in OpenRGB on port 6742, then turn on **Settings → OpenRGB**. Discovery polls the local server. An RGB entry appears for each supported controller. Choose a color, a spatial rainbow (two or more LEDs) or Off and click **Apply lights**. This changes every LED on the selected controller and selects direct mode. The server needs to support the [OpenRGB SDK protocol](https://github.com/ornicar/OpenRGB/blob/master/Documentation/OpenRGBSDK.md) legacy controller format. Single-color-only controllers may ignore direct mode. The app does not launch or install OpenRGB.
+
+The experimental direct USB lighting paths use these protocol references. Close competing lighting software and use only one lighting path per device. A successful send does not guarantee a visible color change.
+
+| Hardware | USB IDs | Behavior |
+| --- | --- | --- |
+| [Razer](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c) DeathAdder V2 and Viper Mini | 1532:0084, 1532:008A | Extended matrix reports on vendor HID collections. Requires a successful feature reply. |
+| [SteelSeries](https://github.com/flozz/rivalcfg/blob/master/rivalcfg/devices/rival3.py) Rival 3 wired | 1038:1824, 1038:184C | All four zones via interface 3. |
+| [Corsair](https://github.com/liquidctl/liquidctl/blob/main/liquidctl/driver/commander_pro.py) Commander Pro and Lighting Node Pro | 1B1C:0C10, 1B1C:0C0B | Replaces the hardware lighting effect on both LED ports. Leaves fans and sensors alone. |
+
+The three USB families, webcams and controllers need physical testing. Run `cargo run --example check_hardware` for a read-only inventory including monitor capabilities. It contacts only the local OpenRGB port for RGB discovery and does not open a camera for capture.
+
 ## Keyboard hardware
 
 On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. **Apply to WASD** replaces the trigger settings for all four movement keys, including any differences between them. Rapid Trigger uses the same reset distance in both directions. Use [QwertyKey Studio](https://he.qwertykey.eu/) for finer or per-key changes. Close Studio before using OpenPeripherals.
 
 **Apply A + D** changes how the keyboard handles simultaneous presses. Last wins favors the most recent press, Neutral cancels both and A wins or D wins gives one key priority. Off removes the pair. Check game rules before enabling SOCD. The app declines changes that would activate unrelated rules or conflict with another pair.
 
-**Lighting** offers any colour or a rainbow with solid, breathe, wave and ripple effects. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
+**Lighting** offers any colour or a rainbow with solid, breathe, wave and ripple effects. The QK61HE-AL has five firmware steps for brightness and speed. Manual changes turn off keyboard sync in Desk so that a saved desk color does not override them on restart. Re-enable it in **Desk → Lights & alerts**. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
 
 The app sets the lights of the G502 LIGHTSPEED and the Yeti Orb directly over HID++, without G HUB or Windows Dynamic Lighting: solid, breathing, rainbow or off, in any colour, across all zones. The chosen light is saved and set again when the app starts, when the device comes back, and when another program changes it. **Use the mouse’s own lights** hands the G502 back to its onboard profile. The QK61 stores its light in the keyboard, including the rainbow.
 

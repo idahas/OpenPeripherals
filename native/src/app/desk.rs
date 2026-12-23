@@ -696,6 +696,7 @@ impl State {
             Err(e) => return self.say(format!("The backup could not be used: {e}")),
         };
         self.s = new;
+        self.refresh_picker();
         (self.s.desk.active, self.s.desk.before) = (None, None);
         let _ = win::set_autostart(self.s.prefs.start_with_windows);
         self.keep_profile(true);

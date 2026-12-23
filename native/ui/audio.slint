@@ -1,6 +1,7 @@
 import { Theme, Label, Pill, Slide, Toggle } from "widgets.slint";
 
 export global Endpoint {
+    in property <bool> flat;
     in property <string> id;
     in property <bool> ready;
     in property <bool> current;
@@ -157,6 +158,7 @@ export component AudioPanel inherits Rectangle {
             HorizontalLayout {
                 alignment: start;
                 Pill { text: "Find My Voice"; on: true; clicked => { Endpoint.calibrate("open"); } }
+                Pill { text: "Flat EQ"; on: Endpoint.flat; clicked => { Endpoint.edit("flat", 0); } }
                 if Endpoint.mode == 2: Pill { text: "Reset"; clicked => { Endpoint.edit("reset", 0); } }
             }
             if !Endpoint.installed: VerticalLayout {

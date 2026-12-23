@@ -1,0 +1,152 @@
+import { Label, Theme, Pill, Slide, Toggle, LightMenu, Scroller, Icon } from "widgets.slint";
+
+export struct Port { value: int, label: string }
+export struct HardwareRow {
+    key: int, title: string, value: int, low: int, high: int, step: int,
+    automatic: bool, switchable: bool, ports: [Port],
+}
+export global Hub {
+    in property <[HardwareRow]> rows;
+    in property <bool> busy;
+    in property <string> status;
+    in property <string> pad-note;
+    in property <[float]> axes: [0,0,0,0,0,0];
+    in property <bool> hide-screens;
+    in property <bool> openrgb;
+    in property <int> rgb-count;
+    callback write(int,int,bool);
+    callback configure(bool,bool);
+    callback light(color,bool,int);
+    callback refresh();
+    callback rumble();
+}
+
+component Adjust inherits Rectangle {
+    in property <HardwareRow> spec;
+    property <int> draft: spec.value;
+    property <bool> automatic: spec.automatic;
+    property <bool> changed-value: automatic != spec.automatic || draft != spec.value;
+    changed spec => { draft = spec.value; automatic = spec.automatic; }
+    background: Theme.panel; border-radius: 22px;
+    height: 110px;
+    VerticalLayout {
+        padding-left: 18px; padding-right: 18px; padding-top: 12px; padding-bottom: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 36px; spacing: 8px;
+            Label { text: root.spec.title; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
+            if root.spec.switchable: Toggle { text: "Auto"; on: root.automatic; toggled(v) => { root.automatic = v; } }
+            if root.spec.key != 96: Label { text: root.draft + (root.spec.low == 0 ? " / " + root.spec.high : ""); color: Theme.led; }
+            if root.changed-value: Pill {
+                text: root.spec.key == 96 ? "Switch" : "Apply"; strong: true; enabled: !Hub.busy;
+                clicked => { Hub.write(root.spec.key, root.draft, root.automatic); }
+            }
+        }
+        if root.spec.key != 96 && !root.automatic: Slide {
+            label: root.spec.title; minimum: root.spec.low; maximum: root.spec.high; step: root.spec.step; value: root.draft;
+            changed-to(v) => { root.draft = round(v); }
+        }
+        if root.automatic: Label { text: "Controlled by the camera"; color: Theme.muted; }
+        if root.spec.key == 96: HorizontalLayout {
+            alignment: start; spacing: 4px;
+            for port in root.spec.ports: Pill { text: port.label; on: root.draft == port.value; clicked => { root.draft = port.value; } }
+        }
+    }
+}
+
+component Stick inherits Rectangle {
+    in property <float> dx;
+    in property <float> dy;
+    in property <int> dead;
+    width: 124px; height: 124px; border-radius: 62px; background: Theme.shell;
+    Rectangle { width: 2px; height: 100px; background: Theme.rim; }
+    Rectangle { height: 2px; width: 100px; background: Theme.rim; }
+    Rectangle { width: root.dead * 1px; height: self.width; border-radius: self.width / 2; background: Theme.led.with-alpha(0.35); }
+    Rectangle {
+        x: 52px + 50px * clamp(root.dx,-1,1);
+        y: 52px - 50px * clamp(root.dy,-1,1);
+        width: 20px; height: 20px; border-radius: 10px;
+        background: (root.dx * root.dx + root.dy * root.dy) * 10000 > root.dead * root.dead ? Theme.led : Theme.muted;
+    }
+}
+
+export component HardwarePanel inherits Rectangle {
+    in property <string> kind;
+    in property <string> title;
+    in property <bool> network;
+    property <int> dead: 12;
+    property <color> tint: Theme.led;
+    property <int> level: 75;
+    property <int> mode;
+    changed title => { mode = 0; level = 75; tint = Theme.led; }
+    property <bool> pad: kind == "Controller";
+    property <bool> rgb: kind == "RGB";
+    property <bool> camera: kind == "Camera";
+    if root.camera: Rectangle {
+        x: 115px; y: 203px; width: 340px; height: 200px; border-radius: 75px; background: Theme.shell;
+        Rectangle { y: 192px; width: 158px; height: 44px; border-radius: 20px; background: Theme.edge; }
+        Rectangle { y: 218px; width: 210px; height: 28px; border-radius: 14px; background: Theme.rim; }
+        for i in 4: Rectangle {
+            width: 160px - i * 31px; height: self.width; border-radius: self.width / 2;
+            background: [Theme.rim,Theme.edge,Theme.shell,Theme.led][i];
+        }
+        Rectangle { x: 163px; y: 72px; width: 20px; height: 20px; border-radius: 10px; background: Theme.panel; }
+        for i in 3: Rectangle { x: 42px; y: 76px + i * 18px; width: 11px; height: 11px; border-radius: 6px; background: Theme.rim; }
+    }
+    if root.pad: Rectangle {
+        x: 82px; y: 211px; width: 416px; height: 210px; border-radius: 92px; background: Theme.edge;
+        for i in 2: Rectangle {
+            x: i * 251px; y: 85px; width: 165px; height: 170px; border-radius: 82px; background: Theme.edge;
+            Stick { dx: Hub.axes[i*2]; dy: Hub.axes[i*2+1]; dead: root.dead; }
+        }
+        for i in 2: Rectangle {
+            x: 56px + i * 212px; y: 38px; width: 92px; height: 18px; border-radius: 9px; background: Theme.shell;
+            Rectangle { x: 0px; width: 92px * Hub.axes[i+4]; border-radius: 9px; background: Theme.led; }
+        }
+        Rectangle { width: 42px; height: 42px; border-radius: 21px; background: Theme.led; Icon {kind:"controller"; color: Theme.bg;} }
+    }
+    if root.rgb: Rectangle {
+        x: 137px; y: 166px; width: 300px; height: 300px; border-radius: 82px; background: Theme.edge;
+        Rectangle { width: 260px; height: 260px; border-radius: 130px; background: Theme.shell; }
+        for i in 12: Rectangle {
+            x: 130px + cos(i * 30deg) * 102px; y: 130px + sin(i * 30deg) * 102px;
+            width: 40px; height: 40px; border-radius: 20px;
+            background: root.mode == 2 ? Theme.rim : root.mode == 1 ? hsv(i*30,0.9,1) : root.tint;
+            opacity: root.mode == 1 && !root.network ? 1 : max(0.1, root.level / 100);
+        }
+        Rectangle { width: 110px; height: 110px; border-radius: 55px; background: Theme.rim; Icon {kind:"rgb"; color:Theme.text; width:46px; height:46px;} }
+    }
+    VerticalLayout {
+        x: 554px; width: 464px; height: self.preferred-height; y: 325px - self.height / 2; spacing: 12px;
+        if !root.rgb: Label { text: root.title; overflow: elide; font-size: 28px; font-weight: 300; }
+        if root.pad: VerticalLayout {
+            spacing: 18px;
+            Label { text: Hub.pad-note; wrap: word-wrap; color: Theme.led; }
+            for i in 2: Label { text: (i == 0 ? "Left" : "Right") + " stick   " + round(Hub.axes[i*2]*100) + " / " + round(Hub.axes[i*2+1]*100) + "     ·     Trigger " + round(Hub.axes[4+i]*100) + "%"; }
+            Label { text: "Test deadzone   " + root.dead + "%"; font-weight: 600; }
+            Slide { label: "Test deadzone"; minimum: 0; maximum: 50; value: root.dead; changed-to(v) => { root.dead = round(v); } }
+            Label { text: "Move each stick outside the circle to light it up. This test leaves game settings unchanged."; color: Theme.muted; wrap: word-wrap; }
+            HorizontalLayout { alignment: start; Pill { text: "Test vibration"; strong: true; enabled: !Hub.busy; clicked => { Hub.rumble(); } } }
+        }
+        if root.rgb: LightMenu {
+            title: root.title; tint: root.tint; level: root.level; rainbow: root.mode == 1; dark: root.mode == 2;
+            effects: [{text:"Solid",on:root.mode==0},{text:"Rainbow",on:root.mode==1},{text:"Off",on:root.mode==2}];
+            coloured(c) => { root.mode = 0; root.tint = c; }
+            rainbowed => { root.mode = 1; }
+            chosen(i) => { root.mode = i; }
+            leveled(v) => { root.level = round(v); }
+            note: root.network ? "OpenRGB · Rainbow spans the device’s LEDs." : "Direct USB · Replaces all lighting zones. Rainbow uses device brightness.";
+            HorizontalLayout { alignment: start; Pill { text: "Apply lights"; strong: true; enabled: !Hub.busy; clicked => { Hub.light(root.tint,root.mode==1,root.mode==2 ? 0 : root.level); } } }
+        }
+        if !root.pad && !root.rgb: VerticalLayout {
+            spacing: 10px;
+            Label { color: Theme.muted; wrap: word-wrap; text: root.camera ? "Camera controls · No video is recorded." : "DDC/CI · Switching inputs can disconnect this display."; }
+            Scroller {
+                height: min(360px, Hub.rows.length * 120px); content-height: Hub.rows.length * 120px;
+                for setting[i] in Hub.rows: Adjust { y: i * 120px; width: parent.width - 14px; spec: setting; }
+            }
+            HorizontalLayout { alignment: start; Pill { text: "Refresh"; on: true; enabled: !Hub.busy; clicked => { Hub.refresh(); } } }
+        }
+        if Hub.status != "": Label { text: Hub.status; wrap: word-wrap; color: Theme.muted; }
+    }
+}

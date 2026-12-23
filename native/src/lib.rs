@@ -16,6 +16,7 @@ pub mod eq;
 pub mod games;
 pub mod gesture;
 pub mod hid;
+pub mod hardware;
 pub mod levels;
 pub mod mixer;
 pub mod model;

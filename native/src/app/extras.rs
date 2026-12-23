@@ -31,7 +31,7 @@ pub(super) enum Job {
     /// Set the keyboard's triggers: what, and three numbers.
     Keys(String, [i32; 3]),
     /// Effect, brightness, rainbow and colour of the keyboard.
-    Board(i32, i32, bool, [u8; 3]),
+    Board(i32, i32, i32, bool, [u8; 3]),
     /// The own light of a device, or whatever it does by itself.
     Choose(i32, Option<Light>),
     /// A light for the whole desk, or the own one again. Nobody waits for the answer.
@@ -178,9 +178,10 @@ fn work(rx: Receiver<Job>) {
                 });
             }
             Job::Paint(KEYBOARD, light) => {
+                board=None;
                 if let Some(l) = light {
                     let rainbow = l.effect == Effect::Cycle;
-                    let _ = qk::run("light", if rainbow { 2 } else { 0 }, 100, rainbow as i32, l.color);
+                    let _ = qk::light(if rainbow { 2 } else { 0 }, l.brightness.into(), 50, rainbow, l.color);
                 }
             }
             Job::Paint(kind, light) => {
@@ -235,16 +236,16 @@ fn keyboard(job: Job, known: &mut [qk::Settings; 2]) {
             });
             (place, true, result)
         }
-        Job::Board(mode, level, rainbow, rgb) => {
-            let op = if mode == 4 { "off" } else { "light" };
-            let result = qk::run(op, mode, level, rainbow as i32, rgb);
+        Job::Board(mode, level, speed, rainbow, rgb) => {
+            let result = qk::light(mode,level,speed,rainbow,rgb);
             if result.is_ok() {
                 known[0].applied("light", mode, level, rainbow as i32, rgb);
+                known[0].speed=speed;
             }
             (0, false, result)
         }
         Job::Keys(op, [a, b, c]) => {
-            let result = qk::run(&op, a, b, c, [0; 3]);
+            let result = qk::run(&op, a, b, c);
             if result.is_ok() {
                 known[1].applied(&op, a, b, c, [0; 3]);
             }
@@ -255,8 +256,8 @@ fn keyboard(job: Job, known: &mut [qk::Settings; 2]) {
     let settings = known[place].clone();
     post(move |s| {
         let panel = Extras::get(&s.ui);
-        if s.ui.get_light_kind() != KEYBOARD {
-            return panel.set_busy(false);
+        if s.ui.get_light_kind() != KEYBOARD || (s.ui.get_trigger_view() != (place==1)) {
+            return;
         }
         if read {
             panel.set_mode(settings.mode);
@@ -264,6 +265,7 @@ fn keyboard(job: Job, known: &mut [qk::Settings; 2]) {
             panel.set_travel(settings.travel);
             panel.set_sensitivity(settings.reset);
             panel.set_level(settings.level);
+            panel.set_speed(settings.speed);
             panel.set_rainbow(settings.rainbow);
             let [r, g, b] = settings.rgb;
             panel.set_tint(slint::Color::from_rgb_u8(r, g, b));
@@ -368,7 +370,17 @@ impl State {
         let (mode, level, tint) = (panel.get_mode(), panel.get_level(), panel.get_tint());
         let color = [tint.red(), tint.green(), tint.blue()];
         if kind == KEYBOARD {
-            return self.light_job(Job::Board(mode, level, panel.get_rainbow(), color));
+            if panel.get_busy() {return}
+            let speed=panel.get_speed();
+            let rainbow=panel.get_rainbow();
+            panel.set_status("Saving lighting…".into());
+            if self.s.desk.keyboard_light {
+                // A manual keyboard choice should survive reconnect and restart.
+                self.s.desk.keyboard_light=false;
+                self.dirty();
+                self.sync_desk();
+            }
+            return self.light_job(Job::Board(mode, level, speed, rainbow, color));
         }
         if !matches!(kind, MOUSE | ORB) {
             return;

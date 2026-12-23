@@ -6,12 +6,21 @@ Choose a device in the upper left to edit it. Use **Output** on the right to cha
 
 The preview shows live G502 LIGHTSPEED readings and a simulated G733 headset.
 
+![Display, webcam and controller panels alongside Settings in light Mint and dark Lilac](docs/hardware-preview.png)
+
+The panels above use simulated hardware so you can see which controls appear when a device supports them.
+
 ## What you can try
 
 The device picker sorts by category and model, with the headset first. Speakers open on **Equalizer**, with **Volume** second. In **Settings**, choose Ocean, Lilac or Mint and switch between light and dark.
 
 | Device | Available controls |
 | --- | --- |
+| Displays | **Display** shows the brightness, contrast and input choices the monitor advertises over DDC/CI. **Settings → Hide screens** removes screen entries from the picker. |
+| XInput controllers | Live stick, trigger and button test, deadzone preview, battery level where available and a short vibration test. |
+| DirectShow webcams | Manual and automatic controls for exposure, focus, zoom, brightness, contrast, saturation and white balance where supported. |
+| OpenRGB devices | Enable the local SDK server in OpenRGB, then switch on **Settings → OpenRGB**. Pick a controller for a solid color, a rainbow across LEDs or lights off. |
+| USB lighting preview | Razer DeathAdder V2 and Viper Mini, SteelSeries Rival 3 wired, Corsair Commander Pro and Lighting Node Pro. [Check compatibility](native/README.md#lighting-drivers). |
 | Mice, any brand | **Pointer** adjusts Windows pointer speed and wheel scrolling. |
 | Keyboards, any brand | **Typing** adjusts Windows repeat speed and delay. |
 | Headphones and HDMI or DisplayPort audio | **Equalizer** and **Volume** offer endpoint EQ, mute, metering and default playback selection. EQ requires Equalizer APO on that output. |
@@ -24,7 +33,9 @@ The device picker sorts by category and model, with the headset first. Speakers 
 
 **Lighting** works directly on the headset, the G502, the Yeti Orb and the QK61, without G HUB or Windows Dynamic Lighting. Pick any colour from the spectrum, a rainbow, or an effect. Every menu of a device opens in the same screen. Devices that are switched off are not listed and appear by themselves when they are back.
 
-Keyboard controls are experimental. Hardware reads have been checked on a QK61HE-AL. Writes still need hands-on verification. [See the keyboard guide](native/README.md#keyboard-hardware) before changing settings.
+**Flat EQ** clears the selected device’s EQ, band trims and measured correction. Microphone pitch, voice effects and noise reduction stay as configured. Find it on the Equalizer tab for playback and Voice for a standalone microphone.
+
+Keyboard controls are experimental. A QK61HE-AL confirmed lighting writes and restoration. Trigger writes still need hands-on verification. [See the keyboard guide](native/README.md#keyboard-hardware) before changing settings.
 
 Use **Custom keys** to send a key or combination from a G502 secondary button, G733 G-key or keyboard shortcut. You can also choose microphone mute, speaker mute, Discord mute, volume, playback and track controls. [See the shortcut guide](native/README.md#shortcuts).
 

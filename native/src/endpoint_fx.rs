@@ -321,6 +321,16 @@ pub fn config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flat_removes_all_eq_layers_without_touching_voice(){
+        let mut fx=EndpointFx{shared:true,bypass:true,tone:[3;3],pebble_v3:true,pebble_preset:Some(1),speaker_trim:[4;10],imported:Some(EqState::default()),pitch:4,denoise:true,..Default::default()};
+        fx.flat();
+        assert!(fx.is_flat());
+        assert_eq!(speaker_eq(&fx).preamp,0.);
+        assert!(speaker_eq(&fx).bands.iter().all(|b|b.gain==0.));
+        assert!(fx.denoise);
+        assert_eq!(fx.pitch,4);
+    }
     const MIC: &str = "{0.0.1.00000000}.{A1234567-0000-0000-0000-000000000001}";
     const OUT: &str = "{0.0.0.00000000}.{B1234567-0000-0000-0000-000000000002}";
 

@@ -31,6 +31,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ("Keyboard", "Bluetooth Keyboard"),
         ("Headphones", "Studio Headphones"),
         ("Screen", "HDMI Display"),
+        ("Camera", "Studio Webcam"),
+        ("Controller", "XInput controller 1"),
+        ("RGB", "Case lighting · OpenRGB"),
     ]
     .map(|(kind, name)| Device {
         id: name.into(),
@@ -38,7 +41,16 @@ fn main() -> Result<(), slint::PlatformError> {
         name: name.into(),
         receiver: kind == "Mouse",
     });
-    picker::update(&ui, &devices);
+    picker::update_targets(
+        &ui,
+        &devices,
+        &[("HDMI Display".to_string(), "ddc:1".to_string())]
+            .into_iter()
+            .collect(),
+    );
+    let hub = ui.global::<Hub>();
+    hub.set_axes([0.3f32, 0.2, -0.5, -0.6, 0.35, 0.7].as_slice().into());
+    hub.set_pad_note("Battery full · A B".into());
     ui.global::<Theme>().set_still(true);
     let a = ui.global::<App>();
     a.set_headset_here(true);
@@ -291,6 +303,75 @@ fn main() -> Result<(), slint::PlatformError> {
                 20 => {
                     click(&ui, 954., 334.);
                     assert_eq!(&*writes.borrow(), &[(0, 10, 11), (0, 11, 10)]);
+                }
+                21 => {
+                    ui.invoke_select_device(8);
+                    click(&ui, 652., 639.);
+                    assert_eq!(ui.get_hardware_id(), "ddc:1");
+                    assert!(!ui.get_speaker_eq());
+                    let options: Vec<_> = ["HDMI 1", "HDMI 2", "DP 1"]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| Port {
+                            value: 17 + i as i32,
+                            label: (*name).into(),
+                        })
+                        .collect();
+                    let settings: Vec<_> = ["Brightness", "Contrast", "Input source"]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| HardwareRow {
+                            key: [16, 18, 96][i],
+                            low: 0,
+                            high: 50,
+                            step: 1,
+                            value: [40, 45, 17][i],
+                            title: (*n).into(),
+                            ports: if i == 2 {
+                                options.as_slice().into()
+                            } else {
+                                Default::default()
+                            },
+                            ..Default::default()
+                        })
+                        .collect();
+                    ui.global::<Hub>().set_rows(settings.as_slice().into());
+                }
+                22 => {
+                    ui.invoke_select_device(9);
+                    let settings: Vec<_> = ["Exposure", "Focus", "Zoom", "Brightness"]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| HardwareRow {
+                            key: i as i32 + 1,
+                            low: 0,
+                            high: 100,
+                            step: 1,
+                            value: 35,
+                            title: (*n).into(),
+                            automatic: i == 0,
+                            switchable: i < 2,
+                            ..Default::default()
+                        })
+                        .collect();
+                    ui.global::<Hub>().set_rows(settings.as_slice().into());
+                }
+                23 => {
+                    ui.invoke_select_device(10);
+                    ui.global::<Theme>().set_daylight(false);
+                    ui.global::<Theme>().set_palette(1);
+                }
+                24 => {
+                    ui.invoke_select_device(11);
+                }
+                25 => {
+                    ui.invoke_select_device(2);
+                    click(&ui, 764., 639.);
+                    ui.global::<Extras>().set_mode(2);
+                    ui.global::<Extras>().set_rainbow(true);
+                }
+                26 => {
+                    a.set_page("settings".into());
                 }
                 _ => slint::quit_event_loop().unwrap(),
             }

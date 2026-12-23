@@ -53,9 +53,9 @@ export component DeviceLights inherits LightMenu {
         { text: "Off", on: Extras.mode == 3 }
     ];
     level: Extras.level;
-    least: root.keyboard ? 25 : 5;
+    least: root.keyboard ? 0 : 5;
     level-step: root.keyboard ? 25 : 1;
-    has-speed: !root.keyboard && (Extras.mode == 1 || Extras.mode == 2);
+    has-speed: Extras.mode == 1 || Extras.mode == 2 || (root.keyboard && Extras.mode == 3);
     speed: Extras.speed;
     coloured(c) => {
         Extras.tint = c;
@@ -75,12 +75,12 @@ export component DeviceLights inherits LightMenu {
     }
     chosen(i) => {
         Extras.mode = i;
-        if (root.keyboard && i == 0) { Extras.rainbow = false; }
+        if (root.keyboard && i == 0) { Extras.rainbow = false; if (Extras.tint == #000000) { Extras.tint = #52dada; } }
         Extras.light();
     }
     leveled(v) => { Extras.level = round(v); Extras.light(); }
-    sped(v) => { Extras.speed = round(v); Extras.light(); }
-    note: root.keyboard ? "Stored in your keyboard." : Extras.chosen ? "" : "Pick a colour or an effect to take over these lights.";
+    sped(v) => { Extras.speed = root.keyboard ? round(v / 25) * 25 : round(v); Extras.light(); }
+    note: root.keyboard ? "Manual changes turn off Desk sync for this keyboard." : Extras.chosen ? "" : "Pick a colour or an effect to take over these lights.";
     if Extras.status != "": Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
     HorizontalLayout {
         alignment: start;

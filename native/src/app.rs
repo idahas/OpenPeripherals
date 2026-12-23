@@ -8,6 +8,7 @@ mod desk;
 mod extras;
 mod shortcuts;
 mod input;
+mod hub;
 use openperipherals::{
     apo::{self, ApoError},
     autoeq::{self, Entry},
@@ -186,6 +187,7 @@ impl Finder {
 
 struct State {
     gear: shortcuts::Manager,
+    hub: hub::Runtime,
     desk: desk::Runtime,
     board: board::Runtime,
     control: control::Runtime,
@@ -277,6 +279,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
     let now = Instant::now();
     let mut state = State {
         gear: Default::default(),
+        hub: Default::default(),
         desk: Default::default(),
         board: Default::default(),
         control: Default::default(),
@@ -1269,7 +1272,8 @@ impl State {
     }
 
     fn refresh_picker(&self) {
-        crate::picker::update(&self.ui, &discovery::inventory(&self.awake(), self.windows.as_ref()));
+        let (devices,targets)=openperipherals::hardware::merge(discovery::inventory(&self.awake(),self.windows.as_ref()),&self.hub.devices,self.s.prefs.hide_screens);
+        crate::picker::update_targets(&self.ui,&devices,&targets);
     }
 
     fn selected_audio(&self) -> Option<&Device> {
@@ -1344,6 +1348,7 @@ impl State {
                 self.ui().set_sheet("".into());
             }
             "denoise" if mic => fx.denoise = value != 0,
+            "flat" => fx.flat(),
             "reset" => fx = EndpointFx::default(),
             "restore-band" if !mic && (0..10).contains(&value) => fx.speaker_trim[value as usize] = 0,
             _ => return,
@@ -1766,6 +1771,7 @@ impl State {
 
     fn tick(&mut self) {
         self.gear_tick();
+        self.hub_tick();
         self.desk_tick();
         self.poll_calibration();
         let now = Instant::now();
@@ -2066,6 +2072,8 @@ impl State {
         Theme::get(&self.ui).set_still(self.s.prefs.reduce_motion);
         Theme::get(&self.ui).set_palette(self.s.prefs.palette.min(2).into());
         Theme::get(&self.ui).set_daylight(self.s.prefs.daylight);
+        crate::Hub::get(&self.ui).set_hide_screens(self.s.prefs.hide_screens);
+        crate::Hub::get(&self.ui).set_openrgb(self.s.prefs.openrgb);
 
         self.sync_desk();
         self.sync_board();
@@ -2091,6 +2099,7 @@ impl State {
 
     /// Wire up every control once.
     fn connect(&mut self) {
+        self.connect_hub();
         self.connect_gear();
         input::connect(&self.ui);
         self.desk.lights = Some(self.connect_extras());

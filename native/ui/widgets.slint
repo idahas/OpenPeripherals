@@ -10,7 +10,11 @@ export global Theme {
     out property <color> track: daylight ? [#b7d3de,#d4c6e7,#b1d6c6][palette] : [#2b525e,#504369,#29574b][palette];
     out property <color> panel: daylight ? [#dbeef6,#eee4fa,#def2e7][palette] : [#1a3e4a,#362c50,#1a4037][palette];
     out property <color> warn: daylight ? #933a14 : #ffcf8a;
-    out property <color> led: daylight ? [#975100,#7139ac,#006552][palette] : palette == 0 ? glow-color : palette == 1 ? #d1a5ff : #6ee1b3;
+    out property <color> led: daylight ? [#975100,#7139ac,#006552][palette] : palette == 0 ? #ffbb46 : palette == 1 ? #d1a5ff : #6ee1b3;
+    out property <color> shell: daylight ? [#9ec9da,#c9b0e3,#98ccb4][palette] : [#173945,#2d2646,#14382e][palette];
+    out property <color> edge: daylight ? [#79adbf,#ac8acf,#72b295][palette] : [#2c5563,#53446e,#29574b][palette];
+    out property <color> rim: daylight ? [#c7e4f0,#e5d4fb,#cbeddd][palette] : [#466f7e,#705f91,#397665][palette];
+    out property <color> detail: daylight ? [#396b80,#664681,#2e6a50][palette] : [#95c3ce,#cab9e7,#ace4d4][palette];
     in property <bool> still: false;
     // Multiplied into every duration, so "reduce motion" switches them all off.
     out property <duration> fast: still ? 0ms : 180ms;
@@ -47,14 +51,16 @@ export component Pill inherits Rectangle {
     preferred-width: self.min-width;
     horizontal-stretch: 0;
     border-radius: 18px;
-    background: strong ? Theme.led : on ? Theme.text : touch.has-hover && enabled ? Theme.panel : transparent;
+    background: strong ? Theme.led : on ? Theme.track : touch.has-hover && enabled ? Theme.rim : transparent;
+    border-width: on && !strong ? 1px : 0px;
+    border-color: Theme.led.with-alpha(0.55);
     opacity: enabled ? 1 : 0.45;
     animate background { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: text;
     accessible-checkable: true;
     accessible-checked: on;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     label := Label {
         x: 8px;
         width: root.width - 16px;
@@ -62,7 +68,7 @@ export component Pill inherits Rectangle {
         horizontal-alignment: center;
         overflow: elide;
         text: root.text;
-        color: root.on || root.strong ? Theme.bg : touch.has-hover ? Theme.text : Theme.muted;
+        color: root.strong ? Theme.bg : root.on || touch.has-hover ? Theme.text : Theme.muted;
         font-weight: root.on || root.strong ? 600 : 400;
         animate color { duration: Theme.fast; }
     }
@@ -431,7 +437,7 @@ export component LightMenu inherits VerticalLayout {
     if root.has-speed: HorizontalLayout {
         height: 26px; spacing: 12px;
         Label { width: 84px; text: "Speed"; color: Theme.muted; }
-        Slide { label: "Speed"; minimum: 1; value: root.speed; changed-to(v) => { root.sped(v); } }
+        Slide { label: "Speed"; minimum: root.least == 0 ? 0 : 1; step: root.level-step; value: root.speed; changed-to(v) => { root.sped(v); } }
         Label { width: 48px; horizontal-alignment: right; text: round(root.speed) + "%"; }
     }
     if root.note != "": Label { text: root.note; color: Theme.muted; wrap: word-wrap; }
@@ -495,7 +501,10 @@ export component Icon inherits Path {
     commands: kind == "headset" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 13 H 7 V 19 H 5 A 1 1 0 0 1 4 18 Z M 20 13 H 17 V 19 H 19 A 1 1 0 0 0 20 18 Z M 19 19 C 19 22 16 22 12 22"
         : kind == "headphones" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 14 H 7 V 20 H 5 A 1 1 0 0 1 4 19 Z M 20 14 H 17 V 20 H 19 A 1 1 0 0 0 20 19 Z"
         : kind == "speakers" ? "M 6 3 H 18 V 21 H 6 Z M 8.5 14.5 A 3.5 3.5 0 1 0 15.5 14.5 A 3.5 3.5 0 1 0 8.5 14.5 M 11 7 A 1 1 0 1 0 13 7 A 1 1 0 1 0 11 7"
-        : kind == "screen" ? "M 3 5 H 21 V 16 H 3 Z M 12 16 V 20 M 8 20 H 16"
+        : kind == "controller" ? "M 6 6 H 18 Q 21 6 22 17 Q 22 22 17 17 L 15 15 H 9 L 7 17 Q 2 22 2 17 Q 3 6 6 6 M 6 11 H 10 M 8 9 V 13 M 15 12 H 15.5 M 18 10 H 18.5"
+        : kind == "camera" ? "M 4 5 H 20 Q 23 5 23 12 Q 23 18 20 18 H 4 Q 1 18 1 12 Q 1 5 4 5 M 8 11.5 A 4 4 0 1 0 16 11.5 A 4 4 0 1 0 8 11.5 M 7 21 H 17"
+        : kind == "rgb" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 M 12 7 A 5 5 0 1 1 12 17 A 5 5 0 1 1 12 7"
+        : kind == "screen" || kind == "display" ? "M 3 5 H 21 V 16 H 3 Z M 12 16 V 20 M 8 20 H 16"
         : kind == "microphone" ? "M 9 6 A 3 3 0 0 1 15 6 V 11 A 3 3 0 0 1 9 11 Z M 5 11 A 7 7 0 0 0 19 11 M 12 18 V 21 M 9 21 H 15"
         : kind == "equalizer" ? "M 6 4 V 20 M 12 4 V 20 M 18 4 V 20 M 4 9 H 8 M 10 15 H 14 M 16 8 H 20"
         : kind == "voice" ? "M 4 10 V 14 M 8 6 V 18 M 12 3 V 21 M 16 7 V 17 M 20 10 V 14"

@@ -467,6 +467,8 @@ impl Desk {
 pub struct Prefs {
     pub palette: u8,
     pub daylight: bool,
+    pub hide_screens: bool,
+    pub openrgb: bool,
     pub battery_style: u8,
     pub headset_icon: bool,
     pub mouse_icon: bool,
@@ -479,7 +481,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { palette: 0, daylight: false, battery_style: 0, headset_icon: true, mouse_icon: true,
+        Prefs { palette: 0, daylight: false, hide_screens: false, openrgb: false, battery_style: 0, headset_icon: true, mouse_icon: true,
             start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false }
     }
 }
@@ -630,6 +632,19 @@ pub struct EndpointFx {
 }
 
 impl EndpointFx {
+    pub fn flat(&mut self) {
+        self.shared=false;
+        self.bypass=false;
+        self.tone=[0;3];
+        self.speaker_trim=[0;10];
+        self.imported=None;
+        self.pebble_preset=None;
+        self.pebble_v3=false;
+    }
+    pub fn is_flat(&self)->bool {
+        !self.shared && !self.bypass && self.tone==[0;3] && self.speaker_trim==[0;10] &&
+        self.imported.is_none() && self.pebble_preset.is_none() && !self.pebble_v3
+    }
     fn sanitize(&mut self) {
         self.speaker_trim = self.speaker_trim.map(|v| v.clamp(-12, 12));
         self.voice_level = self.voice_level.map(|v| v.clamp(60, 150));

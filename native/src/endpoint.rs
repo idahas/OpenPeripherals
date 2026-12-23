@@ -90,6 +90,7 @@ pub fn show_fx(ui: &MainWindow, fx: Option<&EndpointFx>) {
         Some(f) if f.bypass => 1,
         Some(_) => 2,
     });
+    endpoint.set_flat(fx.is_some_and(EndpointFx::is_flat));
     endpoint.set_voicing(fx.and_then(|f| f.pebble_preset).map_or(-1, i32::from));
     let defaults = EndpointFx::default();
     let fx = fx.unwrap_or(&defaults);

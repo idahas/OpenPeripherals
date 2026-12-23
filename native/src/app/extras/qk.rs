@@ -166,6 +166,7 @@ pub(super) struct Settings {
     pub rgb: [u8; 3],
     /// All colours instead of one.
     pub rainbow: bool,
+    pub speed: i32,
     pub status: String,
 }
 impl Default for Settings {
@@ -178,6 +179,7 @@ impl Default for Settings {
             pair: 0,
             rgb: [82, 218, 218],
             rainbow: false,
+            speed: 50,
             status: String::new(),
         }
     }
@@ -212,9 +214,14 @@ pub(super) fn inspect(performance: bool) -> Result<Settings> {
             8 => 3,
             _ => -1,
         };
-        s.level = i32::from(p[6].clamp(1, 4)) * 25;
+        s.level = i32::from(p[6].min(4)) * 25;
+        s.speed = i32::from(p[7].min(4)) * 25;
         s.rgb.copy_from_slice(&p[8..11]);
         s.rainbow = p[15] == 1;
+        // Wave can report a black foreground while the firmware generates its own colors.
+        if s.rainbow && s.rgb == [0; 3] {
+            s.rgb = [82, 218, 218];
+        }
         if p[16] != 0 {
             s.mode = 4;
         }
@@ -255,7 +262,48 @@ pub(super) fn inspect(performance: bool) -> Result<Settings> {
     );
     Ok(s)
 }
-pub(super) fn run(op: &str, a: i32, b: i32, c: i32, rgb: [u8; 3]) -> Result<String> {
+pub(super) fn light(
+    mode: i32,
+    level: i32,
+    speed: i32,
+    rainbow: bool,
+    rgb: [u8; 3],
+) -> Result<String> {
+    let h = Board::open()?;
+    let mut p = h.read(&[7, 1], 0)?;
+    p[..5].copy_from_slice(&[7, 0, 0, 0, 14]);
+    p[16] = u8::from(mode == 4);
+    if mode != 4 {
+        p[5] = *[0, 1, 2, 8]
+            .get(mode as usize)
+            .ok_or("Select a lighting effect first.")?;
+        p[6] = step(level);
+        p[7] = step(speed);
+        p[8..11].copy_from_slice(&rgb);
+        if p[14] >= 6 {
+            p[14] = 0;
+        }
+        p[15] = u8::from(rainbow && mode != 0);
+    }
+    h.send(&p)?;
+    // A write acknowledgement may arrive before the new lighting state.
+    for wait in [55, 110, 200] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if let Ok(q) = h.read(&[7, 1], 0) {
+            if q[16] == p[16]
+                && (mode == 4
+                    || (q[5..8] == p[5..8] && q[15] == p[15] && (rainbow || q[8..11] == p[8..11])))
+            {
+                return Ok("Confirmed by the keyboard.".into());
+            }
+        }
+    }
+    Err(VERIFY)
+}
+fn step(percent: i32) -> u8 {
+    ((percent.clamp(0, 100) + 12) / 25) as u8
+}
+pub(super) fn run(op: &str, a: i32, b: i32, c: i32) -> Result<String> {
     let h = Board::open()?;
     match op {
         "keys" => {
@@ -279,22 +327,6 @@ pub(super) fn run(op: &str, a: i32, b: i32, c: i32, rgb: [u8; 3]) -> Result<Stri
             }
         }
         "pair" => h.apply_pair(a)?,
-        "light" | "off" => {
-            let mut p = h.read(&[7, 1], 0)?;
-            p[..5].copy_from_slice(&[7, 0, 0, 0, 14]);
-            p[16] = u8::from(op == "off");
-            if op == "light" {
-                p[5] = *[0, 1, 2, 8].get(a as usize).ok_or(UNKNOWN)?;
-                p[6] = ((b.clamp(1, 100) + 12) / 25).max(1) as u8;
-                p[8..11].copy_from_slice(&rgb);
-                p[15] = u8::from(c == 1);
-            }
-            h.send(&p)?;
-            let q = h.read(&[7, 1], 0)?;
-            if q[16] != p[16] || (op == "light" && (q[5..7] != p[5..7] || q[8..11] != p[8..11] || q[15] != p[15])) {
-                return Err(VERIFY);
-            }
-        }
         _ => return Err(UNKNOWN),
     }
     Ok("Confirmed by the keyboard.".into())
@@ -302,6 +334,10 @@ pub(super) fn run(op: &str, a: i32, b: i32, c: i32, rgb: [u8; 3]) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lighting_steps_cover_the_entire_range() {
+        assert_eq!([0, 25, 50, 75, 100].map(step), [0, 1, 2, 3, 4]);
+    }
     #[test]
     fn only_wasd() {
         let p = trigger(true, 30, 3).unwrap();
