@@ -88,6 +88,12 @@ fn wanted(s: &openperipherals::model::Settings, id: &str) -> bool {
         || s.mice.get(id).is_some_and(|m| !m.silent.is_empty())
 }
 
+/// Whether the keys on the headset can be reached. One that was just switched on still counts as
+/// away here: only after this it gets its place back from the default output.
+fn has_keys(key: &str, away: Option<&str>, online: bool) -> bool {
+    online && away.unwrap_or(key) == HEADSET
+}
+
 fn run_action(action: u8) -> Result<String, String> {
     match action {
         1 | 2 => {}
@@ -570,7 +576,7 @@ impl State {
             .filter(|d| d.kind == "Mouse" && d.name.to_ascii_uppercase().contains("G502"))
             .map(|d| d.id.clone())
             .collect();
-        let headset = self.key == HEADSET && self.status.online;
+        let headset = has_keys(&self.key, self.away.as_deref(), self.status.online);
         Gear::get(&self.ui).set_g733(headset);
         if headset {
             ids.push(HEADSET.into());
@@ -998,6 +1004,15 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_headset_has_its_keys_as_soon_as_it_is_switched_on() {
+        assert!(has_keys(HEADSET, None, true));
+        // Switched on, but not yet back in its place.
+        assert!(has_keys("none", Some(HEADSET), true));
+        assert!(!has_keys("none", Some(HEADSET), false), "off");
+        assert!(!has_keys(HEADSET, None, false), "found, but not on yet");
+        assert!(!has_keys("none", None, true) && !has_keys("other", None, true) && !has_keys("none", Some("other"), true));
+    }
     #[test]
     fn illustrated_keys_reuse_slots_without_overwriting_other_keys() {
         let mut map = BTreeMap::new();
