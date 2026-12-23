@@ -1,15 +1,15 @@
-# OpenPeripherals for Windows
+# Perimate for Windows
 
 Manage headsets, speakers, microphones, keyboards and supported mice from one Windows app.
 The native interface uses Rust and Slint and runs without G HUB or NGENUITY.
 
-Start `OpenPeripherals.exe`. Closing the window keeps it running next to the clock; quit it from that
+Start `Perimate.exe`. Closing the window keeps it running next to the clock; quit it from that
 icon's menu or from Settings. It starts with Windows, in the background, unless you switch that off
 in Settings.
 
 ## Controls across brands
 
-Open **Pointer** on a mouse or **Typing** on a keyboard. Both are also in **Settings**, including on laptops or receivers that do not identify their individual devices. The app groups HID collections under USB or Bluetooth devices. Windows may expose only the receiver, so power detection depends on the device.
+Open **Aim** and **Wheel** on a mouse or **Typing** on a keyboard. On laptops or receivers that do not identify their individual devices they are in **Settings** instead. The app groups HID collections under USB or Bluetooth devices. Windows may expose only the receiver, so power detection depends on the device.
 
 Pointer speed, scroll amount, key repeat rate and delay are [Windows user preferences](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow) shared by all corresponding devices. Use **Apply** on the individual control, or **Undo** before leaving the panel. Changes persist after exit. Hardware DPI, actuation and onboard profiles stay unchanged. Games reading raw input may ignore Windows pointer speed.
 
@@ -52,7 +52,7 @@ Webcams and controllers need physical testing as well. Run `cargo run --example 
 
 ## Keyboard hardware
 
-On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. Choose **WASD**, **Whole keyboard** or **Choose keys**, which opens a picture of the keyboard. **Apply** gives all of these keys the same trigger settings, including any that differed. Keys with a function of their own, set in Studio, are left alone. Some games forbid SOCD, so the app warns when you switch it on. It switches every SOCD rule off while Counter-Strike 2 runs and on again afterwards. Under **Control → Games** you choose that, or other triggers, for each game. While the page is open the keyboard reports how far each key is pressed: a key of the picture fills with its travel and lights up once Windows notices the press. Rapid Trigger uses the same reset distance in both directions. Use [QwertyKey Studio](https://he.qwertykey.eu/) for finer or per-key changes. Close Studio before using OpenPeripherals.
+On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. Choose **WASD**, **Whole keyboard** or **Choose keys**, which opens a picture of the keyboard. **Apply** gives all of these keys the same trigger settings, including any that differed. Keys with a function of their own, set in Studio, are left alone. Some games forbid SOCD, so the app warns when you switch it on. It switches every SOCD rule off while Counter-Strike 2 runs and on again afterwards. Under **Control → Games** you choose that, or other triggers, for each game. While the page is open the keyboard reports how far each key is pressed: a key of the picture fills with its travel and lights up once Windows notices the press. Rapid Trigger uses the same reset distance in both directions. **Change keys and Fn** writes the key map and the special keys into the keyboard, and reads every change back. Changing the map, special keys, colours of single keys and calibration has not been tried on a real keyboard yet. Close Studio before using Perimate.
 
 **Apply A + D** changes how the keyboard handles simultaneous presses. Last wins favors the most recent press, Neutral cancels both and A wins or D wins gives one key priority. Off removes the pair. Check game rules before enabling SOCD. The app declines changes that would activate unrelated rules or conflict with another pair.
 
@@ -71,7 +71,7 @@ The app sets the lights of the G502 LIGHTSPEED and the Yeti Orb directly over HI
   equalizers are listed with their curves and you pick the one you like. The same list searches every
   headphone in AutoEq by name. There is no measurement yet for the Cloud II Core Wireless, Cloud III S
   Wireless and Cloud Alpha 2 Wireless.
-- **Voice**: live voice changer with noise removal. It works inside your microphone, through Equalizer
+- **Voice**: on the microphone, or on the headset if it is on. Live voice changer with noise removal. It works inside your microphone, through Equalizer
   APO, so games and chat programs hear it without changing anything in them.
 - **Headset**: battery, sidetone, automatic power-off. Only what your headset really has is shown.
 - **Lighting**: colour, effect, brightness and speed (G733 and similar Logitech headsets).
@@ -81,7 +81,7 @@ The app sets the lights of the G502 LIGHTSPEED and the Yeti Orb directly over HI
 - **Sound devices**: choose what you listen with and your microphone, in the window or in the tray
   menu. It is the same choice as in Windows' own sound settings.
 
-Everything is saved at once in `%APPDATA%\OpenPeripherals\settings.json`, separately for each headset,
+Everything is saved at once in `%APPDATA%\Perimate\settings.json`, separately for each headset,
 and sent again when the headset reconnects.
 
 ## Device picker
@@ -100,8 +100,8 @@ but the headset engine has no hardware connection.
 Unsupported mice have illustration previews.
 
 Click an illustrated G733 G-key, supported G502 secondary button or keyboard key to edit
-its shortcut. The keyboard opens an existing slot for that key or suggests a new combination
-in a free slot. Win and Fn are reserved. Click the mic grille to open Voice or its base to
+its shortcut. The keyboard opens the shortcut that key already has or suggests a new combination
+for a free one. Win and Fn are reserved. Click the mic grille to open Tone or its base to
 return to Level. A speaker cone opens presets and its knob returns to Volume.
 
 ### Battery icons
@@ -115,10 +115,10 @@ reading, including an ≈ for estimates. Windows may put the icons in the tray o
 
 ## Shortcuts
 
-Open **Keyboard → Shortcuts** or **Settings → Keyboard shortcuts**. Pick one of six slots,
+Open **Keyboard → Shortcuts** or **Settings → Keyboard shortcuts**. Pick one of the six places,
 choose **Set trigger**, select a combination, then pick an action. For example, assign
-**Ctrl + Alt + M** to **Mute active mic**. A dot marks each active slot. Choose
-**No shortcut** to release the trigger and clear the slot.
+**Ctrl + Alt + M** to **Mute microphone**. A dot marks each one that works. Choose
+**Nothing** to free the keys again. **Anything else…** opens Control, where a key can do more.
 
 Windows reserves each active trigger across all keyboards while the app runs, including
 in the tray. The original combination is unavailable to other apps during that time.
@@ -146,10 +146,10 @@ DPI buttons may override the live settings. A firmware refusal is reported in th
 Choose **Mouse → Buttons** or **Headset → G keys** on a connected G733.
 Choose a button or select **Identify button** and press it, then choose its action.
 The app remembers shortcuts and listens while running in the tray. G733 G1 starts
-with **Mute active mic**. It follows the Windows default recording device, even when
+with **Mute microphone**. It follows the Windows default recording device, even when
 that device is a standalone microphone. This affects every app listening to that input.
-An app using a different microphone can still transmit. Use **Mute G733 mic** to target
-only the headset. Choose **No shortcut** on both G keys to release the headset controls.
+An app using a different microphone can still transmit. Use **Mute headset mic** to target
+only the headset. Choose **Nothing** on both G keys to release the headset controls.
 Mouse shortcuts are additional actions. Original firmware actions still run. Primary
 clicks are excluded. Avoid running two tools that manage the same buttons.
 
@@ -172,7 +172,7 @@ default** changes the selected playback or recording device for all roles, inclu
 The meter uses the Windows peak reading. Microphone activity may only appear while another
 program is using that input. This view does not start recording.
 
-Choose **Equalizer** for speakers or **Voice** for microphones. **Shared** follows the original
+Choose **Equalizer** for speakers or **Tone** for microphones. **Shared** follows the original
 system-wide settings. **Off** bypasses this app's processing on that device. **Custom** saves
 edits for that Windows endpoint. Choose **Voice changer** on a standalone mic for Normal,
 Deep, Chipmunk, Robot, Radio, Megaphone, Echo or Cave. This switches the mic to Custom
@@ -215,7 +215,7 @@ Results depend on speaker placement and the game's mix.
 
 ### Find My Voice
 
-Select **Yeti Orb → Voice → Find My Voice**. Stop monitoring and disable existing effects first
+Select **Yeti Orb → Tone → Find My Voice**. Stop monitoring and disable existing effects first
 for an untreated baseline. Recording starts only when you choose **Start recording**. Stay
 quiet for five seconds and then read the prompt for eight seconds. The app estimates background
 noise, speech level and broad frequency balance. The suggested output gain is software gain,
@@ -235,7 +235,7 @@ you listen with, your microphone and what to add. The Windows x64 build includes
 1.4.2 installer. Choose **Install Equalizer APO** to install offline after Windows asks for permission.
 The app verifies the embedded file against a pinned SHA-256 digest before running it. It reuses existing
 installations. Choose **Not now** to skip setup or reopen it through **Settings → Sound setup**. The voice changer is
-the app's own add-on for Equalizer APO. It is inside `OpenPeripherals.exe` and is put into Equalizer APO's
+the app's own add-on for Equalizer APO. It is inside `Perimate.exe` and is put into Equalizer APO's
 `VSTPlugins` folder.
 
 It then switches Equalizer APO on for the output and the microphone you chose. This is written the way Equalizer APO's
@@ -285,7 +285,7 @@ and simulated removal. This opens a temporary test window without the headset en
 The tests verify the embedded Equalizer APO installer offline. To package a release with its matching
 source and license, run `./package.ps1` from this folder. See [credits](THIRD_PARTY.md).
 
-The program is then `target\release\OpenPeripherals.exe`. Its version, shown in Settings and in the
+The program is then `target\release\Perimate.exe`. Its version, shown in Settings and in the
 file's properties, is the one in `Cargo.toml`: raise it for every release.
 
 For development: `OPENPERIPHERALS_DIR` uses another settings folder (and leaves autostart and Equalizer

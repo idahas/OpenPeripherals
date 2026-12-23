@@ -1,0 +1,188 @@
+// What single keys of the keyboard do, their colours, and a test of them.
+import { Label, Theme, Slide, Pill, Pills, Field, Swatch, Spectrum } from "widgets.slint";
+import { Extras, KeyNow } from "extras.slint";
+
+export struct StudioKey { slot: int, label: string, does: string, x: float, wide: float, row: int, tint: color, marked: bool }
+
+export global Studio {
+    // 0: one thing, 1: more than one, 2: colours, 3: test.
+    in-out property <int> tab;
+    // With Fn held.
+    in-out property <bool> fun;
+    in property <[StudioKey]> keys;
+    in-out property <int> selected;
+    in property <string> selected-name;
+    in property <string> assigned;
+    in property <bool> ready;
+    in property <bool> busy;
+    in property <string> status;
+    in property <[string]> found;
+    // Special keys. 0: tap and hold, 1: two depths, 2: on and off.
+    in-out property <int> kind;
+    in-out property <int> part;
+    in property <string> first;
+    in property <string> second;
+    in-out property <int> time: 20;
+    in-out property <int> near: 10;
+    in-out property <int> far: 28;
+    // Colours
+    in-out property <color> brush: #ff2020;
+    in-out property <bool> erase;
+    in property <int> base;
+    in property <color> from;
+    in property <color> to;
+    in property <bool> unsaved;
+    // Test
+    in property <int> tested;
+    in property <bool> measuring;
+    callback opened();
+    callback changed-view();
+    callback key(int);
+    callback search(string);
+    callback pick(int);
+    callback normal();
+    callback save-special();
+    callback set-base(int);
+    callback set-end(bool);
+    callback clear-keys();
+    callback paint();
+    callback forget-test();
+    callback measure();
+}
+
+component Picture inherits Rectangle {
+    property <length> unit: root.width / 15;
+    // Several actions need more room below.
+    property <length> tall: Studio.tab == 1 ? unit * 0.76 : unit;
+    height: tall * 5;
+    for k[i] in Studio.keys: Rectangle {
+        property <KeyNow> now: Extras.presses[i];
+        property <bool> chosen: Studio.tab < 2 && k.slot != 0 && k.slot == Studio.selected;
+        property <bool> fixed: k.slot == 0 && Studio.tab != 2;
+        x: k.x * root.unit; y: k.row * root.tall; width: k.wide * root.unit - 5px; height: root.tall - 5px;
+        border-radius: 10px;
+        background: chosen || (Studio.tab == 3 && k.marked) ? Theme.led : area.has-hover && !fixed ? Theme.track : Theme.bg;
+        border-width: Studio.tab == 2 ? 3px : k.does != "" ? 2px : 0px;
+        border-color: Studio.tab == 2 ? k.tint : chosen ? Theme.text : Theme.led;
+        opacity: fixed ? 0.4 : 1;
+        transform-scale: Studio.tab == 3 ? 1 - now.depth * 0.1 : 1;
+        accessible-role: button;
+        accessible-label: k.does == "" ? k.label : k.label + ": " + k.does;
+        accessible-action-default => { area.clicked(); }
+        if Studio.tab == 2: Rectangle { x: 6px; y: parent.height - 12px; width: parent.width - 12px; height: 5px; border-radius: 2.5px; background: k.tint; }
+        Label {
+            y: k.does == "" || Studio.tab > 1 ? 0px : -8px; width: 100%; height: 100%; horizontal-alignment: center; font-size: 13px; text: k.label;
+            color: parent.chosen || (Studio.tab == 3 && k.marked) ? Theme.bg : Theme.text;
+        }
+        if k.does != "" && Studio.tab < 2: Label {
+            x: 3px; y: parent.height - 19px; width: parent.width - 6px; height: 14px; horizontal-alignment: center; font-size: 10px; overflow: elide;
+            text: k.does; color: parent.chosen ? Theme.bg : Theme.led;
+        }
+        area := TouchArea { mouse-cursor: pointer; clicked => { if (!parent.fixed) { Studio.key(k.slot); } } }
+    }
+}
+
+component Offers inherits VerticalLayout {
+    spacing: 8px;
+    in property <string> hint;
+    field := Field { hint: root.hint; edited(t) => { Studio.search(t); } accepted => { Studio.pick(0); field.text = ""; Studio.search(""); } }
+    HorizontalLayout {
+        height: 36px; spacing: 2px; alignment: start;
+        for f[i] in Studio.found: Pill { text: f; enabled: !Studio.busy; clicked => { Studio.pick(i); field.text = ""; Studio.search(""); } }
+        if Studio.found.length == 0: Label { text: @tr("Nothing has that name."); color: Theme.muted; }
+    }
+}
+
+component Amount inherits HorizontalLayout {
+    in property <string> title;
+    in property <int> maximum;
+    in property <string> shown;
+    in-out property <int> amount;
+    height: 26px; spacing: 10px; horizontal-stretch: 1;
+    Label { text: root.title; color: Theme.muted; }
+    Slide { horizontal-stretch: 1; label: root.title; minimum: 1; maximum: root.maximum; value: root.amount; changed-to(v) => { root.amount = round(v); } }
+    Label { width: 58px; horizontal-alignment: right; text: root.shown; }
+}
+
+export component StudioPanel inherits VerticalLayout {
+    spacing: 14px;
+    init => { Studio.opened(); }
+    HorizontalLayout {
+        spacing: 4px;
+        for t[i] in [@tr("One action"), @tr("Several actions"), @tr("Colours"), @tr("Test")]: Pill {
+            text: t; strong: Studio.tab == i; enabled: !Studio.measuring;
+            clicked => { Studio.tab = i; Studio.changed-view(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if Studio.tab < 2: Pill { text: @tr("Normal"); on: !Studio.fun; clicked => { Studio.fun = false; Studio.changed-view(); } }
+        if Studio.tab < 2: Pill { text: @tr("With Fn"); on: Studio.fun; clicked => { Studio.fun = true; Studio.changed-view(); } }
+    }
+    Picture { }
+    if Studio.tab < 2: HorizontalLayout {
+        height: 36px; spacing: 6px;
+        Label {
+            horizontal-stretch: 1; overflow: elide; font-weight: 600;
+            text: Studio.selected == 0 ? @tr("Click the key you want to change.") : (Studio.fun ? @tr("Fn + ") : "") + Studio.selected-name + (Studio.assigned == "" ? "  ·  as printed" : "  →  " + Studio.assigned);
+        }
+        if Studio.tab == 1: Pill { text: @tr("Tap or hold"); on: Studio.kind == 0; clicked => { Studio.kind = 0; } }
+        if Studio.tab == 1: Pill { text: @tr("By depth"); on: Studio.kind == 1; clicked => { Studio.kind = 1; } }
+        if Studio.tab == 1: Pill { text: @tr("On / off"); on: Studio.kind == 2; clicked => { Studio.kind = 2; Studio.part = 0; } }
+        if Studio.selected != 0 && Studio.assigned != "": Pill { text: @tr("Back to normal"); enabled: !Studio.busy; clicked => { Studio.normal(); } }
+    }
+    if Studio.tab == 1: HorizontalLayout {
+        height: 36px; spacing: 6px;
+        Pill {
+            text: (Studio.kind == 0 ? @tr("Tap: ") : Studio.kind == 1 ? @tr("A little: ") : @tr("Stays down: ")) + (Studio.first == "" ? "choose" : Studio.first);
+            on: Studio.part == 0; clicked => { Studio.part = 0; }
+        }
+        if Studio.kind != 2: Pill {
+            text: (Studio.kind == 0 ? @tr("Hold: ") : @tr("Deeper: ")) + (Studio.second == "" ? "choose" : Studio.second);
+            on: Studio.part == 1; clicked => { Studio.part = 1; }
+        }
+        if Studio.kind == 0: Amount { y: 5px; title: @tr("Hold after"); maximum: 100; amount <=> Studio.time; shown: Studio.time * 10 + " ms"; }
+        if Studio.kind == 1: Amount { y: 5px; title: @tr("At"); maximum: 32; amount <=> Studio.near; shown: Studio.near / 10 + " mm"; }
+        if Studio.kind == 1: Amount { y: 5px; title: "and"; maximum: 33; amount <=> Studio.far; shown: Studio.far / 10 + " mm"; }
+        if Studio.kind == 2: Rectangle { horizontal-stretch: 1; }
+        Pill { text: @tr("Save"); strong: true; enabled: !Studio.busy && Studio.selected != 0; clicked => { Studio.save-special(); } }
+    }
+    if Studio.tab < 2: Offers { hint: Studio.tab == 0 ? @tr("Search what it should do: Esc, Volume up, Ctrl + C …") : @tr("Search a key for the marked part"); }
+    if Studio.tab == 2: HorizontalLayout {
+        spacing: 16px;
+        Spectrum { width: 250px; height: 104px; value: Studio.brush; picked(c) => { Studio.brush = c; Studio.erase = false; } }
+        VerticalLayout {
+            spacing: 8px; horizontal-stretch: 1;
+            HorizontalLayout {
+                height: 32px; spacing: 6px; alignment: start;
+                for c[i] in [#ff2020, #ff7a00, #ffe000, #20ff40, #35dbe0, #2060ff, #8a3cff, #ff4da6, #ffffff, #000000]: Swatch {
+                    colour: c; name: [@tr("Red"), @tr("Orange"), @tr("Yellow"), @tr("Green"), @tr("Cyan"), @tr("Blue"), @tr("Violet"), @tr("Pink"), @tr("White"), @tr("Dark")][i];
+                    on: Studio.brush == c && !Studio.erase; clicked => { Studio.brush = c; Studio.erase = false; }
+                }
+                Pill { y: -2px; text: @tr("Erase"); on: Studio.erase; clicked => { Studio.erase = !Studio.erase; } }
+            }
+            HorizontalLayout {
+                height: 36px; spacing: 2px; alignment: start;
+                Label { text: @tr("Below"); color: Theme.muted; width: 52px; }
+                for t[i] in [@tr("One colour"), @tr("Fade"), @tr("Rainbow"), @tr("Dark")]: Pill { text: t; on: Studio.base == i; clicked => { Studio.set-base(i); } }
+                if Studio.base < 2: Swatch { y: 2px; colour: Studio.from; name: @tr("Give it the chosen colour"); clicked => { Studio.set-end(false); } }
+                if Studio.base == 1: Swatch { y: 2px; colour: Studio.to; name: @tr("Give the right side the chosen colour"); clicked => { Studio.set-end(true); } }
+            }
+            HorizontalLayout {
+                height: 36px; spacing: 6px;
+                Label { horizontal-stretch: 1; text: @tr("Pick a colour, then click keys."); color: Theme.muted; overflow: elide; }
+                Pill { text: @tr("Clear the keys"); clicked => { Studio.clear-keys(); } }
+                Pill { text: @tr("Show on the keyboard"); strong: true; enabled: !Studio.busy; clicked => { Studio.paint(); } }
+            }
+        }
+    }
+    if Studio.tab == 3: HorizontalLayout {
+        height: 36px; spacing: 6px;
+        Label {
+            horizontal-stretch: 1; overflow: elide;
+            text: Studio.tested + (Studio.measuring ? " of 61 keys measured" : " of 60 keys seen" + (Extras.deepest-key == "" ? "  ·  Press every key once" : "  ·  " + Extras.deepest-key + "  " + round(Extras.deepest * 100) / 100 + " mm"));
+        }
+        if !Studio.measuring: Pill { text: @tr("Start over"); clicked => { Studio.forget-test(); } }
+        Pill { text: Studio.measuring ? @tr("Stop") : @tr("Calibrate"); strong: true; enabled: Studio.measuring || !Studio.busy; clicked => { Studio.measure(); } }
+    }
+    if Studio.tab == 3: Label { text: @tr("Calibrate when keys react at different depths. Fn does not show in the test, Windows never sees it."); color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    if Studio.status != "" || (Studio.unsaved && Studio.tab == 2): Label { text: Studio.status != "" && !(Studio.unsaved && Studio.tab == 2) ? Studio.status : @tr("Not on the keyboard yet."); color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+}

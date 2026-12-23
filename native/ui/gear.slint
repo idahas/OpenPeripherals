@@ -1,4 +1,4 @@
-import { Theme, Label, Pill, Slide } from "widgets.slint";
+import { Theme, Label, Pill, Slide, Toggle, Icon, Round, Tile } from "widgets.slint";
 
 export global Gear {
     in property <string> mouse-id;
@@ -30,10 +30,38 @@ export global Gear {
     in property <[bool]> active;
     in property <[string]> outputs;
     in-out property <int> editing;
+    // Choosing what the button does, instead of looking at all of them.
+    in-out property <bool> picking;
     changed selected => { last = ""; }
     changed editing => { if (editing != 0) { last = ""; } }
     in-out property <int> seed: -1;
     in-out property <string> modifier;
+    // The user's DPI steps, and the DPI while DPI shift is held.
+    in property <[int]> stages;
+    in property <int> aim;
+    // Zero and below: this mouse has none.
+    in property <int> y;
+    in property <int> lift: -1;
+    in property <bool> memory;
+    in property <bool> backed;
+    in property <string> firmware;
+    // Buttons that no longer do what they do by themselves.
+    in property <[bool]> silent;
+    // The second layer is held right now, and it is the one being set.
+    in property <bool> layered;
+    in property <bool> second;
+    // Two buttons together are being set.
+    in property <bool> together;
+    callback use-stage(int);
+    callback toggle-stage(int);
+    callback set-aim(int);
+    callback set-axes(int, int);
+    callback set-lift(int);
+    callback silence(int, bool);
+    callback view-layer(int);
+    callback open-together();
+    callback store();
+    callback restore();
     callback open-keyboard(string);
     callback save-keys(int,int,int,bool);
     callback apply(int,int);
@@ -45,6 +73,7 @@ export global Gear {
 export component MousePanel inherits Rectangle {
     in property <string> device-id;
     in property <string> model;
+    callback batteries();
     private property <bool> online: device-id == Gear.mouse-id && Gear.name != "";
     private property <int> pending: -1;
     private property <int> target: pending >= 0 && pending < Gear.steps.length ? Gear.steps[pending] : Gear.dpi;
@@ -56,28 +85,61 @@ export component MousePanel inherits Rectangle {
     changed device-id => { pending = -1; pending-rate = 0; }
     VerticalLayout {
         x: 556px; width: 455px; height: self.preferred-height; y: 310px - self.height / 2;
-        spacing: 16px;
+        spacing: 12px;
         Label { text: root.online ? Gear.name : root.model; font-size: 28px; font-weight: 300; wrap: word-wrap; }
-        if !root.online: Label { text: Gear.status == "" ? "Looking for your mouse…" : Gear.status; color: Theme.muted; wrap: word-wrap; }
+        if !root.online: Label { text: Gear.status == "" ? @tr("Looking for your mouse…") : Gear.status; color: Theme.muted; wrap: word-wrap; }
         if root.online: VerticalLayout {
-            spacing: 14px;
-            Label { text: Gear.status != "" ? Gear.status : Gear.battery; color: Gear.status != "" ? Theme.muted : Theme.led; font-size: 17px; }
+            spacing: 11px;
+            HorizontalLayout {
+                alignment: start; spacing: 8px; height: 23px;
+                Label { text: Gear.status != "" ? Gear.status : Gear.battery; color: Gear.status != "" ? Theme.muted : Theme.led; font-size: 17px; }
+                if Gear.status == "" && Gear.battery != "": Rectangle { width: 34px; Round { y: -5px; icon: "battery"; name: @tr("Battery history"); clicked => { root.batteries(); } } }
+            }
             HorizontalLayout {
                 height: 48px;
-                Label { text: "Sensitivity"; color: Theme.muted; }
+                Label { text: @tr("Sensitivity"); color: Theme.muted; }
                 Label { text: root.target + " DPI"; font-size: 32px; font-weight: 300; horizontal-alignment: right; }
             }
             if Gear.steps.length > 1: HorizontalLayout {
                 spacing: 10px;
                 Pill { text: "−"; clicked => { root.pending = max(0, (root.pending < 0 ? Gear.current-index : root.pending) - 1); } }
                 Slide {
-                    label: "Sensitivity step"; minimum: 0; maximum: Gear.steps.length - 1;
+                    label: @tr("Sensitivity step"); minimum: 0; maximum: Gear.steps.length - 1;
                     value: root.pending < 0 ? Gear.current-index : root.pending;
                     changed-to(v) => { root.pending = round(v); }
                 }
                 Pill { text: "+"; clicked => { root.pending = min(Gear.steps.length - 1, (root.pending < 0 ? Gear.current-index : root.pending) + 1); } }
             }
-            Label { text: "Polling rate"; color: Theme.muted; }
+            HorizontalLayout {
+                spacing: 5px; alignment: start;
+                Label { text: @tr("Steps"); color: Theme.muted; }
+                for s in Gear.stages: Pill { text: s; on: Gear.dpi == s; clicked => { root.pending = -1; Gear.use-stage(s); } }
+                Pill {
+                    property <bool> there: Gear.stages.length > 0 && (Gear.stages[0] == root.target || Gear.stages[1] == root.target || Gear.stages[2] == root.target || Gear.stages[3] == root.target || Gear.stages[4] == root.target);
+                    text: (self.there ? "−  " : "+  ") + root.target; accessible-label: (self.there ? @tr("Remove step ") : @tr("Add step ")) + root.target;
+                    clicked => { Gear.toggle-stage(root.target); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                Label { text: @tr("DPI shift, while held"); color: Theme.muted; horizontal-stretch: 1; }
+                Pill { text: "−"; accessible-label: @tr("Slower DPI shift"); clicked => { Gear.set-aim(Gear.aim - (Gear.aim > 1000 ? 100 : 50)); } }
+                Label { width: 74px; text: Gear.aim + " DPI"; horizontal-alignment: center; }
+                Pill { text: "+"; accessible-label: @tr("Faster DPI shift"); clicked => { Gear.set-aim(Gear.aim + (Gear.aim >= 1000 ? 100 : 50)); } }
+            }
+            if Gear.y > 0: HorizontalLayout {
+                spacing: 5px;
+                Label { text: @tr("Up and down"); color: Theme.muted; horizontal-stretch: 1; }
+                Pill { text: "−"; accessible-label: @tr("Slower up and down"); clicked => { Gear.set-axes(Gear.dpi, Gear.y - 100); } }
+                Label { width: 74px; text: Gear.y + " DPI"; horizontal-alignment: center; }
+                Pill { text: "+"; accessible-label: @tr("Faster up and down"); clicked => { Gear.set-axes(Gear.dpi, Gear.y + 100); } }
+            }
+            if Gear.lift >= 0: HorizontalLayout {
+                spacing: 5px;
+                Label { text: @tr("Lift-off height"); color: Theme.muted; horizontal-stretch: 1; }
+                for t[i] in [@tr("Low"), @tr("Medium"), @tr("High")]: Pill { text: t; on: Gear.lift == i; clicked => { Gear.set-lift(i); } }
+            }
+            Label { text: @tr("Polling rate"); color: Theme.muted; }
             HorizontalLayout {
                 spacing: 5px; alignment: start;
                 for hz in Gear.rates: Pill {
@@ -85,19 +147,22 @@ export component MousePanel inherits Rectangle {
                     clicked => { root.pending-rate = hz; }
                 }
             }
-            Label { text: "Live settings can change when an onboard profile loads."; color: Theme.muted; wrap: word-wrap; }
+
             HorizontalLayout {
                 spacing: 8px; alignment: start;
                 Pill {
-                    text: "Apply"; strong: true;
+                    text: @tr("Apply"); strong: true;
                     enabled: root.target != Gear.dpi || (root.pending-rate > 0 && root.pending-rate != Gear.rate);
                     clicked => {
                         Gear.apply(root.target != Gear.dpi ? root.target : 0, root.pending-rate != Gear.rate ? root.pending-rate : 0);
                         root.pending = -1; root.pending-rate = 0;
                     }
                 }
-                if root.pending >= 0 || root.pending-rate > 0: Pill { text: "Cancel"; clicked => { root.pending = -1; root.pending-rate = 0; } }
+                if root.pending >= 0 || root.pending-rate > 0: Pill { text: @tr("Cancel"); clicked => { root.pending = -1; root.pending-rate = 0; } }
+                if Gear.memory: Pill { text: @tr("Save in the mouse"); on: true; clicked => { Gear.store(); } }
+                if Gear.memory && Gear.backed: Pill { text: @tr("Put the old one back"); clicked => { Gear.restore(); } }
             }
+            if Gear.memory: Label { text: @tr("Saved in the mouse, the steps, rate and simple buttons also work without this app and on other PCs."); font-size: 13px; color: Theme.muted; wrap: word-wrap; }
         }
     }
 }
@@ -121,15 +186,15 @@ component KeyPicker inherits VerticalLayout {
         }
     }
     Label {
-        text: root.trigger ? "Choose a trigger · Ctrl or Alt with a key, or a function key" : "Choose the key or combination to send";
+        text: root.trigger ? @tr("Choose a trigger · Ctrl or Alt with a key, or a function key") : @tr("Choose the key or combination to send");
         color: Theme.muted;
     }
     HorizontalLayout {
         spacing: 6px; alignment: start;
-        Pill { text: "Ctrl"; on: root.ctrl; clicked => { root.ctrl = !root.ctrl; } }
-        Pill { text: "Alt"; on: root.alt; clicked => { root.alt = !root.alt; } }
-        Pill { text: "Shift"; on: root.shift; clicked => { root.shift = !root.shift; } }
-        if !root.trigger: Pill { text: "Win"; on: root.win; clicked => { root.win = !root.win; } }
+        Pill { text: @tr("Ctrl"); on: root.ctrl; clicked => { root.ctrl = !root.ctrl; } }
+        Pill { text: @tr("Alt"); on: root.alt; clicked => { root.alt = !root.alt; } }
+        Pill { text: @tr("Shift"); on: root.shift; clicked => { root.shift = !root.shift; } }
+        if !root.trigger: Pill { text: @tr("Win"); on: root.win; clicked => { root.win = !root.win; } }
     }
     for row in 7: HorizontalLayout {
         spacing: 4px; alignment: start;
@@ -147,86 +212,139 @@ component KeyPicker inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 8px;
-        Label { horizontal-stretch: 1; text: (root.ctrl ? "Ctrl + " : "") + (root.alt ? "Alt + " : "") + (root.shift ? "Shift + " : "") + (root.win ? "Win + " : "") + (root.index < 0 ? "…" : Gear.labels[root.index]); }
-        Pill { text: "Cancel"; clicked => { Gear.editing = 0; } }
+        Label { horizontal-stretch: 1; text: (root.ctrl ? @tr("Ctrl + ") : "") + (root.alt ? @tr("Alt + ") : "") + (root.shift ? @tr("Shift + ") : "") + (root.win ? @tr("Win + ") : "") + (root.index < 0 ? "…" : Gear.labels[root.index]); }
+        Pill { text: @tr("Cancel"); clicked => { Gear.editing = 0; } }
         Pill {
-            text: root.trigger ? "Set trigger" : "Save shortcut"; strong: true; enabled: root.index >= 0;
+            text: root.trigger ? @tr("Set trigger") : @tr("Save shortcut"); strong: true; enabled: root.index >= 0;
             clicked => { Gear.save-keys(Gear.selected, root.index, (root.ctrl ? 2 : 0) + (root.alt ? 1 : 0) + (root.shift ? 4 : 0) + (root.win ? 8 : 0), root.trigger); }
         }
     }
 }
 
+
+// A button, and what it does.
+component MapCard inherits Rectangle {
+    in property <string> name;
+    in property <string> does;
+    in property <string> icon;
+    in property <bool> used;
+    in property <bool> down;
+    in property <bool> trouble;
+    callback clicked();
+    height: 56px; border-radius: 20px;
+    background: card-area.has-hover ? Theme.track : Theme.panel;
+    border-width: down ? 2px : 0px; border-color: Theme.led;
+    animate background { duration: Theme.fast; }
+    accessible-role: button; accessible-label: does == "" ? name : name + ", " + does;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: 10px; width: 36px; height: 36px; border-radius: 18px;
+        background: root.used ? Theme.led : Theme.bg;
+        Icon { width: 20px; height: 20px; stroke-width: 1.6px; kind: root.icon; color: root.used ? Theme.bg : Theme.muted; }
+    }
+    Label { x: 58px; y: root.does == "" ? 0px : 9px; width: parent.width - 72px; height: root.does == "" ? parent.height : 18px; font-size: root.does == "" ? 15px : 13px; color: Theme.muted; overflow: elide; text: root.name; }
+    if root.does != "": Label { x: 58px; y: 27px; width: parent.width - 72px; height: 21px; font-weight: root.used ? 600 : 400; color: root.trouble ? Theme.warn : root.used ? Theme.text : Theme.muted; overflow: elide; text: root.does; }
+    card-area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component ButtonControls inherits VerticalLayout {
-    spacing: 12px;
+    spacing: 14px;
+    callback anything();
+    // By number, as they are saved.
+    property <[string]> does: [@tr("Nothing"), @tr("Mute microphone"), @tr("Mute headset mic"), @tr("Discord mute"), @tr("Play / pause"), @tr("Mute sound"), @tr("Volume down"), @tr("Volume up"), @tr("Previous"), @tr("Next"), @tr("Send keys"), @tr("Next profile"), @tr("Sound 1"), @tr("Sound 2"), @tr("Sound 3"), @tr("Stop sounds"), @tr("DPI shift"), @tr("Second layer"), @tr("Next DPI step")];
+    property <[string]> icons: ["plus", "microphone", "headset", "voice", "play", "mute", "quieter", "louder", "back", "skip", "keyboard", "scenes", "sounds", "sounds", "sounds", "stop", "aim", "order", "bolt"];
+    property <[string]> names: [@tr("Wheel"), @tr("Back"), @tr("Forward"), "G6", "G7", "G8", "G9", @tr("Tilt right"), @tr("Tilt left")];
     property <int> action: Gear.actions[Gear.selected];
-    property <[string]> names: ["Wheel", "Back", "Forward", "DPI shift", "G7", "G8", "G9", "Tilt right", "Tilt left"];
-    if Gear.editing != 0: KeyPicker {}
-    if Gear.editing == 0: VerticalLayout {
-        spacing: 12px;
-        if Gear.keyboard: HorizontalLayout {
-            spacing: 6px; alignment: start;
-            Label { text: "Slot"; color: Theme.muted; }
-            for i in 6: Pill {
-                text: (i + 1) + (Gear.active[i+1] ? " •" : "");
-                width: 56px; on: Gear.selected == i+1;
-                clicked => { Gear.selected = i+1; }
-            }
-        }
-        if Gear.keyboard: HorizontalLayout {
-            spacing: 8px;
-            Label {
-                text: Gear.triggers[Gear.selected] == "" ? "Choose a trigger to start" : Gear.triggers[Gear.selected];
-                font-size: 21px; horizontal-stretch: 1;
-            }
-            Pill { text: Gear.triggers[Gear.selected] == "" ? "Set trigger" : "Change trigger"; on: true; clicked => { Gear.editing = 1; } }
-        }
-        if !Gear.keyboard: HorizontalLayout {
-            spacing: 8px; alignment: start;
-            Label { text: Gear.headset ? "G733" : Gear.name; font-size: 18px; overflow: elide; }
-            if Gear.headset: Pill { text: "G1"; on: Gear.selected == 1; clicked => { Gear.selected = 1; } }
-            if Gear.headset && Gear.keys > 1: Pill { text: "G2"; on: Gear.selected == 2; clicked => { Gear.selected = 2; } }
-            Pill { text: Gear.learning ? "Press a button…" : "Identify button"; on: Gear.learning; clicked => { Gear.learn(!Gear.learning); } }
-        }
-        if !Gear.headset && !Gear.keyboard: VerticalLayout {
-            spacing: 4px;
-            for row in 2: HorizontalLayout {
-                alignment: start; spacing: 4px;
-                for col in 5: Rectangle {
-                    property <int> button: row * 5 + col + 3;
-                    width: 118px; height: 36px;
-                    if button <= Gear.keys: Pill {
-                        text: root.names[button - 3]; on: Gear.selected == button;
-                        clicked => { Gear.selected = button; }
-                    }
-                }
-            }
-        }
-        Label { text: "On press"; color: Theme.muted; }
-        for row in 4: HorizontalLayout {
-            alignment: start; spacing: 6px;
-            for col in 4: Rectangle {
-                property <int> value: row * 4 + col;
-                width: 152px; height: 36px;
-                if value < 16: Pill {
-                    text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers", "Volume down", "Volume up", "Previous track", "Next track", "Custom keys", "Next scene", "Sound 1", "Sound 2", "Sound 3", "Stop sounds"][parent.value];
-                    width: 152px; strong: root.action == parent.value;
-                    enabled: !Gear.keyboard || Gear.triggers[Gear.selected] != "" || parent.value == 0;
-                    clicked => { if (parent.value == 10) { Gear.learn(false); Gear.editing = 2; } else { Gear.assign(Gear.selected, parent.value); } }
-                }
-            }
-        }
-        if root.action == 10: Label { text: "Sends   " + Gear.outputs[Gear.selected]; color: Theme.led; }
-        if root.action == 1: Label { text: "Windows input · " + Gear.mic; wrap: word-wrap; }
-        if root.action == 3: Label { text: "In Discord desktop, record this shortcut as Toggle Mute. It sends F13."; wrap: word-wrap; }
-        Label {
-            text: Gear.keyboard ? "Active slots reserve their triggers across all keyboards while the app runs. Choose “No shortcut” to clear a slot."
-                : Gear.headset ? "Shortcuts replace the headset’s built-in G-key actions while the app runs. Clear both shortcuts to restore normal operation."
-                : "Shortcuts run alongside original mouse actions. Left and right click stay untouched.";
-            color: Theme.muted; wrap: word-wrap;
+    // The first shortcut of the keyboard that is still free.
+    property <int> free: Gear.triggers[1] == "" ? 1 : Gear.triggers[2] == "" ? 2 : Gear.triggers[3] == "" ? 3 : Gear.triggers[4] == "" ? 4 : Gear.triggers[5] == "" ? 5 : Gear.triggers[6] == "" ? 6 : 0;
+    property <int> shown: Gear.editing != 0 ? 2 : Gear.picking ? 1 : 0;
+    property <[string]> partners: [@tr("wheel up"), @tr("wheel down"), @tr("left click"), @tr("right click")];
+    pure function name(button: int) -> string {
+        return Gear.together && !Gear.keyboard && !Gear.headset ? (button < 5 ? @tr("Wheel click") : root.names[floor((button - 1) / 4)]) + "  +  " + root.partners[mod(button - 1, 4)]
+            : Gear.keyboard ? Gear.triggers[button] : Gear.headset ? "G" + button : root.names[button - 3];
+    }
+    pure function told(action: int, button: int) -> string { return action == 10 ? @tr("Sends   ") + Gear.outputs[button] : action == 0 ? (Gear.keyboard ? @tr("Choose what it does") : !Gear.headset && !Gear.together && Gear.silent[button] ? @tr("Turned off") : "") : root.does[action]; }
+
+    // Only a mouse whose own buttons can be read has more than combinations.
+    property <bool> layers: !Gear.headset && !Gear.keyboard && Gear.keys > 0 && Gear.mouse-id != "";
+    property <bool> pairs: Gear.together && !Gear.headset && !Gear.keyboard;
+
+    if root.shown == 2: KeyPicker { }
+
+    // All of them.
+    if root.shown == 0: HorizontalLayout {
+        height: 36px; spacing: 6px;
+        Label { text: Gear.keyboard ? @tr("Shortcuts") : Gear.headset ? @tr("G keys") : @tr("Buttons"); font-size: 28px; font-weight: 300; horizontal-stretch: 1; }
+        if root.layers: Pill { text: @tr("Normal"); on: !Gear.second && !Gear.together; clicked => { Gear.view-layer(0); } }
+        if root.layers: Pill { text: @tr("Second layer"); on: Gear.second; clicked => { Gear.view-layer(1); } }
+        if root.layers: Pill { text: @tr("Two together"); on: Gear.together; clicked => { Gear.view-layer(2); } }
+        if !Gear.keyboard && (Gear.headset || !Gear.together): Round { y: 1px; icon: "buttons"; name: @tr("Find a button by pressing it"); on: Gear.learning; clicked => { Gear.learn(!Gear.learning); } }
+    }
+    if root.shown == 0 && !Gear.keyboard: Rectangle {
+        property <int> first: Gear.headset || root.pairs ? 1 : 3;
+        property <int> last: root.pairs ? 12 : Gear.keys;
+        property <length> wide: (self.width - 8px) / 2;
+        property <length> tall: root.pairs ? 60px : 64px;
+        height: ceil((last - first + 1) / 2) * tall - 8px;
+        for i in max(0, self.last - first + 1): MapCard {
+            property <int> button: i + parent.first;
+            property <int> what: Gear.actions[button];
+            x: mod(i, 2) * (parent.wide + 8px); y: floor(i / 2) * parent.tall; width: parent.wide;
+            name: root.name(button); does: root.told(what, button); icon: root.icons[what]; used: what != 0;
+            down: !root.pairs && (Gear.headset ? Gear.headset-down[button] : Gear.down[button]);
+            clicked => { Gear.selected = button; Gear.picking = true; }
         }
     }
-    Label {
-        text: Gear.last != "" ? Gear.last : Gear.keyboard ? (Gear.active[Gear.selected] ? "Shortcut active" : root.action != 0 ? "Inactive · Choose another trigger" : "") : Gear.listening ? "Listening for button presses" : "No active listener";
-        color: Theme.led; wrap: word-wrap;
+    if root.shown == 0 && root.pairs: Label { text: @tr("Hold the first and use the second. In games this rests, so that every press counts at once."); color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    if root.shown == 0 && Gear.keyboard: VerticalLayout {
+        for i in 6: VerticalLayout {
+            padding-bottom: Gear.triggers[i + 1] != "" ? 8px : 0px;
+            if Gear.triggers[i + 1] != "": MapCard {
+                property <int> what: Gear.actions[i + 1];
+                name: Gear.triggers[i + 1]; icon: root.icons[what]; used: what != 0;
+                trouble: what != 0 && !Gear.active[i + 1];
+                does: self.trouble ? root.does[what] + "  ·  " + @tr("Another app uses this key") : root.told(what, i + 1);
+                clicked => { Gear.selected = i + 1; Gear.picking = true; }
+            }
+        }
+        if root.free != 0: HorizontalLayout {
+            alignment: start;
+            Pill { text: @tr("New shortcut"); icon: "plus"; strong: true; clicked => { Gear.selected = root.free; Gear.editing = 1; } }
+        }
+        Label { height: 34px; text: @tr("Or click a key in the picture."); color: Theme.muted; font-size: 13px; }
     }
+
+    // One of them.
+    if root.shown == 1: HorizontalLayout {
+        height: 36px; spacing: 10px;
+        Round { y: 1px; icon: "left"; name: @tr("All buttons"); on: true; clicked => { Gear.picking = false; } }
+        Label { text: root.name(Gear.selected); font-size: 28px; font-weight: 300; horizontal-stretch: 1; overflow: elide; }
+        if Gear.keyboard: Pill { text: @tr("Change key"); on: true; clicked => { Gear.editing = 1; } }
+        if !Gear.keyboard && !Gear.headset && !Gear.together: Toggle { y: 3px; text: @tr("Turn off its own action"); on: Gear.silent[Gear.selected]; toggled(v) => { Gear.silence(Gear.selected, v); } }
+    }
+    if root.shown == 1: Rectangle {
+        property <[int]> all: Gear.headset ? [1, 2, 3, 5, 6, 7, 4, 8, 9, 12, 13, 14, 15, 10, 11, 0]
+            : root.pairs ? [6, 7, 5, 8, 9, 4, 1, 2, 3, 12, 13, 14, 15, 18, 11, 10, 0]
+            : Gear.second ? [1, 2, 3, 5, 6, 7, 4, 8, 9, 12, 13, 14, 15, 16, 18, 10, 11, 0]
+            : [1, 2, 3, 5, 6, 7, 4, 8, 9, 12, 13, 14, 15, 16, 18, 17, 10, 11, 0];
+        property <length> wide: (self.width - 16px) / 3;
+        height: ceil((all.length + (root.pairs ? 0 : 1)) / 3) * 54px - 8px;
+        for v[i] in all: Tile {
+            x: mod(i, 3) * (parent.wide + 8px); y: floor(i / 3) * 54px; width: parent.wide;
+            icon: v == 0 ? "none" : root.icons[v]; text: v == 0 && !Gear.keyboard && !Gear.headset && !Gear.together ? @tr("As usual") : root.does[v]; on: root.action == v;
+            clicked => { if (v == 10) { Gear.learn(false); Gear.editing = 2; } else { Gear.assign(Gear.selected, v); } }
+        }
+        if !root.pairs: Tile {
+            x: mod(parent.all.length, 3) * (parent.wide + 8px); y: floor(parent.all.length / 3) * 54px; width: parent.wide;
+            icon: "control"; text: @tr("Anything else…");
+            clicked => { root.anything(); }
+        }
+    }
+    if root.shown == 1: Label {
+        text: root.action == 1 ? @tr("Windows input · ") + Gear.mic : root.action == 3 ? @tr("In Discord desktop, record this shortcut as Toggle Mute. It sends F13.")
+            : root.action == 16 || root.action == 17 ? @tr("It lasts as long as you hold the button.")
+            : Gear.second && !Gear.keyboard && !Gear.headset ? @tr("This is what it does while you hold the button that is set to Second layer.") : "";
+        color: Theme.muted; font-size: 13px; wrap: word-wrap;
+    }
+    if Gear.learning || Gear.last != "": Label { text: Gear.last != "" ? Gear.last : @tr("Press a button…"); color: Theme.led; wrap: word-wrap; }
 }

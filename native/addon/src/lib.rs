@@ -71,10 +71,13 @@ const INTERFACE_VERSION: i32 = 58;
 const NAMES: [&str; 4] = ["Preset", "Pitch", "Level", "Denoise"];
 /// After those the parts of a voice of one's own, and then whether the soundboard is heard.
 const BOARD: usize = NAMES.len() + PARTS.len();
-type Values = [f32; BOARD + 1];
+/// Added later, so they stand at the end.
+const MORE: [&str; 2] = ["Compress", "Deess"];
+const COUNT: usize = BOARD + 1 + MORE.len();
+type Values = [f32; COUNT];
 
 fn name(i: usize) -> &'static str {
-    NAMES.iter().chain(&PARTS).chain(&["Board"]).nth(i).copied().unwrap_or_default()
+    NAMES.iter().chain(&PARTS).chain(&["Board"]).chain(&MORE).nth(i).copied().unwrap_or_default()
 }
 
 /// One microphone channel.
@@ -93,6 +96,8 @@ fn params(values: &Values) -> Params {
         level: number(2, 0., 200.) as u8,
         denoise: number(3, 0., 1.) == 1.,
         parts: std::array::from_fn(|i| number(NAMES.len() + i, 0., 100.) as u8),
+        compress: number(BOARD + 1, 0., 100.) as u8,
+        deess: number(BOARD + 2, 0., 100.) as u8,
     }
 }
 
@@ -253,7 +258,7 @@ extern "C" fn process_double(_: *mut Effect, _: *const *const f64, _: *const *mu
 #[unsafe(no_mangle)]
 pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
     let v = VoiceSettings::default();
-    let mut values = [0.; BOARD + 1];
+    let mut values = [0.; COUNT];
     values[1..4].copy_from_slice(&[v.pitch as f32, v.level as f32, v.denoise as u8 as f32]);
     Box::into_raw(Box::new(Effect {
         magic: MAGIC,
@@ -262,7 +267,7 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
         set_parameter,
         get_parameter,
         programs: 1,
-        parameters: BOARD as i32 + 1,
+        parameters: COUNT as i32,
         // Equalizer APO makes one of these for each channel.
         inputs: 1,
         outputs: 1,
@@ -385,7 +390,7 @@ mod tests {
         let ups = y[9600..].windows(2).filter(|w| w[0] < 0. && w[1] >= 0.).count();
         assert!((440..520).contains(&ups), "{ups} instead of about 480");
         let with = |v: [f32; 4]| {
-            let mut all = [0.; BOARD + 1];
+            let mut all = [0.; COUNT];
             all[..4].copy_from_slice(&v);
             all[4] = 400.;
             params(&all)

@@ -1,0 +1,84 @@
+// What every battery did over the last day or week.
+import { Theme, Label, Icon, Pill, Scroller } from "widgets.slint";
+
+export struct BatteryRow { name: string, icon: string, level: int, here: bool, charging: bool, left: string, line: string, area: string, charged: string }
+// Text: the time. Day: 0 for Monday.
+export struct BatteryMark { x: float, text: string, day: int }
+// Level -1: it was off.
+export struct BatteryPoint { text: string, day: int, level: int, charging: bool }
+
+export global Power {
+    in property <[BatteryRow]> rows;
+    in property <[BatteryMark]> marks;
+    in property <bool> week;
+    callback look(bool);
+    pure callback at(int, float) -> BatteryPoint;
+    out property <[string]> days: [@tr("Mon"), @tr("Tue"), @tr("Wed"), @tr("Thu"), @tr("Fri"), @tr("Sat"), @tr("Sun")];
+}
+
+component Battery inherits Rectangle {
+    in property <int> place;
+    in property <BatteryRow> data;
+    property <length> wide: 600px;
+    height: 128px;
+    border-radius: 20px;
+    background: Theme.bg;
+    accessible-role: text;
+    accessible-label: data.name + ", " + data.level + "%";
+    Icon { x: 16px; y: 9px; width: 20px; height: 20px; kind: data.icon; color: data.here ? Theme.led : Theme.muted; }
+    Label { x: 46px; y: 8px; width: 290px; height: 22px; text: data.name; font-weight: 600; font-size: 15px; overflow: elide; }
+    Label {
+        x: 340px; y: 8px; width: parent.width - 356px; height: 22px; horizontal-alignment: right; font-size: 14px; color: Theme.muted; overflow: elide;
+        text: data.level + "%" + (!data.here ? "  ·  " + @tr("off now") : data.charging ? "  ·  " + @tr("charging") : data.left != "" ? "  ·  " + data.left : "");
+    }
+    plot := Rectangle {
+        x: 16px; y: 40px; width: root.wide; height: 60px;
+        for y in [0, 0.5, 1]: Rectangle { x: 0; y: y * parent.height; width: 100%; height: 1px; background: Theme.track; }
+        for m in Power.marks: Rectangle { x: m.x * parent.width; y: 0; width: 1px; height: 100%; background: Theme.track; }
+        Path { x: 0; y: 0; width: 100%; height: 100%; viewbox-width: 600; viewbox-height: 60; commands: data.area; fill: Theme.led.with-alpha(0.12); stroke-width: 0; }
+        // A path makes room for its own stroke, which would shrink the picture.
+        Path { x: -1px; y: -1px; width: parent.width + 2px; height: parent.height + 2px; viewbox-width: 600; viewbox-height: 60; commands: data.line; stroke: Theme.led; stroke-width: 2px; stroke-line-cap: round; fill: transparent; }
+        // Along the bottom while it was charging.
+        Path { x: -2px; y: -2px; width: parent.width + 4px; height: parent.height + 4px; viewbox-width: 600; viewbox-height: 60; commands: data.charged; stroke: Theme.text; stroke-width: 4px; fill: transparent; }
+        if touch.has-hover: Rectangle {
+            property <BatteryPoint> point: Power.at(root.place, touch.mouse-x / touch.width);
+            x: 0; width: 100%; height: 100%;
+            Rectangle { x: touch.mouse-x; width: 1px; height: 100%; background: Theme.text; }
+            if point.level >= 0: Rectangle { x: touch.mouse-x - 4px; y: (1 - point.level / 100) * parent.height - 4px; width: 9px; height: 9px; border-radius: 5px; background: Theme.led; border-width: 2px; border-color: Theme.bg; }
+            Rectangle {
+                x: clamp(touch.mouse-x - self.width / 2, 0px, parent.width - self.width); y: -31px;
+                width: say.preferred-width + 24px; height: 26px; border-radius: 13px; background: Theme.text;
+                say := Label {
+                    x: 12px; height: 100%; font-size: 13px; color: Theme.bg;
+                    text: (Power.week ? Power.days[point.day] + " " : "") + point.text + "  ·  " + (point.level < 0 ? @tr("off") : point.level + "%" + (point.charging ? "  ·  " + @tr("charging") : ""));
+                }
+            }
+        }
+        touch := TouchArea { }
+    }
+    for t[i] in ["100", "50", "0"]: Label { x: root.wide + 22px; y: 40px + i * 30px - 8px; width: 30px; height: 16px; font-size: 11px; color: Theme.muted; text: t; }
+    for m in Power.marks: Label {
+        x: 16px + m.x * root.wide - 25px; y: 104px; width: 50px; height: 16px; font-size: 11px; color: Theme.muted; horizontal-alignment: center;
+        text: Power.week ? Power.days[m.day] : m.text;
+    }
+}
+
+export component BatteryPanel inherits VerticalLayout {
+    spacing: 12px;
+    init => { Power.look(Power.week); }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Pill { text: @tr("Day"); on: !Power.week; clicked => { Power.look(false); } }
+        Pill { text: @tr("Week"); on: Power.week; clicked => { Power.look(true); } }
+        Rectangle { width: 14px; }
+        // What the bar along the bottom means.
+        Rectangle { width: 22px; Rectangle { height: 4px; background: Theme.text; } }
+        Label { text: @tr("Charging"); font-size: 13px; color: Theme.muted; }
+    }
+    if Power.rows.length == 0: Label { text: @tr("This fills by itself while you use your wireless devices."); color: Theme.muted; }
+    if Power.rows.length > 0: Scroller {
+        height: min(3, Power.rows.length) * 136px;
+        content-height: Power.rows.length * 136px;
+        for d[i] in Power.rows: Battery { x: 0; y: i * 136px; width: parent.width - 12px; place: i; data: d; }
+    }
+}

@@ -16,6 +16,16 @@ fn state(i: u32) -> Option<XINPUT_STATE> {
     let mut s = XINPUT_STATE::default();
     (i < 4 && unsafe { XInputGetState(i, &mut s) } == 0).then_some(s)
 }
+/// Someone presses a button of a controller or moves a stick. A worn stick rests a little beside
+/// the middle.
+pub fn held() -> bool {
+    (0..4).filter_map(state).any(|s| {
+        let g = s.Gamepad;
+        g.wButtons != 0
+            || g.bLeftTrigger.max(g.bRightTrigger) > 40
+            || [g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY].iter().any(|v| v.unsigned_abs() > 10_000)
+    })
+}
 fn axis(x: i16) -> f32 {
     if x < 0 {
         x as f32 / 32768.

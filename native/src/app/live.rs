@@ -77,6 +77,7 @@ impl State {
         let front = self.ui.window().is_visible() && win::in_front();
         let keyboard = self.watch_keys();
         let live = LIVE.load(Ordering::Relaxed);
+        let mut seen: Vec<u8> = vec![];
         if let Some(list) = &self.live.keys {
             let slots = qk::ROWS.iter().flat_map(|r| r.iter()).map(|k| k.0);
             let mut deepest = (0, 0);
@@ -90,6 +91,7 @@ impl State {
                 KeyNow { depth: if depth > 0 { (f32::from(depth) / BOTTOM).min(1.) } else { f32::from(down) }, down }
             }).collect();
             let pressed = now[deepest.0].down && deepest.1 > 0;
+            seen = qk::ROWS.iter().flat_map(|r| r.iter()).zip(&now).filter(|(k, n)| n.down && k.0 != 0).map(|(k, _)| k.0).collect();
             show(list, now.into_iter());
             if extras.get_live() != live {
                 extras.set_live(live);
@@ -101,6 +103,9 @@ impl State {
                 extras.set_deepest_key(if deepest.1 == 0 { "" } else { name }.into());
             }
             extras.set_deepest_down(pressed);
+        }
+        if !seen.is_empty() {
+            self.test_keys(seen.into_iter());
         }
         if let Some([mouse, headset]) = &self.live.buttons {
             let held = |headset: bool, b: u8| self.gear.down.contains(&(headset, b));
@@ -136,7 +141,9 @@ impl State {
 
     /// The game that runs and wants other triggers. One that forbids things goes first.
     fn game_wish(&self) -> Option<(String, u8)> {
-        let runs = |g: &&str| self.desk.facts.apps.contains(*g);
+        // Where SOCD is forbidden it stays off as long as the game runs at all.
+        let front = self.s.control.front_only;
+        let runs = |g: &&str| self.desk.facts.apps.contains(*g) && (!front || games::forbids_socd(g) || self.front() == *g);
         let known = self.s.control.known_games.iter().map(String::as_str);
         games::FORBID.into_iter().chain(known).filter(runs).map(|g| (g.to_string(), self.game_plan(g))).find(|(_, plan)| *plan != 0)
     }

@@ -1,4 +1,4 @@
-import { Theme, Label, Pill, Slide, Toggle } from "widgets.slint";
+import { Theme, Label, Pill, Slide, Toggle, Round } from "widgets.slint";
 
 export global Endpoint {
     in property <bool> flat;
@@ -43,6 +43,40 @@ export global Endpoint {
     callback transfer(string);
 }
 
+export global MicTest {
+    in property <string> id;
+    // 0: nothing, 1: records, 2: plays it back.
+    in property <int> phase;
+    in property <float> part;
+    in property <string> note;
+    in property <bool> good;
+    callback run(string);
+}
+
+// Talk for a few seconds and hear it back, with a word on how it was.
+export component MicCheck inherits VerticalLayout {
+    // Empty: the microphone Windows uses.
+    in property <string> of;
+    property <bool> mine: of == "" || of == MicTest.id;
+    spacing: 10px;
+    HorizontalLayout {
+        height: 36px; spacing: 14px; alignment: start;
+        Pill {
+            text: MicTest.phase == 0 ? @tr("Test microphone") : @tr("Stop"); icon: MicTest.phase == 0 ? "microphone" : ""; on: true;
+            clicked => { MicTest.run(root.of); }
+        }
+        if MicTest.phase == 1: Rectangle {
+            width: 120px;
+            Rectangle { height: 6px; border-radius: 3px; background: Theme.track; }
+            Rectangle { x: 0; height: 6px; width: parent.width * MicTest.part; border-radius: 3px; background: Theme.led; }
+        }
+        if MicTest.phase > 0: Label { text: MicTest.phase == 1 ? @tr("Talk now…") : @tr("This is you"); color: Theme.muted; }
+    }
+    if root.mine && MicTest.note != "" && MicTest.phase != 1: Text {
+        text: MicTest.note; color: MicTest.good ? Theme.text : Theme.warn; font-size: 14px; wrap: word-wrap;
+    }
+}
+
 component Adjustment inherits HorizontalLayout {
     in property <string> name;
     in property <string> field;
@@ -75,32 +109,26 @@ export component AudioPanel inherits Rectangle {
         y: 318px - self.height / 2;
         spacing: 18px;
         Label { text: root.model; font-size: 34px; font-weight: 300; overflow: elide; }
-        if !root.loaded: Label { text: "Connecting…"; color: Theme.muted; }
+        if !root.loaded: Label { text: @tr("Connecting…"); color: Theme.muted; }
         if root.loaded && !root.effects: VerticalLayout {
             spacing: 18px;
             if Endpoint.ready: HorizontalLayout {
-                height: 36px;
-                Label { text: root.mic ? "Input level" : "Volume"; }
-                Label { text: Endpoint.level + "%"; font-size: 22px; horizontal-alignment: right; }
-            }
-            if Endpoint.ready: Slide {
-                label: root.mic ? "Input level" : "Volume";
-                value: Endpoint.level;
-                changed-to(v) => { Endpoint.volume(round(v)); }
-            }
-            if !Endpoint.ready: Label { text: "Windows volume controls unavailable"; color: Theme.warn; }
-            HorizontalLayout {
-                alignment: start; spacing: 20px;
-                if Endpoint.ready: Toggle {
-                    text: "Mute"; on: Endpoint.muted;
-                    toggled(v) => { Endpoint.mute(v); }
+                height: 40px; spacing: 14px;
+                Round {
+                    y: 0; width: 40px; height: 40px; border-radius: 20px;
+                    icon: Endpoint.muted ? "mute" : root.mic ? "microphone" : "volume"; name: Endpoint.muted ? @tr("Unmute") : @tr("Mute");
+                    on: true; warn: Endpoint.muted;
+                    clicked => { Endpoint.mute(!Endpoint.muted); }
                 }
-                if Endpoint.current: Label { text: "Windows default"; color: Theme.muted; }
-                if !Endpoint.current: Pill {
-                    text: "Make Windows default"; on: true;
-                    clicked => { Endpoint.make-default(); }
+                Slide {
+                    y: 7px; horizontal-stretch: 1;
+                    label: root.mic ? @tr("Input level") : @tr("Volume");
+                    value: Endpoint.level;
+                    changed-to(v) => { Endpoint.volume(round(v)); }
                 }
+                Label { width: 62px; text: Endpoint.level + "%"; font-size: 22px; horizontal-alignment: right; }
             }
+            if !Endpoint.ready: Label { text: @tr("Windows volume controls unavailable"); color: Theme.warn; }
             if Endpoint.has-meter: Rectangle {
                 height: 22px;
                 for i in 28: Rectangle {
@@ -110,43 +138,52 @@ export component AudioPanel inherits Rectangle {
                 }
             }
             if Endpoint.has-meter: Label {
-                text: root.mic ? "The meter moves while an app uses this microphone." : "The meter shows audio playing through these speakers.";
-                color: Theme.muted;
+                text: root.mic ? @tr("The meter moves while an app uses this microphone.") : @tr("The meter shows audio playing through these speakers.");
+                color: Theme.muted; font-size: 13px;
             }
+            HorizontalLayout {
+                alignment: start; height: 36px;
+                if Endpoint.current: Label { text: @tr("Windows uses it"); color: Theme.muted; }
+                if !Endpoint.current: Pill {
+                    text: @tr("Make Windows default"); on: true;
+                    clicked => { Endpoint.make-default(); }
+                }
+            }
+            if root.mic: MicCheck { of: root.device-id; }
         }
         if root.loaded && root.effects && root.mic: VerticalLayout {
             spacing: 10px;
             HorizontalLayout {
                 alignment: start; spacing: 6px;
-                for option[i] in ["Shared", "Off", "Custom"]: Pill {
+                for option[i] in [@tr("Shared"), @tr("Off"), @tr("Custom")]: Pill {
                     text: option; on: Endpoint.mode == i;
                     clicked => { Endpoint.edit("mode", i); }
                 }
-                Pill { text: "Find presets"; strong: true; clicked => { Endpoint.presets(); } }
+                Pill { text: @tr("Find presets"); strong: true; clicked => { Endpoint.presets(); } }
             }
             HorizontalLayout {
                 alignment: start; spacing: 10px;
-                Label { text: "Voice changer"; color: Theme.muted; }
-                Pill { text: Endpoint.mode == 2 ? Endpoint.characters[Endpoint.character] + "  ·  Change" : "Choose a voice"; on: true; clicked => { Endpoint.voices(); } }
+                Label { text: @tr("Voice changer"); color: Theme.muted; }
+                Pill { text: Endpoint.mode == 2 ? Endpoint.characters[Endpoint.character] + "  ·  Change" : @tr("Choose a voice"); on: true; clicked => { Endpoint.voices(); } }
             }
             if Endpoint.mode != 2: Label {
-                text: Endpoint.mode == 0 ? "Uses the app’s system-wide settings." : "Bypasses the app’s effects on this device.";
+                text: Endpoint.mode == 0 ? @tr("Uses the app’s system-wide settings.") : @tr("Bypasses the app’s effects on this device.");
                 color: Theme.muted;
             }
             if Endpoint.mode == 2: VerticalLayout {
                 spacing: 4px;
-                Adjustment { name: "Bass"; field: "bass"; value: Endpoint.bass; }
-                Adjustment { name: "Mids"; field: "mids"; value: Endpoint.mids; }
-                Adjustment { name: "Treble"; field: "treble"; value: Endpoint.treble; }
+                Adjustment { name: @tr("Bass"); field: "bass"; value: Endpoint.bass; }
+                Adjustment { name: @tr("Mids"); field: "mids"; value: Endpoint.mids; }
+                Adjustment { name: @tr("Treble"); field: "treble"; value: Endpoint.treble; }
             }
             if Endpoint.mode == 2: VerticalLayout {
                 spacing: 6px;
-                Toggle { text: "Noise reduction"; on: Endpoint.denoise; toggled(v) => { Endpoint.edit("denoise", v ? 1 : 0); } }
-                Adjustment { name: "Pitch"; field: "pitch"; value: Endpoint.pitch; }
+                Toggle { text: @tr("Noise reduction"); on: Endpoint.denoise; toggled(v) => { Endpoint.edit("denoise", v ? 1 : 0); } }
+                Adjustment { name: @tr("Pitch"); field: "pitch"; value: Endpoint.pitch; }
                 if Endpoint.trim > 0: HorizontalLayout {
                     height: 30px; spacing: 12px;
-                    Label { width: 56px; text: "Gain"; }
-                    Slide { label: "Voice gain"; minimum: 60; maximum: 150; value: Endpoint.trim;
+                    Label { width: 56px; text: @tr("Gain"); }
+                    Slide { label: @tr("Voice gain"); minimum: 60; maximum: 150; value: Endpoint.trim;
                         changed-to(v) => { Endpoint.edit("trim", round(v)); }
                     }
                     Label { width: 56px; horizontal-alignment: right; text: Endpoint.trim + "%"; }
@@ -154,16 +191,16 @@ export component AudioPanel inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: start;
-                Pill { text: "Find My Voice"; on: true; clicked => { Endpoint.calibrate("open"); } }
-                Pill { text: "Flat EQ"; on: Endpoint.flat; clicked => { Endpoint.edit("flat", 0); } }
-                if Endpoint.mode == 2: Pill { text: "Reset"; clicked => { Endpoint.edit("reset", 0); } }
+                Pill { text: @tr("Find My Voice"); on: true; clicked => { Endpoint.calibrate("open"); } }
+                Pill { text: @tr("Flat EQ"); on: Endpoint.flat; clicked => { Endpoint.edit("flat", 0); } }
+                if Endpoint.mode == 2: Pill { text: @tr("Reset"); clicked => { Endpoint.edit("reset", 0); } }
             }
             if !Endpoint.installed: VerticalLayout {
                 spacing: 10px;
-                Label { text: "Effects need Equalizer APO on this device."; color: Theme.warn; }
+                Label { text: @tr("Effects need Equalizer APO on this device."); color: Theme.warn; }
                 HorizontalLayout {
                     alignment: start;
-                    Pill { text: "Sound setup"; on: true; clicked => { Endpoint.setup(); } }
+                    Pill { text: @tr("Sound setup"); on: true; clicked => { Endpoint.setup(); } }
                 }
             }
             if Endpoint.error != "": Label { text: Endpoint.error; color: Theme.warn; wrap: word-wrap; }

@@ -13,10 +13,10 @@ const FILE: &str = "openperipherals.txt";
 const LEGACY_FILE: &str = "openheadset.txt";
 /// The voice changer for Equalizer APO. The number goes up whenever the add-on changes, so that a
 /// new version is installed beside one that Windows still has open.
-pub const ADDON: &str = "openperipherals-voice-3.dll";
+pub const ADDON: &str = "openperipherals-voice-4.dll";
 /// Those before it go on working until the user lets the new one be installed. The first of all
 /// knows only the ready voices.
-const BEFORE: &str = "openperipherals-voice-2.dll";
+const BEFORE: [&str; 2] = ["openperipherals-voice-3.dll", "openperipherals-voice-2.dll"];
 const FIRST: &str = "openperipherals-voice-1.dll";
 
 /// How the add-on is to be used for the microphones.
@@ -85,7 +85,7 @@ pub fn install_dir() -> Option<PathBuf> {
 /// The newest add-on that is there.
 pub fn library() -> Option<&'static str> {
     let dir = install_dir()?.join("VSTPlugins");
-    [ADDON, BEFORE, FIRST].into_iter().find(|f| dir.join(f).is_file())
+    [ADDON, BEFORE[0], BEFORE[1], FIRST].into_iter().find(|f| dir.join(f).is_file())
 }
 
 pub fn able(library: &str) -> bool {
@@ -150,18 +150,50 @@ pub fn for_playback(text: &str) -> String {
 /// is named in case the lines before our file chose another one.
 pub fn for_microphones(v: &VoiceSettings, plugin: Plugin) -> String {
     let mut more = String::new();
-    if let Some(c) = v.custom.as_ref().filter(|_| plugin.able) {
-        for (name, amount) in PARTS.iter().zip(c.parts).filter(|(_, a)| *a > 0) {
+    if plugin.able {
+        for (name, amount) in PARTS.iter().zip(v.parts()).filter(|(_, a)| *a > 0) {
             more += &format!(" {name} {amount}");
         }
     }
     if plugin.able && plugin.board {
         more += " Board 1";
     }
+    // Only the newest knows these. The others would refuse the whole line.
+    let t = v.tools;
+    if plugin.file == ADDON {
+        for (name, amount) in [("Compress", t.compress), ("Deess", t.deess)].iter().filter(|(_, a)| *a > 0) {
+            more += &format!(" {name} {amount}");
+        }
+    }
+    let mut tone = String::new();
+    for (kind, gain) in ["LSC Fc 160 Hz", "PK Fc 1200 Hz", "HSC Fc 6000 Hz"].iter().zip(t.tone).filter(|(_, g)| *g != 0) {
+        tone += &format!("Filter: ON {kind} Gain {gain} dB Q 0.7\r\n");
+    }
     let preset = VoicePreset::ALL.iter().position(|p| *p == v.preset).unwrap_or(0);
     format!(
-        "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library {} Preset {preset} Pitch {} Level {} Denoise {}{more}\r\nEndIf:\r\n",
+        "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library {} Preset {preset} Pitch {} Level {} Denoise {}{more}\r\n{tone}EndIf:\r\n",
         plugin.file, v.pitch, v.level, v.denoise as u8
+    )
+}
+
+/// Lets headphones sound more like speakers in front of you: each ear hears a little of the other
+/// side, later and duller, and two early echoes of a room. `amount` in percent.
+pub fn room(amount: u8) -> String {
+    let a = f32::from(amount.min(100)) / 100.;
+    if a == 0. {
+        return String::new();
+    }
+    let (cross, near, far) = (0.45 * a, 0.16 * a, 0.10 * a);
+    // Never louder than before.
+    let own = 1. / (1. + cross + near + far);
+    let [cross, near, far] = [cross, near, far].map(|v| v * own);
+    format!(
+        "Copy: XL=L XR=R YL=L YR=R ZL=L ZR=R\r\n\
+         Channel: XL XR\r\nFilter: ON LPQ Fc 900 Hz Q 0.6\r\nDelay: 0.3 ms\r\n\
+         Channel: YL YR\r\nFilter: ON HPQ Fc 250 Hz Q 0.7\r\nFilter: ON LPQ Fc 5000 Hz Q 0.7\r\nDelay: 11 ms\r\n\
+         Channel: ZL ZR\r\nFilter: ON HPQ Fc 250 Hz Q 0.7\r\nFilter: ON LPQ Fc 3500 Hz Q 0.7\r\nDelay: 19 ms\r\n\
+         Channel: all\r\n\
+         Copy: L={own:.3}*L+{cross:.3}*XR+{near:.3}*YR+{far:.3}*ZL R={own:.3}*R+{cross:.3}*XL+{near:.3}*YL+{far:.3}*ZR\r\n"
     )
 }
 
@@ -439,6 +471,18 @@ mod tests {
     }
 
     #[test]
+    fn the_room_never_gets_too_loud() {
+        assert_eq!(room(0), "");
+        for amount in [1, 50, 100, 255] {
+            let t = room(amount);
+            let last = t.lines().last().unwrap().split("R=").next().unwrap().to_string();
+            let sum: f32 = last.split(['=', '+']).filter_map(|p| p.split('*').next()?.parse::<f32>().ok()).sum();
+            assert!((0.99..1.01).contains(&sum), "{last}: {sum}");
+            assert!(t.contains("Channel: all\r\nCopy: L="), "what follows is for every channel again");
+        }
+    }
+
+    #[test]
     fn the_voice_is_only_for_microphones() {
         let v = VoiceSettings { preset: VoicePreset::ALL[2], pitch: -4, level: 150, denoise: true, ..VoiceSettings::default() };
         assert_eq!(
@@ -447,7 +491,24 @@ mod tests {
         );
         let mine = crate::model::CustomVoice { parts: [0, 40, 0, 0, 0, 9, 0, 0, 0, 0], ..Default::default() };
         let v = VoiceSettings { custom: Some(mine), ..v };
-        assert!(for_microphones(&v, Plugin { file: ADDON, able: true, board: true }).contains("voice-3.dll Preset 2 Pitch -4 Level 150 Denoise 1 Radio 40 Cave 9 Board 1\r\n"));
+        assert!(for_microphones(&v, Plugin { file: ADDON, able: true, board: true }).contains("voice-4.dll Preset 2 Pitch -4 Level 150 Denoise 1 Radio 40 Cave 9 Board 1\r\n"));
+        // The gate for the microphone goes the same way as that of an own voice, the higher one wins.
+        let plugin = Plugin { file: ADDON, able: true, board: false };
+        let gate = |own: Option<u8>, tool: u8, able: bool| {
+            let custom = own.map(|g| crate::model::CustomVoice { parts: [0, 0, 0, 0, 0, 0, 0, 0, g, 0], ..Default::default() });
+            let tools = crate::model::MicTools { gate: tool, ..Default::default() };
+            let text = for_microphones(&VoiceSettings { custom, tools, ..Default::default() }, Plugin { able, ..plugin });
+            text.split(" Gate ").nth(1).map(|t| t.split_whitespace().next().unwrap().to_string())
+        };
+        assert_eq!(gate(None, 0, true), None);
+        assert_eq!(gate(None, 45, true).as_deref(), Some("45"));
+        assert_eq!(gate(Some(60), 45, true).as_deref(), Some("60"));
+        assert_eq!(gate(None, 45, false), None, "an older add-on does not know it");
+        let v = VoiceSettings { tools: crate::model::MicTools { compress: 40, deess: 20, tone: [3, 0, -2], gate: 0 }, custom: None, ..v };
+        let new = for_microphones(&v, Plugin { file: ADDON, able: true, board: false });
+        assert!(new.contains("Denoise 1 Compress 40 Deess 20\r\nFilter: ON LSC Fc 160 Hz Gain 3 dB Q 0.7\r\nFilter: ON HSC Fc 6000 Hz Gain -2 dB Q 0.7\r\nEndIf:"), "{new}");
+        let old = for_microphones(&v, Plugin { file: BEFORE[0], able: true, board: false });
+        assert!(old.contains("Denoise 1\r\nFilter: ON LSC"), "{old}");
         // The old one would not know these.
         assert!(for_microphones(&v, Plugin { file: FIRST, able: false, board: true }).contains("Denoise 1\r\n"));
     }

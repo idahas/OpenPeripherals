@@ -15,6 +15,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+pub(super) mod keymap;
 pub(super) mod qk;
 
 pub(super) const MOUSE: i32 = 1;
@@ -43,10 +44,15 @@ pub(super) enum Job {
     Paint(i32, Option<Light>),
     /// A colour for this moment. True: also look for devices that were missing.
     Pulse(i32, bool, [u8; 3]),
+    /// Off for now, or as it was again. The last one: the keyboard has been dark since before
+    /// the app was started.
+    Dark(i32, bool, bool),
     /// The device has come back and may have forgotten its light.
     Again(i32),
     /// Someone looks at the keys, so say how far each one is pressed. See `WATCH`.
     Look,
+    /// Read or change what the keys do, paint or measure them.
+    Map(keymap::Ask),
     /// Set the triggers for a game, or for none again: how, what to put back first, actuation and
     /// reset of Rapid Trigger, and its keys.
     Game(Option<(String, u8)>, Option<KeysBefore>, (u8, u8), Vec<u8>),
@@ -100,8 +106,8 @@ pub(super) struct Lights {
 impl Lights {
     pub(super) fn send(&self, job: Job) {
         let to = match job {
-            Job::Choose(MOUSE, _) | Job::Paint(MOUSE, _) | Job::Pulse(MOUSE, ..) | Job::Again(MOUSE) => &self.mouse,
-            Job::Choose(..) | Job::Paint(ORB, _) | Job::Pulse(..) | Job::Again(_) => &self.orb,
+            Job::Choose(MOUSE, _) | Job::Paint(MOUSE, _) | Job::Pulse(MOUSE, ..) | Job::Again(MOUSE) | Job::Dark(MOUSE, ..) => &self.mouse,
+            Job::Choose(..) | Job::Paint(ORB, _) | Job::Pulse(..) | Job::Again(_) | Job::Dark(ORB, ..) => &self.orb,
             _ => &self.keyboard,
         };
         let _ = to.send(job);
@@ -132,14 +138,16 @@ struct Holder {
     touched: Option<Instant>,
     fights: u32,
     undo: bool,
+    /// The lights rest for now.
+    dark: bool,
 }
 
 impl Holder {
     fn new(kind: i32) -> Self {
-        Holder { kind, lamp: None, own: None, painted: None, next: Instant::now(), touched: None, fights: 0, undo: false }
+        Holder { kind, lamp: None, own: None, painted: None, next: Instant::now(), touched: None, fights: 0, undo: false, dark: false }
     }
     fn wish(&self) -> Option<Light> {
-        self.painted.or(self.own)
+        self.painted.or(self.own).map(|l| if self.dark { Light::DARK } else { l })
     }
     fn lamp(&mut self) -> Result<&mut Lamp, String> {
         if self.lamp.is_none() {
@@ -163,7 +171,8 @@ impl Holder {
     fn apply(&mut self) -> Result<(), String> {
         self.undo = false;
         match self.wish() {
-            Some(l) => self.show(&l, false),
+            // The device keeps the light it has stored, not that it is dark now.
+            Some(l) => self.show(&l, self.dark),
             None => match self.lamp().and_then(Lamp::release) {
                 Ok(true) => Ok(()),
                 // Without lights of its own it would keep the last colour of the desk.
@@ -173,6 +182,13 @@ impl Holder {
                     Err(e)
                 }
             },
+        }
+    }
+    /// What was there before is still stored in the device, so nothing is written to it.
+    fn rest(&mut self, on: bool) {
+        if std::mem::replace(&mut self.dark, on) != on && let Some(l) = self.wish() {
+            self.undo = false;
+            let _ = self.show(&l, true);
         }
     }
     /// Put the light back when the device was away or another program has changed it.
@@ -210,11 +226,15 @@ fn work(rx: Receiver<Job>, kind: i32) {
     let mut known: [qk::Settings; 2] = Default::default();
     let mut board: Option<(Instant, Job)> = None;
     let mut tries = 0;
+    // The keyboard should be dark, it was the app that made it so, and when to try next.
+    let (mut dark, mut made, mut due) = (false, false, None::<(Instant, u32)>);
     let mut waiting = VecDeque::new();
     let mut live: Option<Listening> = None;
     let mut live_next = Instant::now();
     loop {
-        let quiet = waiting.is_empty() && board.as_ref().is_none_or(|(at, _)| *at > Instant::now());
+        // A new light for it waits as long as it is dark.
+        let next = [board.as_ref().filter(|_| !dark).map(|b| b.0), due.map(|d| d.0)].into_iter().flatten().min();
+        let quiet = waiting.is_empty() && next.is_none_or(|at| at > Instant::now());
         if kind == KEYBOARD && quiet && WATCH.load(Ordering::Relaxed) {
             match rx.try_recv() {
                 Ok(j) => waiting.push_back(j),
@@ -239,7 +259,7 @@ fn work(rx: Receiver<Job>, kind: i32) {
         }
         if waiting.is_empty() {
             let idle = if lamps.iter().any(|l| l.wish().is_some()) { LOOK } else { Duration::from_secs(3600) };
-            let wait = board.as_ref().map_or(idle, |(at, _)| at.saturating_duration_since(Instant::now()));
+            let wait = next.map_or(idle, |at| at.saturating_duration_since(Instant::now()));
             match rx.recv_timeout(wait) {
                 Ok(j) => waiting.push_back(j),
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -247,7 +267,22 @@ fn work(rx: Receiver<Job>, kind: i32) {
             }
         }
         waiting.extend(rx.try_iter());
-        if let Some((_, j)) = board.take_if(|(at, _)| *at <= Instant::now()) {
+        if let Some((_, tried)) = due.take_if(|(at, _)| *at <= Instant::now()) && dark != made {
+            match qk::dark(dark) {
+                Ok(changed) => {
+                    made = dark && changed;
+                    post(move |s| {
+                        if s.s.desk.keyboard_dark != made {
+                            s.s.desk.keyboard_dark = made;
+                            s.dirty();
+                        }
+                    });
+                }
+                Err(_) if tried < TRIES => due = Some((Instant::now() + AGAIN, tried + 1)),
+                Err(_) => {}
+            }
+        }
+        if let Some((_, j)) = board.take_if(|(at, _)| !dark && *at <= Instant::now()) {
             match j {
                 Job::Paint(_, Some(l)) => {
                     tries += 1;
@@ -290,12 +325,17 @@ fn work(rx: Receiver<Job>, kind: i32) {
                 for l in &mut lamps {
                     let beat = Light { color, ..first() };
                     l.painted = Some(beat);
-                    if l.lamp.is_some() || find {
+                    if !l.dark && (l.lamp.is_some() || find) {
                         let _ = l.show(&beat, true);
                     }
                 }
                 PULSING[(kind == ORB) as usize].store(false, Ordering::Relaxed);
             }
+            Job::Dark(KEYBOARD, on, before) => {
+                (dark, made) = (on, made || before);
+                due = Some((Instant::now(), 0));
+            }
+            Job::Dark(_, on, _) => lamps.iter_mut().for_each(|l| l.rest(on)),
             Job::Again(kind) => {
                 if let Some(l) = lamps.iter_mut().find(|l| l.kind == kind && l.wish().is_some()) {
                     l.lamp = None;
@@ -303,6 +343,10 @@ fn work(rx: Receiver<Job>, kind: i32) {
                 }
             }
             Job::Look => {}
+            Job::Map(ask) => {
+                let done = keymap::run(ask, |keys| post(move |s| s.on_measured(keys)));
+                post(move |s| s.on_map(done));
+            }
             Job::Game(wish, mut before, rapid, keys) => {
                 let result = game(wish.as_ref().map(|w| w.1), &mut before, rapid, &keys);
                 post(move |s| s.on_game_keys(wish, before, result));
@@ -388,6 +432,7 @@ fn keyboard(job: Job, known: &mut [qk::Settings; 2]) {
                 if op == "keys" {
                     known[1].rapid.retain(|k| !done.contains(k));
                     known[1].rapid.extend(done.iter().filter(|_| a == 1));
+                    known[1].acts.iter_mut().filter(|k| done.contains(&k.0)).for_each(|k| k.1 = b as u16 * 10);
                 }
                 text
             });
@@ -400,6 +445,7 @@ fn keyboard(job: Job, known: &mut [qk::Settings; 2]) {
         if place == 1 {
             s.watch_keys();
             s.rapid = settings.rapid.clone();
+            s.studio.acts = settings.acts.iter().copied().collect();
             s.show_keys();
         }
         let panel = Extras::get(&s.ui);
@@ -431,6 +477,7 @@ fn pretend(rx: Receiver<Job>) {
                 panel.set_busy(false);
                 panel.set_status("Pretend device.".into());
             }),
+            Job::Map(_) => post(|s| s.on_map(Ok((Default::default(), "Pretend device.")))),
             _ => {}
         }
     }
@@ -460,6 +507,9 @@ impl State {
             if let Some(l) = self.s.lamps.get(key(kind)) {
                 tx.send(Job::Choose(kind, Some(*l)));
             }
+        }
+        if self.s.desk.keyboard_dark {
+            tx.send(Job::Dark(KEYBOARD, false, true));
         }
         let panel = Extras::get(&self.ui);
         panel.on_link(|| win::open("https://he.qwertykey.eu/"));
@@ -551,6 +601,7 @@ impl State {
                 caps.push(crate::KeyCap {
                     slot: slot.into(), label: label.into(), x, wide, row: r as i32,
                     on: self.s.triggers.keys.contains(&slot), rapid: self.rapid.contains(&slot), fixed: slot == 0,
+                    acts: self.studio.acts.get(&slot).map(|a| format!("{:.1}", f32::from(*a) / 100.)).unwrap_or_default().into(),
                 });
                 x += wide;
             }
@@ -578,7 +629,7 @@ impl State {
         let own = if kind == RGB { d.own_rgb.contains(&self.lamp_key(kind)) } else { d.own_lights[(kind == ORB) as usize] };
         let leader = match () {
             _ if d.off => "",
-            _ if d.music_light => "the music",
+            _ if self.light_source().is_some() => self.light_source().map_or("", |s| s.name()),
             _ if d.color.is_some() => "the Desk colour",
             _ => "",
         };
@@ -637,6 +688,8 @@ impl State {
         let color = [tint.red(), tint.green(), tint.blue()];
         if kind == KEYBOARD {
             if panel.get_busy() {return}
+            self.light_up();
+            let panel = Extras::get(&self.ui);
             let speed=panel.get_speed();
             let rainbow=panel.get_rainbow();
             panel.set_status("Saving lighting…".into());
@@ -653,6 +706,8 @@ impl State {
         if !matches!(kind, MOUSE | ORB | RGB) || self.lamp_key(kind).is_empty() {
             return;
         }
+        self.light_up();
+        let panel = Extras::get(&self.ui);
         let light = Light {
             color,
             effect: EFFECTS.get(mode as usize).copied().unwrap_or(Effect::Solid),
@@ -683,6 +738,10 @@ mod tests {
         assert_eq!(h.wish().unwrap().color, [255, 0, 0]);
         h.painted = None;
         assert_eq!(h.wish(), Some(first()));
+        h.dark = true;
+        assert_eq!(h.wish(), Some(Light::DARK));
+        h.own = None;
+        assert_eq!(h.wish(), None, "never touched, so left alone");
     }
     #[test]
     fn rainbow_is_a_colour_of_the_desk() {

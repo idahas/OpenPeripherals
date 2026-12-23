@@ -33,7 +33,7 @@ pub struct Finding {
 }
 
 /// Takes a moment; not for the window's thread.
-pub fn look(equalizer: Option<String>) -> Facts {
+pub fn look(equalizer: Option<String>, routes: &mixer::Routes) -> Facts {
     let mut f = Facts { service: win::audio_runs(), equalizer, ..Facts::default() };
     let Some(s) = sound::read() else { return f };
     let part = |d: &sound::Device| {
@@ -44,7 +44,7 @@ pub fn look(equalizer: Option<String>) -> Facts {
     f.cable = s.listening().is_some_and(|d| d.is_cable());
     f.input = s.speaking().and_then(part);
     f.calls = s.calling().zip(s.speaking()).map(|(c, i)| (c.label(), i.id.clone()));
-    let apps = s.output.as_deref().and_then(|o| mixer::read(o).ok()).unwrap_or_default();
+    let apps = s.output.as_deref().and_then(|o| mixer::read(o, routes).ok()).unwrap_or_default();
     f.quiet = apps.into_iter().filter(|a| a.muted || a.level < 5).map(|a| (a.exe, a.level, a.muted)).collect();
     f
 }
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn looking_works() {
-        let f = look(None);
+        let f = look(None, &Default::default());
         assert!(f.service);
         assert!(!judge(&f).is_empty());
     }

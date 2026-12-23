@@ -1,78 +1,154 @@
-import { Label, Theme, Pill, Slide } from "widgets.slint";
+import { Label, Theme, Pill, Slide, Toggle, Round, Field } from "widgets.slint";
+
+export struct WheelApp { exe: string, name: string }
+
+// Every mouse, in the program that is in front.
+export global Wheel {
+    // The first one stands for everywhere.
+    in property <[WheelApp]> apps;
+    in property <string> chosen;
+    // The program that was in front last, if it has no wheel of its own yet.
+    in property <string> offer;
+    in property <bool> reverse;
+    in property <int> speed: 100;
+    // Milliseconds, 0 for off.
+    in property <int> bounce;
+    in property <int> stopped;
+    callback choose(string);
+    callback add();
+    callback remove();
+    callback set-reverse(bool);
+    callback set-speed(int);
+    callback set-bounce(int);
+}
 
 export global InputPrefs {
     callback read(int) -> int;
     callback apply(int, int, int) -> int;
 }
 
-component Preference inherits Rectangle {
+// A setting of Windows in one line. It is used as soon as the slider rests.
+export component Preference inherits HorizontalLayout {
     in property <int> option;
     in property <string> title;
     in property <int> low;
     in property <int> high;
     property <int> saved: -1;
     property <int> pending;
-    property <int> undo: -1;
-    property <string> note;
-    property <bool> dirty: pending != saved;
+    // How it was when the page was opened.
+    property <int> before: -1;
+    property <int> result;
     function refresh() {
         saved = InputPrefs.read(option);
         pending = saved;
-        note = saved < 0 ? "Unavailable" : "";
-        undo = -1;
     }
-    property <int> result;
-    function commit(value: int) {
-        result = InputPrefs.apply(option,saved,value);
-        if (result >= 0) {
-            undo = saved;
-            saved = result;
-            pending = result;
-            note = "Saved";
-        } else {
-            root.refresh();
-            note = result == -2 ? "Updated elsewhere" : "Check Windows settings";
-        }
+    function commit() {
+        result = InputPrefs.apply(option, saved, pending);
+        if (result >= 0) { saved = result; pending = result; } else { root.refresh(); }
     }
-    init => { root.refresh(); }
-    changed option => { root.refresh(); }
-    height: 128px; border-radius: 22px; background: Theme.panel;
+    init => { root.refresh(); before = saved; }
+    changed option => { root.refresh(); before = saved; }
+    height: 34px; spacing: 10px;
+    Timer { interval: 300ms; running: root.saved >= 0 && root.pending != root.saved; triggered => { root.commit(); } }
+    Label { width: 132px; text: root.title; overflow: elide; }
+    if root.saved >= 0: Slide {
+        horizontal-stretch: 1; y: 4px;
+        label: root.title; minimum: root.low; maximum: root.high; value: root.pending; step: 1;
+        changed-to(v) => { root.pending = round(v); }
+    }
+    Label {
+        width: 66px; horizontal-alignment: right; color: Theme.led; font-weight: 600;
+        text: root.saved < 0 ? "—" : root.option == 3 ? ((root.pending + 1) * 250) + " ms" : root.option == 1 && root.pending == 101 ? @tr("One page") : root.pending;
+    }
+    Round { icon: "undo"; name: @tr("Undo"); enabled: root.saved >= 0 && root.pending != root.before; clicked => { root.pending = root.before; } }
+}
+
+// Windows moves the pointer further when the hand is quicker.
+export component Acceleration inherits HorizontalLayout {
+    property <int> saved;
+    init => { root.saved = InputPrefs.read(4); }
+    height: 32px; spacing: 10px;
+    Toggle {
+        y: 1px; text: @tr("Pointer acceleration"); on: root.saved == 1;
+        toggled(v) => { InputPrefs.apply(4, root.saved, v ? 1 : 0); root.saved = InputPrefs.read(4); }
+    }
+    Label { text: root.saved == 1 ? @tr("Off is steadier for aiming") : ""; color: Theme.muted; font-size: 13px; horizontal-stretch: 1; horizontal-alignment: right; }
+}
+
+export component Group inherits Rectangle {
+    in property <string> title;
+    border-radius: 24px;
+    background: Theme.panel;
     VerticalLayout {
-        padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 10px;
-        spacing: 4px;
-        HorizontalLayout {
-            Label { text: root.title; font-size: 17px; font-weight: 600; }
-            Label { horizontal-alignment: right; color: Theme.led; font-weight: 600;
-                text: root.saved < 0 ? "—" : root.option == 3 ? "≈ " + ((root.pending + 1) * 250) + " ms"
-                    : root.option == 1 ? (root.pending == 101 ? "One page" : root.pending == 0 ? "Off" : root.pending + (root.pending == 1 ? " line" : " lines"))
-                    : root.pending + " / " + root.high; }
+        padding: 18px; padding-top: 14px; padding-bottom: 14px; spacing: 8px;
+        Label { text: root.title; font-weight: 600; }
+        @children
+    }
+}
+
+export component WheelPanel inherits VerticalLayout {
+    width: 462px;
+    spacing: 10px;
+    Group {
+        title: @tr("Wheel");
+        Rectangle {
+            property <int> all: Wheel.apps.length + (Wheel.offer != "" ? 1 : 0);
+            property <length> wide: (self.width - 16px) / 3;
+            height: ceil(all / 3) * 42px - 6px;
+            for a[i] in Wheel.apps: Pill {
+                x: mod(i, 3) * (parent.wide + 8px); y: floor(i / 3) * 42px; width: parent.wide;
+                text: i == 0 ? @tr("Everywhere") : a.name; on: Wheel.chosen == a.exe;
+                clicked => { Wheel.choose(a.exe); }
+            }
+            if Wheel.offer != "": Pill {
+                x: mod(Wheel.apps.length, 3) * (parent.wide + 8px); y: floor(Wheel.apps.length / 3) * 42px; width: parent.wide;
+                text: Wheel.offer; icon: "plus"; accessible-label: @tr("Add") + " " + Wheel.offer;
+                clicked => { Wheel.add(); }
+            }
         }
-        if root.saved >= 0: Slide {
-            label: root.title; minimum: root.low; maximum: root.high; value: root.pending; step: 1;
-            changed-to(v) => { root.pending = round(v); root.note = ""; }
+        if Wheel.chosen == "": Preference { option: 1; title: @tr("Scroll lines"); high: 101; }
+        HorizontalLayout {
+            height: 36px; spacing: 4px;
+            Label { text: @tr("Speed"); horizontal-stretch: 1; }
+            for v in [50, 100, 150, 200, 300]: Pill { text: v / 100 + "×"; on: Wheel.speed == v; clicked => { Wheel.set-speed(v); } }
         }
         HorizontalLayout {
-            height: 36px; spacing: 6px;
-            if root.saved >= 0: Pill { text: "−"; enabled: root.pending > root.low; clicked => { root.pending = min(root.high, root.pending - 1); root.note = ""; } }
-            if root.saved >= 0: Pill { text: "+"; enabled: root.pending < root.high; clicked => { root.pending += 1; root.note = ""; } }
-            Label { horizontal-stretch: 1; text: root.note; color: Theme.muted; overflow: elide; }
-            if root.option == 1 && root.saved >= 0: Pill { text: "Page"; on: root.pending == 101; clicked => { root.pending = root.pending == 101 ? 3 : 101; root.note = ""; } }
-            if root.dirty || root.saved < 0: Pill { text: root.saved < 0 ? "Retry" : "Cancel"; clicked => { root.refresh(); } }
-            if !root.dirty && root.undo >= 0: Pill { text: "Undo"; clicked => { root.commit(root.undo); root.undo = -1; } }
-            if root.dirty: Pill { text: "Apply"; strong: true; clicked => { root.commit(root.pending); } }
+            height: 34px;
+            Toggle { y: 1px; horizontal-stretch: 1; text: @tr("Turn the other way round"); on: Wheel.reverse; toggled(v) => { Wheel.set-reverse(v); } }
+            if Wheel.chosen != "": Round { icon: "trash"; name: @tr("Same as everywhere again"); quiet: true; clicked => { Wheel.remove(); } }
         }
     }
+    Group {
+        title: @tr("Accidental double clicks");
+        Toggle { text: @tr("Stop a second click that comes too soon"); on: Wheel.bounce > 0; toggled(v) => { Wheel.set-bounce(v ? 40 : 0); } }
+        if Wheel.bounce > 0: HorizontalLayout {
+            height: 34px; spacing: 10px;
+            Label { width: 132px; text: @tr("Sooner than"); overflow: elide; }
+            Slide { y: 4px; horizontal-stretch: 1; label: @tr("Sooner than"); minimum: 10; maximum: 100; step: 5; value: Wheel.bounce; changed-to(v) => { Wheel.set-bounce(round(v)); } }
+            Label { width: 66px; horizontal-alignment: right; color: Theme.led; font-weight: 600; text: Wheel.bounce + " ms"; }
+        }
+        if Wheel.bounce > 0: Label { text: @tr("Stopped so far: ") + Wheel.stopped + ".  " + @tr("Set it lower if real double clicks get lost."); color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+    Label { color: Theme.muted; font-size: 13px; text: @tr("Counts for all mice, in all of Windows."); }
 }
 
 export component InputPanel inherits VerticalLayout {
     in property <bool> typing;
     in property <string> model;
     x: 556px; width: 458px; height: self.preferred-height; y: 324px - self.height / 2;
-    spacing: 15px;
+    spacing: 14px;
     Label { text: root.model; font-size: 28px; font-weight: 300; overflow: elide; }
-    Label { color: Theme.muted; wrap: word-wrap;
-        text: root.typing ? "Windows · Applies to all keyboards when you hold a key."
-            : "Windows · Applies to all mice. Hardware DPI stays the same."; }
-    Preference { option: root.typing ? 2 : 0; title: root.typing ? "Repeat speed" : "Pointer speed"; low: root.typing ? 0 : 1; high: root.typing ? 31 : 20; }
-    Preference { option: root.typing ? 3 : 1; title: root.typing ? "Delay before repeat" : "Scroll per wheel step"; high: root.typing ? 3 : 100; }
+    if root.typing: Group {
+        title: @tr("Holding a key down");
+        Preference { option: 3; title: @tr("Waits"); high: 3; }
+        Preference { option: 2; title: @tr("Then repeats"); high: 31; }
+        Field { hint: @tr("Hold a key here to try it"); }
+    }
+    if !root.typing: Group {
+        title: @tr("Pointer");
+        Preference { option: 0; title: @tr("Pointer speed"); low: 1; high: 20; }
+        Preference { option: 1; title: @tr("Scroll lines"); high: 101; }
+        Acceleration { }
+    }
+    Label { color: Theme.muted; font-size: 13px; text: root.typing ? @tr("Counts for all keyboards, in all of Windows.") : @tr("Counts for all mice, in all of Windows."); }
 }

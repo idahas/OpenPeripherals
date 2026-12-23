@@ -1,10 +1,17 @@
 pub(super) mod keys;
-use super::{State, control::{Source, has_buttons}, post, with};
+use super::{State, control::{Source, has_buttons}, hands::second, post, with};
 /// The first after the keys of one's own.
 const NEXT_SCENE: u8 = 11;
 /// Three places of the soundboard, and silence.
 const SOUNDS: std::ops::RangeInclusive<u8> = 12..=14;
 const STOP_SOUNDS: u8 = 15;
+/// These two last as long as the button is held.
+const AIM: u8 = 16;
+const LAYER: u8 = 17;
+const NEXT_STEP: u8 = 18;
+const LAST: u8 = NEXT_STEP;
+/// Two buttons together, in the settings. They are the same for every mouse.
+pub(super) const TOGETHER: &str = "mouse+";
 use crate::{Gear, mouse};
 use keys::{CUSTOM, Hotkeys, KEYBOARD};
 use openperipherals::model::Chord;
@@ -20,7 +27,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 pub(super) struct Device {
     pub(super) worker: Worker,
     generation: u64,
-    reading: Reading,
+    pub(super) reading: Reading,
     /// When it last answered.
     seen: Option<Instant>,
     status: String,
@@ -44,10 +51,14 @@ pub(super) struct Manager {
     listed: Vec<String>,
     /// The batteries it showed last.
     levels: crate::picker::Levels,
+    drain: openperipherals::drain::Watch,
+    drain_look: Option<std::time::Instant>,
     /// The buttons that are pressed. True: of the headset.
     pub(super) down: std::collections::BTreeSet<(bool, u8)>,
     mapping: String,
     pub(super) hotkeys: Hotkeys,
+    /// Mapped buttons that are held for something that lasts.
+    holding: Vec<(String, u8, &'static str)>,
 }
 
 impl Manager {
@@ -68,6 +79,13 @@ fn mapped(map: Option<&BTreeMap<u8, u8>>, headset: bool, button: u8) -> u8 {
 
 fn enabled(map: Option<&BTreeMap<u8, u8>>, headset: bool) -> bool {
     (1..=if headset { 2 } else { 11 }).any(|b| mapped(map, headset, b) != 0)
+}
+
+fn wanted(s: &openperipherals::model::Settings, id: &str) -> bool {
+    enabled(s.button_maps.get(id), id == HEADSET)
+        || enabled(s.button_maps.get(&second(id)), false)
+        || has_buttons(s, id)
+        || s.mice.get(id).is_some_and(|m| !m.silent.is_empty())
 }
 
 fn run_action(action: u8) -> Result<String, String> {
@@ -135,9 +153,23 @@ impl State {
     /// Only devices with a shortcut are listened to.
     pub(super) fn listen_again(&mut self) {
         for (id, d) in &mut self.gear.devices {
-            d.requested = enabled(self.s.button_maps.get(id), id == HEADSET) || has_buttons(&self.s, id);
+            d.requested = wanted(&self.s, id);
             d.worker.send(Command::Listen(d.requested));
         }
+        self.silence_again();
+    }
+    /// Buttons whose own action is off.
+    fn silence_again(&self) {
+        for (id, d) in self.gear.devices.iter().filter(|(id, _)| *id != HEADSET) {
+            d.worker.send(Command::Silence(self.silent(id)));
+        }
+    }
+    /// The settings of the buttons on this layer.
+    fn map_of(&self, layer: bool) -> String {
+        if self.gear.mapping != KEYBOARD && self.gear.mapping != HEADSET && Gear::get(&self.ui).get_together() {
+            return TOGETHER.into();
+        }
+        if layer && self.gear.mapping != KEYBOARD && self.gear.mapping != HEADSET { second(&self.gear.mapping) } else { self.gear.mapping.clone() }
     }
     /// After other settings were loaded.
     pub(super) fn restart_hotkeys(&mut self) {
@@ -163,6 +195,31 @@ impl State {
         all
     }
 
+    /// How long each battery still lasts, by the id of the device.
+    pub(super) fn battery_left(&self) -> BTreeMap<String, String> {
+        self.battery_levels().into_iter().map(|(id, (level, charging))| {
+            let text = openperipherals::drain::left(self.s.drain.get(&id), level, charging);
+            (id, text)
+        }).collect()
+    }
+
+    /// Once a minute: learn how fast the batteries go down.
+    pub(super) fn drain_tick(&mut self) {
+        let now = std::time::Instant::now();
+        if engine::demo() || self.gear.drain_look.is_some_and(|t| now - t < std::time::Duration::from_secs(60)) {
+            return;
+        }
+        self.gear.drain_look = Some(now);
+        let mut new = false;
+        for (id, (level, charging)) in self.battery_levels() {
+            new |= self.gear.drain.look(&mut self.s.drain, &id, level, charging, now);
+        }
+        if new {
+            self.dirty();
+            self.refresh_picker();
+        }
+    }
+
     pub(super) fn refresh_batteries(&mut self) {
         self.battery_alerts();
         let levels = self.battery_levels();
@@ -179,6 +236,7 @@ impl State {
         };
         let p = &self.s.prefs;
         let style = p.battery_style.min(2);
+        let color = |kind, level| openperipherals::tray::battery::color(&p.battery_colors, p.battery_by_charge, kind, level);
         let mut devices = vec![];
         if p.headset_icon
             && self.status.online
@@ -194,6 +252,7 @@ impl State {
                 kind: 0,
                 level,
                 style,
+                color: color(0, level),
                 tooltip: format!("{name} · {level}%{charging}"),
             });
         }
@@ -207,6 +266,7 @@ impl State {
                         kind: 1,
                         level,
                         style,
+                        color: color(1, level),
                         tooltip: format!("{} · {}", d.reading.name, d.reading.battery),
                     });
                 }
@@ -215,7 +275,7 @@ impl State {
         for (d, level) in &self.bluetooth {
             let kind = if d.kind == "Mouse" { 1 } else { 2 };
             if if kind == 1 { p.mouse_icon } else { p.keyboard_icon } {
-                devices.push(Battery { id: d.id.clone(), kind, level: *level, style, tooltip: format!("{} · {level}%", d.name) });
+                devices.push(Battery { id: d.id.clone(), kind, level: *level, style, color: color(kind, *level), tooltip: format!("{} · {level}%", d.name) });
             }
         }
         tray.batteries(devices);
@@ -227,7 +287,7 @@ impl State {
         }
         for slot in 1..=6 {
             let action = mapped(self.s.button_maps.get(KEYBOARD), false, slot);
-            if !(1..=STOP_SOUNDS).contains(&action) {
+            if !(1..=LAST).contains(&action) {
                 continue;
             }
             if let Some(&c) = self.s.hotkeys.get(&slot)
@@ -254,8 +314,28 @@ impl State {
         if self.leaving {
             return;
         }
+        // The second layer, where it says something.
+        let over = second(key);
+        let layer = self.hands.layer && mapped(self.s.button_maps.get(&over), false, b) != 0;
+        let key = if layer { over.as_str() } else { key };
         let action = mapped(self.s.button_maps.get(key), key == HEADSET, b);
         if action == 0 {
+            return;
+        }
+        if action == AIM || action == LAYER {
+            let step = if action == AIM { "aim" } else { "layer" };
+            if key == KEYBOARD {
+                // Windows does not say when such a key is let go.
+                let note = self.switch_held(step);
+                return self.pop(note, false);
+            }
+            self.gear.holding.push((key.trim_end_matches("#2").into(), b, step));
+            return self.hold(step, true);
+        }
+        if action == NEXT_STEP {
+            if let Err(e) = self.next_step(false) {
+                self.say(e);
+            }
             return;
         }
         let custom = self.s.custom_keys.get(key).and_then(|m| m.get(&b)).copied();
@@ -286,7 +366,7 @@ impl State {
                 self.emit_keys(key.to_owned(), c, label, 0);
             }
         } else if action == NEXT_SCENE {
-            self.next_scene();
+            self.next_setup();
         } else if SOUNDS.contains(&action) {
             self.play_clip((action - SOUNDS.start()) as usize);
         } else if action == STOP_SOUNDS {
@@ -295,6 +375,13 @@ impl State {
             let msg = run_action(action).unwrap_or_else(|e| e);
             self.told_mute(&msg);
             self.feedback(key, msg);
+        }
+    }
+
+    /// Two buttons were used together.
+    pub(super) fn combination(&mut self, n: u8) {
+        if !self.setting_keys() {
+            self.fire(TOGETHER, n);
         }
     }
 
@@ -333,18 +420,25 @@ impl State {
         edit: Option<Chord>,
         trigger: bool,
     ) -> Result<(), &'static str> {
-        let key = self.gear.mapping.clone();
+        let device = self.gear.mapping.clone();
+        let key = self.map_of(Gear::get(&self.ui).get_second());
         let keyboard = key == KEYBOARD;
-        if !self.ui.get_mapping_open() || action > STOP_SOUNDS {
+        if !self.ui.get_mapping_open() || action > LAST {
             return Err("Reopen shortcuts.");
         }
-        let min = if keyboard || key == HEADSET { 1 } else { 3 };
+        let together = key == TOGETHER;
+        if together && matches!(action, AIM | LAYER) {
+            return Err("This lasts as long as a button is held. Choose something else.");
+        }
+        let min = if keyboard || together || key == HEADSET { 1 } else { 3 };
         let count = if keyboard {
             6
+        } else if together {
+            openperipherals::clicks::COMBINATIONS
         } else {
             self.gear
                 .devices
-                .get(&key)
+                .get(&device)
                 .map(|d| d.reading.count)
                 .unwrap_or(0)
         };
@@ -387,7 +481,13 @@ impl State {
                 && (trigger || action != 0)
             {
                 if self.s.hotkeys.iter().any(|(slot, v)| *slot != b && *v == c) {
-                    return Err("Another slot uses this combination.");
+                    return Err("Another shortcut uses this combination.");
+                }
+                if self.s.control.panel_key == Some(c) {
+                    return Err("This combination opens the quick panel.");
+                }
+                if self.s.control.shortcuts.iter().any(|s| s.chord == Some(c)) {
+                    return Err("Already a shortcut under Control. Choose another or remove it there.");
                 }
                 if output == Some(c) {
                     return Err("Choose a different output key.");
@@ -441,11 +541,13 @@ impl State {
         match result {
             Ok(()) => {
                 panel.set_editing(0);
+                // A new key still needs something to do. Otherwise all of them are shown again.
+                panel.set_picking(trigger && mapped(self.s.button_maps.get(KEYBOARD), false, b as u8) == 0);
                 panel.set_last(
                     if trigger && !self.gear.hotkeys.active(b as u8) {
-                        "Choose an action to activate this shortcut."
+                        "Now choose what it does."
                     } else {
-                        "Shortcut saved"
+                        ""
                     }
                     .into(),
                 );
@@ -488,7 +590,7 @@ impl State {
             }
             self.gear.generation += 1;
             let generation = self.gear.generation;
-            let requested = enabled(self.s.button_maps.get(&id), id == HEADSET) || has_buttons(&self.s, &id);
+            let requested = wanted(&self.s, &id);
             let name = id.clone();
             let before = self.gear.retired.remove(&id);
             let worker = Worker::start(id.clone(), requested, before, move |event| {
@@ -509,6 +611,7 @@ impl State {
                 },
             );
         }
+        self.silence_again();
     }
 
     #[cfg(debug_assertions)]
@@ -562,7 +665,7 @@ impl State {
                 let woke = std::mem::take(&mut d.asleep);
                 if (before == 0 || woke) && dpi > 0 {
                     self.light_job(super::extras::Job::Again(super::extras::MOUSE));
-                } else if before > 0 && dpi > 0 && before != dpi {
+                } else if before > 0 && dpi > 0 && before != dpi && !self.aiming() {
                     self.pop(format!("{dpi} DPI"), false);
                 }
             }
@@ -579,8 +682,13 @@ impl State {
                 self.say(e);
                 return;
             }
+            Event::Stored(old) => return self.on_stored(&key, old),
             Event::Released(b) => {
                 self.gear.down.remove(&(key == HEADSET, b));
+                if let Some(i) = self.gear.holding.iter().position(|h| h.0 == key && h.1 == b) {
+                    let step = self.gear.holding.remove(i).2;
+                    return self.hold(step, false);
+                }
                 return self.button_released(&key, b);
             }
             Event::Pressed(b) => {
@@ -589,6 +697,9 @@ impl State {
                 let learning = self.gear.mapping == key && panel.get_learning();
                 // Left and right click stay what they are.
                 let own = b <= count && (key == HEADSET || b > 2);
+                if own && !learning && self.control_free() && !self.hands.layer && self.does_itself(&key, b) {
+                    return;
+                }
                 if own && !learning && self.pressed(Source::Button(key.clone(), b)) {
                     return;
                 }
@@ -611,6 +722,7 @@ impl State {
         }
         if self.gear.shown == key {
             mouse::show(&self.ui, &key, &d.reading, &d.status);
+            self.sync_mouse();
         }
         if self.gear.mapping == key {
             self.sync_buttons();
@@ -642,10 +754,11 @@ impl State {
         } else if let Some(device) = self.gear.devices.get(key) {
             panel.set_keys(device.reading.count.into());
             panel.set_listening(device.listening);
-        } else {
+        } else if key != TOGETHER {
             return;
         }
-        let names: Vec<slint::SharedString> = (0..=11)
+        let key = &self.map_of(panel.get_second());
+        let names: Vec<slint::SharedString> = (0..=12)
             .map(|b| {
                 self.s
                     .custom_keys
@@ -657,7 +770,7 @@ impl State {
             })
             .collect();
         panel.set_outputs(ModelRc::from(names.as_slice()));
-        let actions: Vec<i32> = (0..=11)
+        let actions: Vec<i32> = (0..=12)
             .map(|i| mapped(self.s.button_maps.get(key), key == HEADSET, i) as i32)
             .collect();
         panel.set_actions(ModelRc::from(actions.as_slice()));
@@ -678,8 +791,9 @@ impl State {
         let key = &self.gear.mapping;
         let panel = Gear::get(&self.ui);
         panel.set_learning(learn);
+        let wanted = wanted(&self.s, key);
         if let Some(device) = self.gear.devices.get_mut(key) {
-            let on = learn || enabled(self.s.button_maps.get(key), key == HEADSET) || has_buttons(&self.s, key);
+            let on = learn || wanted;
             if device.requested != on {
                 device.requested = on;
                 device.worker.send(Command::Listen(on));
@@ -721,7 +835,9 @@ impl State {
             // The page still shows the other one's equalizer.
             post(State::sync);
         }
-        if !here && ["device", "light", "keys"].contains(&app.get_page().as_str()) {
+        // The voice changer belongs to the microphone. Only a headset has its own.
+        let own = if self.ui.get_selected_id().is_empty() { &["device", "light", "keys", "voice"][..] } else { &["device", "light", "keys"] };
+        if !here && own.contains(&app.get_page().as_str()) {
             app.set_page("eq".into());
         }
         let id = self.ui.get_selected_id();
@@ -729,6 +845,7 @@ impl State {
             self.gear.shown = id.to_string();
             if let Some(d) = self.gear.devices.get(id.as_str()) {
                 mouse::show(&self.ui, &id, &d.reading, &d.status);
+                self.sync_mouse();
             } else {
                 mouse::show(&self.ui, "", &Reading::default(), "");
             }
@@ -736,6 +853,7 @@ impl State {
         if !self.gear.mapping.is_empty() {
             if !self.ui.get_mapping_open()
                 || (self.gear.mapping != KEYBOARD
+                    && self.gear.mapping != TOGETHER
                     && (!self.gear.devices.contains_key(&self.gear.mapping)
                         || (self.gear.mapping != HEADSET && self.gear.mapping != id.as_str())))
             {
@@ -778,14 +896,46 @@ impl State {
                 }
                 s.gear.mapping = key;
                 let panel = Gear::get(&s.ui);
+                panel.set_second(false);
+                panel.set_together(false);
                 panel.set_selected(button);
                 panel.set_headset(headset);
                 panel.set_keyboard(false);
                 panel.set_editing(0);
+                panel.set_picking(false);
                 panel.set_last("".into());
                 panel.set_learning(false);
                 s.sync_buttons();
                 s.ui.invoke_show_buttons(headset);
+            });
+        });
+        panel.on_view_layer(|v| {
+            with(|s| {
+                let panel = Gear::get(&s.ui);
+                panel.set_second(v == 1);
+                panel.set_together(v == 2);
+                if v == 2 {
+                    s.learn(false);
+                }
+                s.sync_buttons();
+            });
+        });
+        // A mouse whose buttons this app cannot read still has combinations.
+        panel.on_open_together(|| {
+            with(|s| {
+                s.learn(false);
+                s.gear.mapping = TOGETHER.into();
+                let panel = Gear::get(&s.ui);
+                panel.set_second(false);
+                panel.set_together(true);
+                panel.set_selected(1);
+                panel.set_headset(false);
+                panel.set_keyboard(false);
+                panel.set_editing(0);
+                panel.set_picking(false);
+                panel.set_last("".into());
+                s.sync_buttons();
+                s.ui.invoke_show_buttons(false);
             });
         });
         panel.on_learn(|learn| {
@@ -802,6 +952,7 @@ impl State {
                 p.set_keyboard(true);
                 p.set_headset(false);
                 p.set_editing(0);
+                p.set_picking(false);
                 p.set_selected(1);
                 p.set_seed(-1);
                 p.set_modifier("".into());
@@ -812,6 +963,7 @@ impl State {
                     let vk = index.map_or(0, |i| choices[i].0);
                     if let Some((slot, existing)) = slot_for(&s.s.hotkeys, vk) {
                         p.set_selected(slot.into());
+                        p.set_picking(existing);
                         if !existing {
                             p.set_seed(index.map_or(-1, |i| i as i32));
                             if index.is_none() {
@@ -821,7 +973,7 @@ impl State {
                         }
                     } else {
                         p.set_last(
-                            "All slots are in use. Clear a slot with No shortcut first.".into(),
+                            "All six are in use. Set one to Nothing first.".into(),
                         );
                     }
                 }

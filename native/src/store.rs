@@ -22,13 +22,28 @@ pub enum Loaded {
     Locked,
 }
 
-/// Where settings live: `%APPDATA%\OpenPeripherals`, or `OPENPERIPHERALS_DIR` if set.
+/// Where settings live: `%APPDATA%\Perimate`, or `OPENPERIPHERALS_DIR` if set.
 pub fn default_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("OPENPERIPHERALS_DIR") {
         return d.into();
     }
     let root = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()));
-    root.join("OpenPeripherals")
+    root.join("Perimate")
+}
+
+/// Everything in a folder and the folders in it, except the settings themselves.
+fn copy_beside(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(from)? {
+        let e = e?;
+        let (path, dest) = (e.path(), to.join(e.file_name()));
+        if e.file_type()?.is_dir() {
+            copy_beside(&path, &dest)?;
+        } else if e.file_name() != "settings.json" && e.file_name() != "requests.txt" && !dest.exists() {
+            fs::copy(path, dest)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn open_default() -> (Store, Settings, Loaded) {
@@ -44,7 +59,15 @@ fn open_upgraded(dir: PathBuf) -> (Store, Settings, Loaded) {
     let migrate = || -> io::Result<()> {
         let dest = dir.join("settings.json");
         if !dest.try_exists()? {
-            let old = dir.with_file_name("OpenHeadset").join("settings.json");
+            // The names before, the last one first. What lies beside the settings comes along,
+            // and the settings last: without them all of this is done again.
+            let before = dir.with_file_name("OpenPeripherals");
+            let mut old = before.join("settings.json");
+            if old.try_exists()? {
+                copy_beside(&before, &dir)?;
+            } else {
+                old = dir.with_file_name("OpenHeadset").join("settings.json");
+            }
             if old.try_exists()? {
                 let bytes = fs::read(old)?;
                 fs::create_dir_all(&dir)?;
@@ -119,7 +142,7 @@ impl Store {
 
     pub fn save(&self, s: &Settings) -> io::Result<()> {
         if self.locked {
-            return Err(io::Error::other("another program was using the file. Quit OpenPeripherals and open it again"));
+            return Err(io::Error::other("another program was using the file. Quit Perimate and open it again"));
         }
         fs::create_dir_all(&self.dir)?;
         write_atomic(&self.path(), &serde_json::to_vec_pretty(s)?)
@@ -137,16 +160,22 @@ impl Store {
         }
         fs::create_dir_all(&dir)?;
         fs::copy(self.path(), today)?;
+        for old in self.daily().iter().skip(DAYS) {
+            fs::remove_file(old)?;
+        }
+        Ok(())
+    }
+
+    /// The daily copies, the newest first.
+    pub fn daily(&self) -> Vec<PathBuf> {
         let ours = |p: &PathBuf| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
             name.len() == 24 && name.starts_with("settings-") && name.ends_with(".json")
         };
-        let mut all: Vec<_> = fs::read_dir(&dir)?.filter_map(|e| Some(e.ok()?.path())).filter(ours).collect();
+        let mut all: Vec<_> = fs::read_dir(self.dir.join("backups")).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(ours).collect();
         all.sort();
-        for old in &all[..all.len().saturating_sub(DAYS)] {
-            fs::remove_file(old)?;
-        }
-        Ok(())
+        all.reverse();
+        all
     }
 
     /// Settings from a backup. What is in use is kept beside it first.
@@ -222,7 +251,7 @@ mod tests {
     fn upgrade_copies_once_and_preserves_original() {
         let root = temp_dir("upgrade");
         let old = root.join("OpenHeadset");
-        let new = root.join("OpenPeripherals");
+        let new = root.join("Perimate");
         fs::create_dir(&old).unwrap();
         let json = r#"{"voice":{"pitch":4}}"#;
         fs::write(old.join("settings.json"), json).unwrap();
@@ -233,6 +262,25 @@ mod tests {
         store.save(&settings).unwrap();
         assert_eq!(open_upgraded(new).1.voice.pitch, 2);
         assert_eq!(fs::read_to_string(old.join("settings.json")).unwrap(), json);
+    }
+
+    #[test]
+    fn the_new_name_brings_everything_along() {
+        let root = temp_dir("renamed");
+        let (older, old, new) = (root.join("OpenHeadset"), root.join("OpenPeripherals"), root.join("Perimate"));
+        fs::create_dir(&older).unwrap();
+        fs::write(older.join("settings.json"), r#"{"voice":{"pitch":1}}"#).unwrap();
+        fs::create_dir_all(old.join("sounds")).unwrap();
+        fs::write(old.join("sounds/horn.bin"), "horn").unwrap();
+        fs::write(old.join("batteries.json"), "{}").unwrap();
+        fs::write(old.join("settings.json"), r#"{"voice":{"pitch":4}}"#).unwrap();
+        // A first start from a script leaves its request there before the settings are read.
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("requests.txt"), "mute").unwrap();
+        assert_eq!(open_upgraded(new.clone()).1.voice.pitch, 4);
+        assert_eq!(fs::read_to_string(new.join("sounds/horn.bin")).unwrap(), "horn");
+        assert!(new.join("batteries.json").exists() && old.join("settings.json").exists() && old.join("sounds/horn.bin").exists());
+        assert_eq!(fs::read_to_string(new.join("requests.txt")).unwrap(), "mute");
     }
 
     #[test]

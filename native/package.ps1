@@ -10,10 +10,10 @@ try {
     if ((Get-FileHash $source).Hash -ne 'bacd5c78be71f3aaab010684ab39f0e5c1bbb45fcd75cbb92c103a145a731dc4') {
         throw 'Unexpected Equalizer APO source archive.'
     }
-    cargo build --release --locked --bin OpenPeripherals
-    if ($LASTEXITCODE -ne 0) { throw 'OpenPeripherals build failed.' }
-    $zip = 'target/release/OpenPeripherals-Windows-x64.zip'
-    Compress-Archive -Path 'target/release/OpenPeripherals.exe', $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -DestinationPath $zip -Force
+    cargo build --release --locked --bin Perimate
+    if ($LASTEXITCODE -ne 0) { throw 'Perimate build failed.' }
+    $zip = 'target/release/Perimate-Windows-x64.zip'
+    Compress-Archive -Path 'target/release/Perimate.exe', $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -DestinationPath $zip -Force
     Get-Item $zip
 } finally {
     Pop-Location

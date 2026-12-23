@@ -180,15 +180,18 @@ struct Unit {
     shown: Option<Light>,
     /// The device gave no answer and is looked for again.
     lost: bool,
+    /// The lights rest for now.
+    dark: bool,
 }
 
 impl Unit {
     fn new(name: String, info: Info, hand: Hand) -> Unit {
         let now = Instant::now();
-        Unit { name, info, hand, own: None, painted: None, begun: false, since: now, next: now, shown: None, lost: false }
+        Unit { name, info, hand, own: None, painted: None, begun: false, since: now, next: now, shown: None, lost: false, dark: false }
     }
     fn wish(&self) -> Option<Light> {
-        self.painted.or(self.own)
+        // What the app never touched stays as it is.
+        self.painted.or(self.own).map(|l| if self.dark { Light::DARK } else { l })
     }
     /// Shows a light of the app, or still has to give it back.
     fn active(&self) -> bool {
@@ -263,6 +266,7 @@ pub struct Rig {
     desk: Option<(Light, Vec<String>)>,
     /// How bright each device shows it, in percent.
     levels: BTreeMap<String, u8>,
+    dark: bool,
 }
 
 /// A device that answers. `home`: the USB device it is a part of.
@@ -383,10 +387,17 @@ impl Rig {
         self.spread();
     }
 
+    /// Every light of the app off, or as it was again.
+    pub fn dark(&mut self, on: bool) {
+        self.dark = on;
+        self.spread();
+    }
+
     fn spread(&mut self) {
         let now = Instant::now();
         for (id, u) in &mut self.units {
             let before = u.wish();
+            u.dark = self.dark;
             u.own = self.own.get(id).copied();
             u.painted = self.desk.as_ref().filter(|(_, not)| !not.contains(id)).map(|d| {
                 let level = self.levels.get(id).copied().unwrap_or(100).min(100) as u16;

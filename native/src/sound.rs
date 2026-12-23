@@ -124,6 +124,11 @@ fn plain(name: String) -> String {
     }
 }
 
+fn unnumbered(maker: &str) -> Option<&str> {
+    let (n, rest) = maker.split_once("- ")?;
+    (!n.is_empty() && !rest.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).then_some(rest)
+}
+
 fn kind(form: u32, input: bool, name: &str, maker: &str) -> Kind {
     let text = format!("{name} {maker}").to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| text.contains(w));
@@ -162,6 +167,13 @@ fn list(all: &IMMDeviceEnumerator, flow: EDataFlow) -> Result<Vec<Device>> {
             let mut d = Device { id, kind: kind(form.unwrap_or(1), input, &name, &maker), name, maker, equalizer: false };
             d.equalizer = apo_device::is_on(d.guid());
             found.push(d);
+        }
+    }
+    // "2- Yeti Orb" is what Windows writes after a device was plugged in elsewhere.
+    let short: Vec<Option<String>> = found.iter().map(|d| unnumbered(&d.maker).map(Into::into)).collect();
+    for (i, s) in short.into_iter().enumerate() {
+        if let Some(s) = s && !found.iter().any(|d| d.name == found[i].name && d.maker == s) {
+            found[i].maker = s;
         }
     }
     Ok(found)
@@ -256,6 +268,12 @@ pub fn use_device(id: &str) -> std::result::Result<(), String> {
 /// A part of one device. The caller holds a `Com`.
 pub(crate) fn activate<T: windows::core::Interface>(id: &str) -> Result<T> {
     unsafe { enumerator()?.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None) }
+}
+
+/// Whether this device is muted.
+pub fn muted(id: &str) -> Option<bool> {
+    let _com = Com::new();
+    Some(Volume::open(id).ok()?.read().ok()?.1)
 }
 
 /// Whether the microphone Windows uses is muted.
@@ -356,6 +374,8 @@ mod tests {
 
     #[test]
     fn names_and_ids() {
+        assert_eq!(unnumbered("2- Yeti Orb"), Some("Yeti Orb"));
+        assert_eq!((unnumbered("USB- Audio"), unnumbered("Yeti Orb"), unnumbered("2- ")), (None, None, None));
         for (windows, shown) in [("3 - LG ULTRAWIDE", "LG ULTRAWIDE"), ("Line - In", "Line - In"), ("2 - ", "2 - ")] {
             assert_eq!(plain(windows.into()), shown);
         }

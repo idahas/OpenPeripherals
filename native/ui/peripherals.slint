@@ -29,12 +29,12 @@ export component MapButton inherits Rectangle {
     animate background { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: hint;
-    accessible-action-default => { if (root.enabled) { Gear.open-buttons(root.headset, root.number); } }
+    accessible-action-default => { if (root.enabled) { Gear.open-buttons(root.headset, root.number); Gear.picking = true; } }
     Label { text: root.caption; horizontal-alignment: center; font-size: 13px; font-weight: 600; color: Theme.bg; }
     area := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { Gear.open-buttons(root.headset, root.number); }
+        clicked => { Gear.open-buttons(root.headset, root.number); Gear.picking = true; }
         changed has-hover => { root.hover(self.has-hover ? root.hint : ""); }
     }
 }
@@ -79,15 +79,15 @@ component Mouse inherits Rectangle {
         background: root.part == 1 || Gear.down[5 - i] ? Theme.led : Theme.rim;
     }
     for item in [
-        { n: 3, x: 146, y: 53, w: 36, h: 74, label: "≡", hint: "Wheel click" },
-        { n: 4, x: 23, y: 226, w: 45, h: 35, label: "‹", hint: "Back" },
-        { n: 5, x: 23, y: 185, w: 45, h: 35, label: "›", hint: "Forward" },
-        { n: 6, x: 15, y: 141, w: 46, h: 38, label: "G6", hint: "DPI shift" },
+        { n: 3, x: 146, y: 53, w: 36, h: 74, label: "≡", hint: @tr("Wheel click") },
+        { n: 4, x: 23, y: 226, w: 45, h: 35, label: "‹", hint: @tr("Back") },
+        { n: 5, x: 23, y: 185, w: 45, h: 35, label: "›", hint: @tr("Forward") },
+        { n: 6, x: 15, y: 141, w: 46, h: 38, label: "G6", hint: @tr("DPI shift") },
         { n: 7, x: 62, y: 103, w: 38, h: 34, label: "G7", hint: "G7" },
         { n: 8, x: 62, y: 65, w: 38, h: 34, label: "G8", hint: "G8" },
         { n: 9, x: 142, y: 174, w: 44, h: 34, label: "G9", hint: "G9" },
-        { n: 11, x: 108, y: 75, w: 34, h: 34, label: "←", hint: "Tilt left" },
-        { n: 10, x: 186, y: 75, w: 34, h: 34, label: "→", hint: "Tilt right" }
+        { n: 11, x: 108, y: 75, w: 34, h: 34, label: "←", hint: @tr("Tilt left") },
+        { n: 10, x: 186, y: 75, w: 34, h: 34, label: "→", hint: @tr("Tilt right") }
     ]: Rectangle {
         x: item.x * 1px; y: item.y * 1px; width: item.w * 1px; height: item.h * 1px;
         if root.interactive && Gear.count >= item.n: MapButton {
@@ -99,7 +99,7 @@ component Mouse inherits Rectangle {
     Bubble { x: 159px; y: 220px; width: 10px; height: 15px; background: Theme.led; }
     if root.interactive: Label {
         y: 399px; width: 360px; horizontal-alignment: center;
-        text: root.hint == "" ? "Click a button to customize it" : root.hint;
+        text: root.hint == "" ? @tr("Click a button to customize it") : root.hint;
         color: root.hint == "" ? Theme.muted : Theme.led;
     }
 }

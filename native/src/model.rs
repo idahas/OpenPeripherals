@@ -140,6 +140,10 @@ pub struct Light {
     pub period_ms: u16,
 }
 
+impl Light {
+    pub const DARK: Light = Light { color: [0; 3], effect: Effect::Off, brightness: 0, period_ms: 4000 };
+}
+
 impl Default for Light {
     fn default() -> Self {
         Light { color: [0xff, 0xb0, 0x2e], effect: Effect::Breathing, brightness: 100, period_ms: 4000 }
@@ -288,6 +292,44 @@ pub struct VoiceSettings {
     pub denoise: bool,
     /// Start the voice changer together with the app.
     pub autostart: bool,
+    pub tools: MicTools,
+}
+
+/// What makes a microphone sound better, with or without another voice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MicTools {
+    /// Evens out loud and quiet, 0 to 100.
+    pub compress: u8,
+    /// Softens a sharp S, 0 to 100.
+    pub deess: u8,
+    /// Low, middle and high, in dB.
+    pub tone: [i8; 3],
+    /// Silence while nobody talks: the higher, the louder one has to be. 0 to 100.
+    pub gate: u8,
+}
+
+/// Where the gate is among the parts of a voice. The add-on knows it by that name.
+const GATE: usize = 8;
+
+impl VoiceSettings {
+    /// What the add-on mixes in. A gate for the microphone works in every voice.
+    pub fn parts(&self) -> Parts {
+        let mut parts = self.custom.as_ref().map(|c| c.parts).unwrap_or_default();
+        parts[GATE] = parts[GATE].max(self.tools.gate);
+        parts
+    }
+}
+
+impl MicTools {
+    /// These need the newest voice add-on, the tone and the gate do not.
+    pub fn dynamic(&self) -> bool {
+        self.compress > 0 || self.deess > 0
+    }
+    pub fn sanitize(&mut self) {
+        (self.compress, self.deess, self.gate) = (self.compress.min(100), self.deess.min(100), self.gate.min(100));
+        self.tone = self.tone.map(|t| t.clamp(-12, 12));
+    }
 }
 
 impl Default for VoiceSettings {
@@ -300,6 +342,7 @@ impl Default for VoiceSettings {
             monitor: false,
             denoise: true,
             autostart: false,
+            tools: MicTools::default(),
         }
     }
 }
@@ -388,6 +431,28 @@ pub struct Rule {
     pub back: bool,
 }
 
+/// When the lights go dark by themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LightRest {
+    /// After so many minutes without a touch. 0: never.
+    pub away: u16,
+    /// While the PC is locked.
+    pub locked: bool,
+    /// Every day between two times, in minutes since midnight.
+    pub night: bool,
+    pub from: u16,
+    pub to: u16,
+    /// The keyboard as well, which stores every change.
+    pub keyboard: bool,
+}
+
+impl Default for LightRest {
+    fn default() -> Self {
+        LightRest { away: 0, locked: false, night: false, from: 23 * 60, to: 7 * 60, keyboard: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Desk {
@@ -422,8 +487,14 @@ pub struct Desk {
     pub speakers: Option<String>,
     pub mute_light: bool,
     pub music_light: bool,
+    /// The colour of what is on the screen, and what a game tells about itself.
+    pub screen_light: bool,
+    pub game_light: bool,
     pub spectrum: bool,
     pub keyboard_light: bool,
+    pub rest: LightRest,
+    /// The keyboard was made dark and still has to be lit again.
+    pub keyboard_dark: bool,
 }
 
 impl Default for Desk {
@@ -449,8 +520,12 @@ impl Default for Desk {
             speakers: None,
             mute_light: false,
             music_light: false,
+            screen_light: false,
+            game_light: false,
             spectrum: true,
             keyboard_light: false,
+            rest: LightRest::default(),
+            keyboard_dark: false,
         }
     }
 }
@@ -492,6 +567,7 @@ impl Desk {
             }
         }
         self.levels.values_mut().for_each(|v| *v = (*v).clamp(5, 100));
+        (self.rest.away, self.rest.from, self.rest.to) = (self.rest.away.min(600), self.rest.from % 1440, self.rest.to % 1440);
         self.scenes.retain(|s| !s.name.trim().is_empty());
         let names: Vec<_> = self.scenes.iter().map(|s| s.name.clone()).collect();
         self.rules.retain(|r| names.contains(&r.scene));
@@ -509,6 +585,10 @@ pub struct Prefs {
     pub accent: Option<[u8; 3]>,
     pub hide_screens: bool,
     pub battery_style: u8,
+    /// Of the headset, the mouse and the keyboard. None: the usual one.
+    pub battery_colors: [Option<[u8; 3]>; 3],
+    /// Green, yellow or red by how full it is, instead of a colour for each device.
+    pub battery_by_charge: bool,
     pub headset_icon: bool,
     pub mouse_icon: bool,
     pub keyboard_icon: bool,
@@ -517,12 +597,14 @@ pub struct Prefs {
     pub tray_tip_shown: bool,
     /// The sheet that installs the helpers has been offered.
     pub setup_shown: bool,
+    /// Two letters, or nothing for English.
+    pub language: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { palette: 0, daylight: false, daylight_auto: false, accent: None, hide_screens: false, battery_style: 0, headset_icon: true, mouse_icon: true, keyboard_icon: true,
-            start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false }
+        Prefs { palette: 0, daylight: false, daylight_auto: false, accent: None, hide_screens: false, battery_style: 0, battery_colors: [None; 3], battery_by_charge: false, headset_icon: true, mouse_icon: true, keyboard_icon: true,
+            start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false, language: String::new() }
     }
 }
 
@@ -562,9 +644,75 @@ pub struct Shortcut {
     pub button: Option<(String, u8)>,
     /// Only while this program is in front. Empty for everywhere.
     pub app: String,
+    /// Only while the button of the second layer is held.
+    pub layer: bool,
     pub tap: Vec<String>,
     pub double: Vec<String>,
     pub hold: Vec<String>,
+}
+
+/// Keys pressed one after the other, as they were recorded.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Macro {
+    pub name: String,
+    /// 0: once, 1: again and again while the button is held, 2: from one press to the next.
+    pub mode: u8,
+    pub strokes: Vec<Stroke>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Stroke {
+    /// Milliseconds since the one before.
+    pub after: u16,
+    pub key: u16,
+    pub up: bool,
+}
+
+/// The keys that do nothing while a game is in front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameMode {
+    pub on: bool,
+    /// Windows key, Alt + Tab, Alt + F4, Menu key, Caps Lock.
+    pub keys: [bool; 5],
+}
+
+impl Default for GameMode {
+    fn default() -> Self {
+        GameMode { on: false, keys: [true, false, false, true, false] }
+    }
+}
+
+/// What the user chose for one mouse.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MouseSetup {
+    /// The DPI steps, in the order they are switched through.
+    pub stages: Vec<u16>,
+    /// While DPI shift is held.
+    pub aim: Option<u16>,
+    /// Buttons that no longer do what they do by themselves.
+    pub silent: std::collections::BTreeSet<u8>,
+    /// What this app wrote into the mouse for its buttons, and what was in there before.
+    pub stored: BTreeMap<u8, String>,
+    pub backup: String,
+}
+
+/// What the wheel does in a program, or everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Turn {
+    pub reverse: bool,
+    /// Percent.
+    pub speed: u16,
+}
+
+impl Default for Turn {
+    fn default() -> Self {
+        Turn { reverse: false, speed: 100 }
+    }
 }
 
 /// A sound device in the user's order.
@@ -575,6 +723,16 @@ pub struct Ranked {
     pub name: String,
     /// Never chosen by itself.
     pub skip: bool,
+}
+
+/// How long one percent of a battery lasted so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrainRate {
+    /// Minutes of use for one percent.
+    pub minutes: f32,
+    /// From how many percent this was learned.
+    pub percent: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -601,6 +759,8 @@ pub struct Control {
     pub remember: bool,
     /// By file name.
     pub levels: BTreeMap<String, AppLevel>,
+    /// Programs with an output of their own, by file name. Windows does the work.
+    pub routes: BTreeMap<String, String>,
     pub groups: [u8; 3],
     pub offer_games: bool,
     /// Seen once, in small letters.
@@ -614,13 +774,21 @@ pub struct Control {
     /// What the keyboard's triggers do while a game runs, by file name. 0: as they are, 1: no SOCD,
     /// 2: no SOCD and no Rapid Trigger, 3: Rapid Trigger without SOCD.
     pub game_keys: BTreeMap<String, u8>,
+    pub macros: Vec<Macro>,
+    pub game_mode: GameMode,
+    /// Rules and keys for a program count only while it is in front, not whenever it runs.
+    pub front_only: bool,
+    /// By file name, and everywhere under no name.
+    pub wheel: BTreeMap<String, Turn>,
+    /// A second click this many milliseconds after the first is not meant. 0: all are.
+    pub bounce: u16,
 }
 
 /// What the first page of Control has until it is changed.
 pub const TILES: [&str; 12] =
     ["mute", "speakers", "play", "next", "equalizer", "voice", "desk", "music-lights", "next-output", "next-input", "next-scene", "stop-sounds"];
 /// Buttons there were once.
-const GONE: [&str; 4] = ["awake", "screenshot", "screens-off", "lock"];
+const GONE: [&str; 8] = ["awake", "screenshot", "screens-off", "lock", "record", "desktop", "clipboard", "pin"];
 
 impl Default for Control {
     fn default() -> Self {
@@ -634,6 +802,7 @@ impl Default for Control {
             inputs: vec![],
             remember: true,
             levels: BTreeMap::new(),
+            routes: BTreeMap::new(),
             groups: [100; 3],
             offer_games: true,
             known_games: vec![],
@@ -642,18 +811,25 @@ impl Default for Control {
             tiles: TILES.map(Into::into).into(),
             paused: false,
             game_keys: BTreeMap::new(),
+            macros: vec![],
+            game_mode: GameMode::default(),
+            front_only: false,
+            wheel: BTreeMap::new(),
+            bounce: 0,
         }
     }
 }
 
 impl Control {
     fn sanitize(&mut self) {
+        self.bounce = self.bounce.min(200);
+        self.wheel.values_mut().for_each(|t| t.speed = t.speed.clamp(25, 400));
         self.groups = self.groups.map(|g| g.min(100));
         for l in self.levels.values_mut() {
             l.level = l.level.map(|v| v.min(100));
             l.group = l.group.filter(|g| *g < 4);
         }
-        for (old, new) in GONE.iter().zip(&TILES[8..]) {
+        for (old, new) in GONE.iter().zip(TILES[8..].iter().cycle()) {
             if let Some(i) = self.tiles.iter().position(|t| t == old) {
                 if self.tiles.iter().any(|t| t == new) {
                     self.tiles.remove(i);
@@ -662,13 +838,20 @@ impl Control {
                 }
             }
         }
+        self.tiles.retain(|t| !t.starts_with("timer "));
         self.tiles.truncate(12);
         self.game_keys.retain(|_, plan| *plan < 4);
         self.shortcuts.truncate(100);
+        self.macros.retain(|m| !m.name.trim().is_empty() && !m.strokes.is_empty());
+        self.macros.truncate(50);
+        for m in &mut self.macros {
+            m.mode = m.mode.min(2);
+            m.strokes.truncate(500);
+        }
         for (i, s) in self.shortcuts.iter_mut().enumerate() {
             s.id = i as u32 + 1;
             for steps in [&mut s.tap, &mut s.double, &mut s.hold] {
-                steps.retain(|x| !x.trim().is_empty());
+                steps.retain(|x| !x.trim().is_empty() && !GONE.contains(&x.trim()) && !x.starts_with("timer "));
                 steps.truncate(12);
             }
         }
@@ -685,6 +868,10 @@ pub struct Settings {
     pub endpoint_fx: BTreeMap<String, EndpointFx>,
     /// The default output has no page of its own any more. What it had went to the equalizer.
     pub one_output: bool,
+    /// The curve each output had last. Outputs a headset's own equalizer plays on are not here.
+    pub curves: BTreeMap<String, EqState>,
+    /// All outputs share one curve.
+    pub same_curve: bool,
     pub prefs: Prefs,
     pub desk: Desk,
     pub control: Control,
@@ -700,6 +887,45 @@ pub struct Settings {
     /// The lights of a mouse and a microphone. No entry leaves them alone.
     pub lamps: BTreeMap<String, Light>,
     pub triggers: Triggers,
+    /// By the id of the mouse.
+    pub mice: BTreeMap<String, MouseSetup>,
+    /// Stays the same whatever profile is chosen.
+    pub locks: Locks,
+    /// The colours painted on single keys.
+    pub key_paint: KeyPaint,
+    /// By the id of the camera: a name and the values of its settings.
+    pub cameras: BTreeMap<String, Vec<CameraLook>>,
+    /// How fast the battery of each device goes down.
+    pub drain: BTreeMap<String, DrainRate>,
+    /// How much a headset sounds like speakers in a room, in percent.
+    pub room: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Locks {
+    pub eq: bool,
+    pub light: bool,
+    pub sidetone: bool,
+    pub voice: bool,
+}
+
+/// The lowest layer covers the whole keyboard, and single keys lie on top.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyPaint {
+    /// 0: one colour, 1: from the first to the second, 2: rainbow, 3: dark.
+    pub base: u8,
+    pub colors: [[u8; 3]; 2],
+    pub keys: BTreeMap<u8, [u8; 3]>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraLook {
+    pub name: String,
+    /// Which setting, its value, and whether the camera chooses it by itself.
+    pub values: Vec<(i32, i32, bool)>,
 }
 
 /// Which keys of the keyboard the trigger settings are for.
@@ -780,11 +1006,14 @@ impl Default for Settings {
             pitch: 0,
         };
         Settings {
+            drain: BTreeMap::new(),
             button_maps: BTreeMap::new(),
             hotkeys: BTreeMap::new(),
             custom_keys: BTreeMap::new(),
             endpoint_fx: BTreeMap::new(),
             one_output: false,
+            curves: BTreeMap::new(),
+            same_curve: false,
             prefs: Prefs::default(),
             desk: Desk::default(),
             control: Control::default(),
@@ -801,6 +1030,11 @@ impl Default for Settings {
             devices: BTreeMap::new(),
             lamps: BTreeMap::new(),
             triggers: Triggers::default(),
+            mice: BTreeMap::new(),
+            locks: Locks::default(),
+            key_paint: KeyPaint { base: 0, colors: [[0, 80, 255], [255, 0, 160]], keys: BTreeMap::new() },
+            cameras: BTreeMap::new(),
+            room: 0,
         }
     }
 }
@@ -833,6 +1067,14 @@ impl Settings {
         }
         self.voice.pitch = self.voice.pitch.clamp(-12, 12);
         self.voice.level = self.voice.level.min(200);
+        self.voice.tools.sanitize();
+        self.curves.values_mut().for_each(EqState::sanitize);
+        self.room = self.room.min(100);
+        for m in self.mice.values_mut() {
+            m.stages.retain(|d| (50..=50000).contains(d));
+            m.stages.truncate(5);
+            m.silent.retain(|b| (3..=16).contains(b));
+        }
         self.profiles.retain(|p| !p.name.trim().is_empty());
         self.presets.retain(|p| !p.name.trim().is_empty());
     }
@@ -843,13 +1085,22 @@ impl Settings {
         let Some(p) = self.profiles.iter().find(|p| p.name == name).cloned() else { return false };
         let d = self.devices.entry(device.into()).or_default();
         let output = d.eq.as_ref().map_or(output, |e| e.output);
-        d.eq = Some(EqState { output, ..p.eq });
-        d.light = p.light.or(d.light);
-        d.sidetone = p.sidetone.or(d.sidetone);
+        let locks = self.locks;
+        if !locks.eq || d.eq.is_none() {
+            d.eq = Some(EqState { output, ..p.eq });
+        }
+        if !locks.light {
+            d.light = p.light.or(d.light);
+        }
+        if !locks.sidetone {
+            d.sidetone = p.sidetone.or(d.sidetone);
+        }
         d.profile = Some(name.into());
-        self.voice.preset = p.voice;
-        self.voice.custom = p.custom;
-        self.voice.pitch = p.pitch;
+        if !locks.voice {
+            self.voice.preset = p.voice;
+            self.voice.custom = p.custom;
+            self.voice.pitch = p.pitch;
+        }
         self.profile = Some(name.into());
         true
     }
@@ -885,16 +1136,20 @@ impl Settings {
         let Some(name) = &self.profile else { return };
         let Some(p) = self.profiles.iter_mut().find(|p| p.name == *name) else { return };
         let now = self.devices.get(device).cloned().unwrap_or_default();
-        if now.eq != before.eq && let Some(e) = now.eq {
+        // What is locked belongs to no profile.
+        let locks = self.locks;
+        if !locks.eq && now.eq != before.eq && let Some(e) = now.eq {
             p.eq = EqState { output: Output::System, ..e };
         }
-        if now.light != before.light {
+        if !locks.light && now.light != before.light {
             p.light = now.light.or(p.light);
         }
-        if now.sidetone != before.sidetone {
+        if !locks.sidetone && now.sidetone != before.sidetone {
             p.sidetone = now.sidetone.or(p.sidetone);
         }
-        (p.voice, p.pitch, p.custom) = (self.voice.preset, self.voice.pitch, self.voice.custom.clone());
+        if !locks.voice {
+            (p.voice, p.pitch, p.custom) = (self.voice.preset, self.voice.pitch, self.voice.custom.clone());
+        }
     }
 
     /// The current state as a profile.

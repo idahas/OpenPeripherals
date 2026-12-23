@@ -3,6 +3,8 @@
 pub mod demo;
 pub mod hyperx;
 pub mod gear;
+pub mod onboard;
+pub mod pair;
 pub mod lamps;
 pub mod logitech;
 pub mod registry;
