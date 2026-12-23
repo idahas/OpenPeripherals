@@ -2,9 +2,9 @@
 
 Choose a device in the upper left to edit it. The round buttons in the corners open the soundboard, the Windows sound devices, the volume of each app and, on the left, your profiles. The ring around a device shows its battery. Its picture shows the keys and buttons you press. Click the illustrated keys, G-buttons or mouse controls to set shortcuts. **Settings → Battery icons** offers Numbers, Rings and Bars for the headset, mouse and keyboard.
 
-![Headset, mouse and keyboard pages: pressed buttons and keys light up, and the Triggers page shows how far a key travels](docs/peripheral-controls.png)
+![Headset, mouse and keyboard pages: pressed buttons and keys light up, the Triggers page shows how far a key travels, and the Lighting page sets colours and effects](docs/peripheral-controls.png)
 
-![Display, webcam and controller panels alongside Settings in light Mint and dark Lilac](docs/hardware-preview.png)
+![Profiles that keep sound and lights together, Settings with search, themes and battery icons, display controls and the speaker equalizer](docs/profiles-settings-sound.png)
 
 All pictures use simulated hardware so you can see which controls appear when a device supports them.
 
