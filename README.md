@@ -45,3 +45,11 @@ On first launch, OpenPeripherals copies existing settings into `%APPDATA%\OpenPe
 For a separate preview, set `$env:OPENPERIPHERALS_DIR = "$PWD\target\preview"` before launching. This isolates settings and redirects Equalizer APO configuration to the preview folder. Hardware controls are still live.
 
 See the [Windows guide](native/README.md) for audio setup, button mapping and troubleshooting. The [roadmap](docs/openperipherals-roadmap.md) describes planned work. The older Electron files at the repository root are separate from this preview.
+
+## License
+
+Copyright (C) 2026 the OpenPeripherals contributors.
+
+OpenPeripherals is free software under the [GNU General Public License, version 3](LICENSE) only. You may use, change and share it. If you distribute it, changed or not, you must provide its source under the same license. It comes with no warranty.
+
+The bundled Equalizer APO installer and the libraries keep their own licenses. See the [credits](native/THIRD_PARTY.md).

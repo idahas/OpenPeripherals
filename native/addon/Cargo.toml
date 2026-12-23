@@ -3,7 +3,7 @@ name = "openperipherals-voice"
 version = "1.0.0"
 edition = "2024"
 description = "The OpenPeripherals voice changer inside a microphone, loaded by Equalizer APO"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
