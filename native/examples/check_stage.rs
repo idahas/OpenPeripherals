@@ -60,8 +60,6 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mic = ui.get_audio_view() && devices[i as usize - 2].kind == "Microphone";
                 let last = if mic {
                     5
-                } else if panel.get_pebble() {
-                    4
                 } else {
                     2
                 };
@@ -88,17 +86,6 @@ fn main() -> Result<(), slint::PlatformError> {
                             "Bass −1 dB     Mids +1 dB     Treble +2 dB".into(),
                         );
                         panel.set_processing("Noise reduction on   ·   Output gain 105%".into());
-                    } else if sub.get() == 2 {
-                        app.set_sheet("pebble".into());
-                    } else {
-                        app.set_sheet("".into());
-                        endpoint::show_fx(
-                            &ui,
-                            Some(&openperipherals::model::EndpointFx {
-                                pebble_v3: true,
-                                ..Default::default()
-                            }),
-                        );
                     }
                     sub.set(sub.get() + 1);
                     return;
@@ -111,9 +98,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 i if i <= devices.len() as i32 => {
                     ui.invoke_select_device(i);
                     if let Some(device) = endpoint::selected(&ui, &audio) {
-                        let mut controls = endpoint::Controls::new(&device.id);
-                        controls.refresh(&ui, &audio);
+                        let controls = endpoint::Controls::new(&device.id, |e| println!("{e}"));
                         let panel = ui.global::<Endpoint>();
+                        for _ in 0..100 {
+                            controls.refresh(&ui, &audio);
+                            if panel.get_id() == device.id.as_str() {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
                         let installed = openperipherals::setup::installed();
                         let mic = device.kind == sound::Kind::Microphone;
                         panel.set_installed(
@@ -122,7 +115,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let fx = openperipherals::endpoint_fx::preset(mic, 0).unwrap();
                         let settings = std::collections::BTreeMap::from([(device.id.clone(), fx)]);
                         let text =
-                            openperipherals::endpoint_fx::config(&settings, "flat\r\n", None, Some(Default::default()));
+                            openperipherals::endpoint_fx::config(&settings, "flat\r\n", None, None);
                         assert!(text.contains("tolower(deviceGuid)"));
                         println!("{} effects ready {}", device.maker, panel.get_installed());
                         println!(

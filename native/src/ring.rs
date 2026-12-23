@@ -17,9 +17,12 @@ const HEAD: usize = 64;
 const SIZE: usize = HEAD + LEN * 4;
 const MAGIC: u64 = u64::from_le_bytes(*b"OPBoard1");
 /// The app writes this far ahead.
-pub const LEAD: u64 = 2880;
+pub const LEAD: u64 = 5760;
 /// More than this waiting means the clocks drifted apart.
-const MOST: u64 = 14400;
+const MOST: u64 = 19200;
+/// Who starts to listen in the middle of a sound first lets this much gather, or every small delay
+/// of the app would be heard as a gap.
+const RESERVE: u64 = LEAD / 2;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -105,12 +108,15 @@ impl Ring {
 pub struct Reader {
     ring: Ring,
     at: u64,
+    /// Nothing in reserve, and what was written when it was last looked at.
+    empty: bool,
+    seen: u64,
 }
 
 impl Reader {
     pub fn new(ring: Ring) -> Reader {
         let at = ring.written();
-        Reader { ring, at }
+        Reader { ring, at, empty: true, seen: at }
     }
 
     /// Add what the app plays. Nothing happens while it plays nothing.
@@ -118,14 +124,23 @@ impl Reader {
         let end = self.ring.written();
         let waiting = end.wrapping_sub(self.at);
         if waiting == 0 {
+            self.empty = true;
+            self.seen = end;
             return;
         }
+        // The end of a sound is short and grows no more: then it is played as it is.
+        if self.empty && waiting < RESERVE && end != self.seen {
+            self.seen = end;
+            return;
+        }
+        self.empty = false;
         // Too far behind, or the file was started again.
         if waiting > MOST {
             self.at = end.wrapping_sub(LEAD.min(end));
         }
         for x in block.iter_mut() {
             if self.at == end {
+                self.empty = true;
                 return;
             }
             let v = f32::from_bits(self.ring.sample(self.at).load(Ordering::Relaxed));
@@ -158,6 +173,8 @@ mod tests {
         w.write(&x);
         for r in &mut readers {
             let mut y = vec![0.25; 1200];
+            // Short as it is, it is played one block later.
+            r.mix(&mut [0.; 480]);
             y.chunks_mut(480).for_each(|c| r.mix(c));
             assert!(y[..1000].iter().zip(&x).all(|(y, x)| (y - x - 0.25).abs() < 1e-6));
             assert!(y[1000..].iter().all(|&v| v == 0.25));
@@ -168,6 +185,28 @@ mod tests {
         assert_eq!(late, [0.; 480]);
     }
 
+    /// A chat app that opens the microphone anew in the middle of a sound.
+    #[test]
+    fn a_reserve_gathers_first() {
+        let f = file("reserve");
+        let w = Ring::create(&f).unwrap();
+        w.write(&vec![0.5; LEAD as usize]);
+        let mut r = Reader::new(Ring::open(&f).unwrap());
+        let mut heard = vec![];
+        for i in 0..100 {
+            // The app is late every now and then, and makes up for it.
+            if i % 4 != 0 {
+                w.write(&vec![0.5; if i % 4 == 1 { 960 } else { 480 }]);
+            }
+            let mut b = [0.; 480];
+            r.mix(&mut b);
+            heard.extend(b);
+        }
+        let first = heard.iter().position(|v| *v > 0.).unwrap();
+        assert!(first <= LEAD as usize, "{first}");
+        assert!(heard[first..].iter().all(|v| *v == 0.5), "no gap");
+    }
+
     #[test]
     fn a_late_reader_catches_up_and_bad_samples_are_left_out() {
         let f = file("late");
@@ -175,7 +214,7 @@ mod tests {
         let mut r = Reader::new(Ring::open(&f).unwrap());
         w.write(&vec![0.5; 40000]);
         w.write(&[f32::NAN, 9.]);
-        let mut y = vec![0.; 4000];
+        let mut y = vec![0.; 8000];
         r.mix(&mut y);
         assert_eq!(y.iter().filter(|v| **v != 0.).count(), LEAD as usize - 1);
         assert!(y.iter().all(|v| (0. ..=1.).contains(v)));

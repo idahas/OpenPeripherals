@@ -335,6 +335,36 @@ pub fn front_window() -> usize {
     unsafe { GetForegroundWindow() as usize }
 }
 
+/// Keep a window above all others, or no longer. Returns how it is now.
+pub fn pin(window: usize) -> Result<bool, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let w = window as HWND;
+    unsafe {
+        if w.is_null() || w == GetShellWindow() {
+            return Err("There is no window in front.".into());
+        }
+        let top = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0;
+        let to = if top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        if SetWindowPos(w, to, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0 {
+            return Err("Windows does not allow that for this window.".into());
+        }
+        Ok(top)
+    }
+}
+
+/// Waits until the PC wakes up again.
+pub fn sleep() -> bool {
+    unsafe { windows_sys::Win32::System::Power::SetSuspendState(false, false, false) }
+}
+
+/// Whether Windows shows its apps in light colours.
+pub fn light_apps() -> bool {
+    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+        .is_ok_and(|v| v != 0)
+}
+
 pub fn give_back(window: usize) {
     unsafe { SetForegroundWindow(window as HWND) };
 }

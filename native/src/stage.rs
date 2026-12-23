@@ -8,6 +8,8 @@ use std::fmt::Write;
 pub const WIDTH: f32 = 1080.;
 /// Height of 0 dB, and pixels per dB.
 pub const BASE: f32 = 330.;
+/// How far the line goes on beside the stage.
+const BEYOND: f32 = 4000.;
 pub const SCALE: f32 = 14.;
 const FIRST: f32 = 90.;
 const STEP: f32 = 100.;
@@ -183,10 +185,13 @@ impl Scene {
         (x,BASE-db*SCALE)
     }
 
-    /// The curve as path commands: the line, and the filled shape below it.
+    /// The curve as path commands: the line, and the filled shape below it. Both go on past the
+    /// stage, so that they reach the edges of a window with another shape.
     pub fn paths(&self, t: &Target) -> (String, String) {
         let mut line = String::with_capacity(POINTS * 12);
         let s = self.time;
+        let level = |c: Option<&Spring>| BASE - c.map_or(0., |c| c.at) * SCALE * (1. - self.wave);
+        let _ = write!(line, "M{} {:.1}", -BEYOND, level(self.curve.first()));
         for (i, c) in self.curve.iter().enumerate() {
             let x = i as f32 * 8.;
             let mut y = BASE - c.at * SCALE * (1. - self.wave);
@@ -213,9 +218,10 @@ impl Scene {
                 };
                 y -= shape * strength * 95. * (-((x - 540.) / 260.).powi(2)).exp() * self.wave;
             }
-            let _ = write!(line, "{}{x} {y:.1}", if i == 0 { 'M' } else { 'L' });
+            let _ = write!(line, "L{x} {y:.1}");
         }
-        let area = format!("{line}L{WIDTH} {BASE}L0 {BASE}Z");
+        let _ = write!(line, "L{} {:.1}", WIDTH + BEYOND, level(self.curve.last()));
+        let area = format!("{line}L{} {BASE}L{} {BASE}Z", WIDTH + BEYOND, -BEYOND);
         (line, area)
     }
 }

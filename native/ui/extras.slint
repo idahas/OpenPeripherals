@@ -1,7 +1,28 @@
 // The lights of a mouse, a microphone or the QK61 keyboard, and the keyboard's triggers.
 import { Label, Theme, Slide, Pill, LightMenu } from "widgets.slint";
 
+// A key of the picture. `rapid`: it has Rapid Trigger now.
+export struct KeyCap { slot: int, label: string, x: float, wide: float, row: int, on: bool, rapid: bool, fixed: bool }
+
+// How far a key is pressed, 0 to 1, and whether Windows has noticed it.
+export struct KeyNow { depth: float, down: bool }
+
 export global Extras {
+    // Every key of the pictures, row by row.
+    in property <[KeyNow]> presses;
+    // The keyboard tells how far. Then also which key is down the most, and how many millimetres.
+    in property <bool> live;
+    in property <float> deepest;
+    in property <string> deepest-key;
+    in property <bool> deepest-down;
+    in property <[KeyCap]> caps;
+    // 0: WASD, 1: every key, 2: the chosen ones.
+    in property <int> scope;
+    // How many keys the settings are for.
+    in property <int> count;
+    callback choose-scope(int);
+    // The number of a key, or "all", "letters", "wasd", "none".
+    callback choose-keys(string);
     in property <bool> busy;
     in-out property <int> mode;
     in-out property <int> level: 75;
@@ -15,6 +36,10 @@ export global Extras {
     // The light was picked here. Otherwise the device does what it likes.
     in property <bool> chosen;
     in property <string> status;
+    // What all lights follow, if anything, and whether this one does.
+    in property <string> leader;
+    in property <bool> led;
+    callback join();
     // The page is opened. True: the triggers.
     callback open(bool);
     // Something about the light above has changed.
@@ -41,6 +66,7 @@ component Scale inherits HorizontalLayout {
 export component DeviceLights inherits LightMenu {
     in property <bool> keyboard;
     in property <bool> mouse;
+    in property <bool> other;
     property <int> off: keyboard ? 4 : 3;
     tint: Extras.tint;
     rainbow: root.keyboard ? Extras.rainbow : Extras.mode == 2;
@@ -80,16 +106,46 @@ export component DeviceLights inherits LightMenu {
     }
     leveled(v) => { Extras.level = round(v); Extras.light(); }
     sped(v) => { Extras.speed = root.keyboard ? round(v / 25) * 25 : round(v); Extras.light(); }
-    note: root.keyboard ? "Manual changes turn off Desk sync for this keyboard." : Extras.chosen ? "" : "Pick a colour or an effect to take over these lights.";
+    note: root.keyboard ? "Manual changes turn off Desk sync for this keyboard." : Extras.led ? "Follows " + Extras.leader + ". Pick a colour here to give it a light of its own." : Extras.chosen ? "" : "Pick a colour or an effect to take over these lights.";
     if Extras.status != "": Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
     HorizontalLayout {
         alignment: start;
+        if !root.keyboard && Extras.leader != "" && !Extras.led: Pill { text: "Follow " + Extras.leader; on: true; clicked => { Extras.join(); } }
         if root.mouse && Extras.chosen: Pill { text: "Use the mouse’s own lights"; clicked => { Extras.release(); } }
+        if root.other && Extras.chosen: Pill { text: "Use the device’s own lights"; clicked => { Extras.release(); } }
         if root.keyboard: Pill { text: "QwertyKey Studio ↗"; clicked => { Extras.link(); } }
     }
 }
 
+// Every key of the keyboard, to choose some of them.
+export component KeyPicture inherits Rectangle {
+    property <length> unit: root.width / 15;
+    height: unit * 5;
+    for k[i] in Extras.caps: Rectangle {
+        property <KeyNow> now: Extras.presses[i];
+        x: k.x * root.unit; y: k.row * root.unit; width: k.wide * root.unit - 5px; height: root.unit - 5px;
+        border-radius: 10px;
+        background: k.on ? Theme.led : key-area.has-hover ? Theme.track : Theme.bg;
+        border-width: k.rapid ? 2px : 0px; border-color: k.on ? Theme.text : Theme.led;
+        opacity: k.fixed ? 0.4 : 1;
+        transform-scale: 1 - now.depth * 0.1;
+        animate transform-scale { duration: Theme.fast / 3; }
+        Rectangle {
+            x: 0px; y: parent.height - self.height; width: 100%; height: parent.height * now.depth; border-radius: 10px;
+            background: k.on ? Theme.bg.with-alpha(0.35) : Theme.led.with-alpha(now.down ? 0.8 : 0.4);
+        }
+        accessible-role: button;
+        accessible-label: k.label;
+        accessible-checkable: true;
+        accessible-checked: k.on;
+        accessible-action-default => { key-area.clicked(); }
+        Label { width: 100%; height: 100%; horizontal-alignment: center; font-size: 13px; text: k.label; color: k.on ? Theme.bg : Theme.text; }
+        key-area := TouchArea { mouse-cursor: pointer; clicked => { if (!k.fixed) { Extras.choose-keys(k.slot); } } }
+    }
+}
+
 export component TriggerPanel inherits VerticalLayout {
+    callback pick();
     width: 455px;
     spacing: 12px;
     Label { text: "Triggers"; font-size: 28px; font-weight: 300; }
@@ -98,11 +154,39 @@ export component TriggerPanel inherits VerticalLayout {
         for title[i] in ["Standard", "Rapid Trigger"]: Pill { text: title; on: Extras.mode == i; clicked => { Extras.mode = i; } }
     }
     Scale { title: "Actuation"; maximum: 33; amount <=> Extras.travel; }
+    // What the finger does, against the point where the key acts.
+    HorizontalLayout {
+        spacing: 12px; height: 22px;
+        Label { width: 84px; text: Extras.deepest-key == "" ? "Live" : Extras.deepest-key; color: Extras.deepest-key == "" ? Theme.muted : Theme.text; font-weight: Extras.deepest-key == "" ? 400 : 600; }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                height: 12px; border-radius: 6px; background: Theme.track; clip: true;
+                Rectangle {
+                    x: 0px; width: parent.width * min(1, Extras.deepest / 3.4); border-radius: 6px;
+                    background: Extras.deepest-down ? Theme.led : Theme.muted;
+                    animate width { duration: Theme.fast / 3; }
+                }
+            }
+            Rectangle { x: parent.width * Extras.travel / 34 - 1px; width: 2px; height: 20px; background: Theme.text; }
+        }
+        Label { width: 58px; horizontal-alignment: right; text: Extras.deepest-key == "" ? (Extras.live ? "press" : "–") : round(Extras.deepest * 100) / 100 + " mm"; color: Extras.deepest-down ? Theme.led : Theme.muted; }
+    }
     if Extras.mode == 1: Scale { title: "Reset"; maximum: 15; amount <=> Extras.sensitivity; }
     HorizontalLayout {
-        alignment: start; spacing: 12px;
-        Pill { text: "Apply to WASD"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("keys", Extras.mode, Extras.travel, Extras.sensitivity); } }
-        Label { color: Theme.muted; text: "The same for W, A, S and D."; }
+        alignment: start; spacing: 4px;
+        for title[i] in ["WASD", "Whole keyboard", "Choose keys"]: Pill {
+            text: title; on: Extras.scope == i;
+            clicked => { Extras.choose-scope(i); if (i == 2) { root.pick(); } }
+        }
+    }
+    HorizontalLayout {
+        alignment: start; spacing: 8px;
+        Pill {
+            text: Extras.scope == 0 ? "Apply to WASD" : "Apply to " + Extras.count + (Extras.count == 1 ? " key" : " keys"); strong: true;
+            enabled: !Extras.busy && Extras.count > 0;
+            clicked => { Extras.run("keys", Extras.mode, Extras.travel, Extras.sensitivity); }
+        }
     }
     Rectangle { height: 1px; background: Theme.track; }
     Label { text: "SOCD  ·  A + D"; font-weight: 600; }
@@ -112,7 +196,10 @@ export component TriggerPanel inherits VerticalLayout {
             text: title; on: Extras.pair == i; clicked => { Extras.pair = i; }
         }
     }
-    Label { color: Theme.muted; text: "Neutral cancels both keys. Check your game’s rules first."; wrap: word-wrap; }
+    if Extras.pair > 0: Label {
+        color: Theme.warn; font-size: 12px; wrap: word-wrap;
+        text: "Some games forbid this and can kick or ban you for it, Counter-Strike 2 among them. This app switches it off while that runs. For others choose it under Control, Games.";
+    }
     HorizontalLayout {
         alignment: start;
         Pill { text: "Apply A + D"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("pair", Extras.pair, 0, 0); } }

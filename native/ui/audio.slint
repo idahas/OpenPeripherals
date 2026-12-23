@@ -10,10 +10,8 @@ export global Endpoint {
     in property <float> peak;
     in property <bool> has-meter;
     in property <bool> installed;
-    in property <bool> pebble;
     in property <int> voicing: -1;
     out property <[string]> profiles: ["Balanced", "Music", "Dialogue", "Gaming", "Footsteps", "Late night"];
-    in property <bool> corrected;
     in property <int> trim;
     in property <int> phase;
     in property <float> elapsed;
@@ -23,7 +21,6 @@ export global Endpoint {
     in property <string> recommendation;
     in property <string> processing;
     callback calibrate(string);
-    callback measurement();
     in property <bool> imported;
     in property <string> error;
     in property <int> mode;

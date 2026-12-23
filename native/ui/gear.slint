@@ -13,6 +13,9 @@ export global Gear {
     in property <int> count;
     in property <bool> g733;
     in property <int> headset-keys;
+    // What is pressed right now, by the number of the button.
+    in property <[bool]> down;
+    in property <[bool]> headset-down;
     in property <string> mic;
     in-out property <string> last;
     in property <bool> listening;
@@ -58,7 +61,7 @@ export component MousePanel inherits Rectangle {
         if !root.online: Label { text: Gear.status == "" ? "Looking for your mouse…" : Gear.status; color: Theme.muted; wrap: word-wrap; }
         if root.online: VerticalLayout {
             spacing: 14px;
-            Label { text: Gear.battery; color: Theme.led; font-size: 17px; }
+            Label { text: Gear.status != "" ? Gear.status : Gear.battery; color: Gear.status != "" ? Theme.muted : Theme.led; font-size: 17px; }
             HorizontalLayout {
                 height: 48px;
                 Label { text: "Sensitivity"; color: Theme.muted; }

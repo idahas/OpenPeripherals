@@ -4,7 +4,8 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Battery {
     pub id: String,
-    pub mouse: bool,
+    /// 0: headset, 1: mouse, 2: keyboard.
+    pub kind: u8,
     pub level: u8,
     pub tooltip: String,
     pub style: u8,
@@ -41,7 +42,7 @@ impl Entry {
 
 impl Battery {
     fn icon(&self) -> Option<Icon> {
-        Icon::from_rgba(pixels(self.style, self.mouse, self.level), 32, 32).ok()
+        Icon::from_rgba(pixels(self.style, self.kind, self.level), 32, 32).ok()
     }
 }
 
@@ -59,13 +60,12 @@ const DIGITS: [[u8; 5]; 10] = [
     [7, 5, 7, 1, 7],
 ];
 
-pub fn pixels(style: u8, mouse: bool, level: u8) -> Vec<u8> {
+/// The picture fills all it gets, since Windows shows it no larger than its place next to the clock.
+pub fn pixels(style: u8, kind: u8, level: u8) -> Vec<u8> {
     let accent = if level <= 15 {
         [255, 100, 103, 255]
-    } else if mouse {
-        [94, 225, 222, 255]
     } else {
-        [255, 184, 59, 255]
+        [[255, 184, 59, 255], [94, 225, 222, 255], [196, 160, 255, 255]][kind.min(2) as usize]
     };
     let ink = [12, 39, 49, 255];
     let white = [237, 251, 255, 255];
@@ -78,21 +78,22 @@ pub fn pixels(style: u8, mouse: bool, level: u8) -> Vec<u8> {
             let d = x.hypot(y);
             let mut color = [0; 4];
             if style == 0 {
-                if (x.abs() - 10.).max(0.).hypot((y.abs() - 10.).max(0.)) < 6. {
+                if (x.abs() - 12.).max(0.).hypot((y.abs() - 12.).max(0.)) < 4.5 {
                     color = ink;
-                    let scale = if digits.len() == 3 { 2 } else { 4 };
-                    let col = col - (32 - (4 * digits.len() as i32 - 1) * scale) / 2;
-                    let row = row - 5;
-                    if col >= 0 && (0..20).contains(&row) {
-                        let j = (col / scale) as usize;
+                    // Three digits are narrower, but just as high.
+                    let wide = if digits.len() == 3 { 2.7 } else { 4. };
+                    let col = (col as f32 + 0.5 - (32. - (4 * digits.len()) as f32 * wide + wide) / 2.) / wide;
+                    let row = row - 1;
+                    if col >= 0. && (0..25).contains(&row) {
+                        let j = col as usize;
                         if let Some(&v) = digits.as_bytes().get(j / 4)
                             && j % 4 < 3
-                            && DIGITS[(v - b'0') as usize][row as usize / 4] & (4 >> (j % 4)) != 0
+                            && DIGITS[(v - b'0') as usize][row as usize / 5] & (4 >> (j % 4)) != 0
                         {
                             color = white;
                         }
                     }
-                    if row >= 22 && x.abs() < 11. {
+                    if row >= 26 && x.abs() < 14. {
                         color = accent;
                     }
                 }
@@ -110,22 +111,25 @@ pub fn pixels(style: u8, mouse: bool, level: u8) -> Vec<u8> {
                     }
                 }
                 let (x, y) = if style == 2 {
-                    if x.abs() < 15. && row >= 25 && row < 31 {
-                        color = if col as f32 - 1. < 30. * level as f32 / 100. {
+                    if row >= 26 {
+                        color = if (col as f32) < 32. * level as f32 / 100. {
                             accent
                         } else {
                             [69, 101, 110, 255]
                         };
                     }
-                    if x.abs() < 14. && row < 24 {
+                    if row < 25 {
                         color = ink;
                     }
-                    (x * 0.78, (y + 4.) * 0.78)
+                    (x * 0.74, (y + 3.5) * 0.74)
                 } else {
-                    (x, y)
+                    (x * 0.88, y * 0.88)
                 };
-                let shape = if mouse {
+                let shape = if kind == 1 {
                     x.hypot((y.abs() - 2.).max(0.)) < 6.5 && !(x.abs() < 1.6 && y < -0.5)
+                } else if kind == 2 {
+                    let hole = ((-3.6..-1.).contains(&y) && (x + 8.5).rem_euclid(4.) < 1.8) || ((1.2..3.4).contains(&y) && x.abs() < 4.6);
+                    x.abs() < 9.4 && y.abs() < 5.6 && !hole
                 } else {
                     let r = x.hypot(y);
                     (y <= 0. && (5.5..=9.).contains(&r))
@@ -147,11 +151,16 @@ mod tests {
     #[test]
     fn tray_styles_and_readings_are_distinct() {
         for style in 0..3 {
-            let mouse = pixels(style, true, 62);
+            let mouse = pixels(style, 1, 62);
             assert_eq!(mouse.len(), 4096);
-            assert_ne!(mouse, pixels(style, false, 62));
-            assert_ne!(mouse, pixels(style, true, 100));
-            assert_ne!(mouse, pixels(style, true, 0));
+            assert_ne!(mouse, pixels(style, 0, 62));
+            assert_ne!(mouse, pixels(style, 2, 62));
+            assert_ne!(pixels(style, 0, 62), pixels(style, 2, 62));
+            assert_ne!(mouse, pixels(style, 1, 100));
+            assert_ne!(mouse, pixels(style, 1, 0));
+            // It reaches every edge.
+            let seen = |x: usize, y: usize| mouse[4 * (32 * y + x) + 3] != 0;
+            assert!((0..32).any(|i| seen(i, 0)) && (0..32).any(|i| seen(i, 31)) && (0..32).any(|i| seen(0, i)) && (0..32).any(|i| seen(31, i)));
         }
     }
 }

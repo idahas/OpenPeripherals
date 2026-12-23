@@ -97,7 +97,8 @@ impl Finder for UsbFinder {
         let other = |d: &&DeviceInfo| skip.is_none_or(|s| d.path().to_string_lossy() != s);
 
         for d in list.iter().filter(free) {
-            if d.vendor_id() != logitech::VENDOR || d.usage_page() != logitech::USAGE_PAGE {
+            if d.vendor_id() != logitech::VENDOR || d.usage_page() != logitech::USAGE_PAGE || d.product_id() == super::lamps::ORB {
+                // A microphone answers too, and each question would hold up its lights.
                 continue;
             }
             let Ok(t) = self.api.open_path(d.path()) else { continue };

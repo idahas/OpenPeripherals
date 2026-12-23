@@ -1,17 +1,36 @@
 // Shortcuts, the order of sound devices, games, the phone page, and repairs. And the quick panel.
-import { Theme, Label, Pill, Slide, Toggle, Field, Scroller, Icon } from "widgets.slint";
+import { Pictures, Theme, Label, Pill, Slide, Toggle, Field, Scroller, Icon } from "widgets.slint";
 import { Gear } from "gear.slint";
 
+export struct TileRow { title: string, state: string, on: bool, icon: string }
 export struct ShortcutRow { trigger: string, about: string, app: string, warning: string, own: bool, slot: bool }
 export struct StepRow { text: string, about: string }
 export struct DeviceRow { name: string, note: string, skip: bool }
-export struct GameRow { name: string, ready: bool, sound: string, dpi: int }
+export struct GameRow { name: string, ready: bool, sound: string, dpi: int, keys: string }
 export struct FindingRow { text: string, good: bool, fix: string }
 export struct QuickRow { title: string, about: string, level: float }
 
 export global Tools {
     in-out property <int> tab;
+    // Everyday
+    in property <[TileRow]> tiles;
+    // Negative: there is none.
+    in property <float> volume: -1;
+    in property <float> microphone: -1;
+    in property <string> timer;
+    callback use-tile(int);
+    callback remove-tile(int);
+    callback add-tile(int);
+    callback usual-tiles();
+    callback turn(string, float);
+    callback start-timer(int, string);
+    callback stop-timer();
     // Shortcuts
+    in property <[string]> ideas;
+    in property <bool> paused;
+    callback add-idea(int);
+    callback copy(int);
+    callback pause(bool);
     in property <[ShortcutRow]> shortcuts;
     in property <bool> editing;
     in property <string> trigger;
@@ -56,6 +75,7 @@ export global Tools {
     callback setup-game(int);
     callback next-sound(int);
     callback game-dpi(int, int);
+    callback game-keys(int);
     callback game-shortcut(int);
     callback forget-game(int);
     callback set-offer(bool);
@@ -89,11 +109,101 @@ component Line inherits Rectangle {
     background: Theme.bg;
 }
 
-component ShortcutList inherits VerticalLayout {
+component Level inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> title;
+    in property <float> value;
+    callback changed-to(float);
+    height: 28px; spacing: 10px;
+    opacity: root.value < 0 ? 0.4 : 1;
+    Rectangle { width: 24px; Icon { kind: root.icon; color: Theme.muted; } }
+    Slide { label: root.title; value: max(0, root.value); changed-to(v) => { root.changed-to(v); } }
+    Label { width: 44px; horizontal-alignment: right; text: root.value < 0 ? "–" : round(root.value) + "%"; }
+}
+
+component Everyday inherits VerticalLayout {
+    property <bool> arranging;
+    property <int> minutes: 30;
+    property <int> what;
     spacing: 14px;
+    Rectangle {
+        property <length> wide: (self.width - 24px) / 4;
+        height: max(1, ceil(Tools.tiles.length / 4)) * 72px - 8px;
+        for t[i] in Tools.tiles: Rectangle {
+            x: mod(i, 4) * (parent.wide + 8px); y: floor(i / 4) * 72px;
+            width: parent.wide; height: 64px; border-radius: 20px;
+            background: t.on ? Theme.led : tile-area.has-hover ? Theme.track : Theme.bg;
+            animate background { duration: Theme.fast; }
+            accessible-role: button;
+            accessible-label: root.arranging ? "Remove " + t.title : t.title;
+            accessible-checked: t.on;
+            accessible-action-default => { tile-area.clicked(); }
+            Icon { x: 13px; kind: t.icon; color: t.on ? Theme.bg : Theme.text; }
+            Label { x: 48px; y: t.state == "" ? 0px : 12px; width: parent.width - 56px; height: t.state == "" ? parent.height : 21px; font-size: 14px; font-weight: 600; text: t.title; overflow: elide; color: t.on ? Theme.bg : Theme.text; }
+            if t.state != "": Label { x: 48px; y: 33px; width: parent.width - 56px; height: 18px; font-size: 12px; text: root.arranging ? "Click to remove" : t.state; overflow: elide; color: t.on ? Theme.bg : Theme.muted; }
+            tile-area := TouchArea { mouse-cursor: pointer; clicked => { if (root.arranging) { Tools.remove-tile(i); } else { Tools.use-tile(i); } } }
+        }
+    }
+    if root.arranging: VerticalLayout {
+        spacing: 10px;
+        Field { hint: "Search what to add: scenes, sounds, apps, devices…"; edited(t) => { Tools.search(t); } }
+        Rectangle {
+            height: 114px;
+            for p[i] in Tools.picks: Rectangle {
+                visible: i < 6;
+                x: mod(i, 2) * (parent.width / 2 + 3px); y: floor(i / 2) * 39px;
+                width: parent.width / 2 - 3px; height: 36px; border-radius: 18px;
+                background: add-area.has-hover ? Theme.track : Theme.bg;
+                accessible-role: button;
+                accessible-label: "Add " + p.text;
+                accessible-action-default => { Tools.add-tile(i); }
+                add-area := TouchArea { mouse-cursor: pointer; clicked => { Tools.add-tile(i); } }
+                Label { x: 16px; width: parent.width - 32px; height: 100%; text: "+  " + p.text; overflow: elide; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px; alignment: end;
+            Pill { text: "The usual ones"; clicked => { Tools.usual-tiles(); } }
+            Pill { text: "Done"; strong: true; clicked => { root.arranging = false; } }
+        }
+    }
+    if !root.arranging: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 24px;
+            Level { icon: "volume"; title: "Volume"; value: Tools.volume; changed-to(v) => { Tools.turn("volume", v); } }
+            Level { icon: "microphone"; title: "Microphone level"; value: Tools.microphone; changed-to(v) => { Tools.turn("mic", v); } }
+        }
+        Rectangle { height: 1px; background: Theme.track; }
+        HorizontalLayout {
+            height: 36px; spacing: 8px;
+            Label { text: Tools.timer == "" ? "Timer" : Tools.timer; font-weight: 600; color: Tools.timer == "" ? Theme.text : Theme.led; horizontal-stretch: 1; }
+            if Tools.timer != "": Pill { text: "Cancel timer"; on: true; clicked => { Tools.stop-timer(); } }
+        }
+        if Tools.timer == "": HorizontalLayout {
+            spacing: 2px; alignment: start;
+            for m in [15, 30, 45, 60, 90, 120]: Pill { text: m < 60 ? m + " min" : m / 60 + " h"; on: root.minutes == m; clicked => { root.minutes = m; } }
+        }
+        if Tools.timer == "": HorizontalLayout {
+            spacing: 2px;
+            for t[i] in ["Stop the music", "PC to sleep"]: Pill { text: t; on: root.what == i; clicked => { root.what = i; } }
+            Rectangle { horizontal-stretch: 1; }
+            Pill { text: "Start timer"; strong: true; clicked => { Tools.start-timer(root.minutes, ["stop-music", "sleep"][root.what]); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "Every button here can also be a shortcut."; font-size: 13px; color: Theme.muted; horizontal-stretch: 1; }
+            Pill { text: "Change buttons"; clicked => { root.arranging = true; Tools.search(""); } }
+        }
+    }
+}
+
+component ShortcutList inherits VerticalLayout {
+    property <bool> ideas: Tools.shortcuts.length == 0;
+    spacing: 12px;
     if Tools.shortcuts.length == 0: Note { text: "Give a key or a mouse button up to three jobs: one for a tap, one for a double tap and one for a hold. Each can do several things in a row."; }
     if Tools.shortcuts.length > 0: Scroller {
-        height: min(5, Tools.shortcuts.length) * 62px;
+        height: min(root.ideas ? 2 : 4, Tools.shortcuts.length) * 62px;
         content-height: Tools.shortcuts.length * 62px;
         for s[i] in Tools.shortcuts: Line {
             x: 0; y: i * 62px; height: 56px; width: parent.width - 12px;
@@ -103,14 +213,31 @@ component ShortcutList inherits VerticalLayout {
             accessible-action-default => { area.clicked(); }
             area := TouchArea { mouse-cursor: pointer; clicked => { if (s.own) { Tools.edit(i); } else if (s.slot) { Gear.open-keyboard(""); } } }
             Label { x: 20px; width: 170px; height: 100%; text: s.trigger; font-weight: 600; overflow: elide; }
-            Label { x: 200px; y: s.app + s.warning == "" ? 0px : 7px; width: parent.width - 300px; height: s.app + s.warning == "" ? parent.height : 22px; text: s.about == "" ? "Nothing yet" : s.about; overflow: elide; }
-            if s.app + s.warning != "": Label { x: 200px; y: 29px; width: parent.width - 300px; height: 19px; font-size: 13px; text: s.warning != "" ? s.warning : s.app; color: s.warning != "" ? Theme.warn : Theme.muted; overflow: elide; }
+            Label { x: 200px; y: s.app + s.warning == "" ? 0px : 7px; width: parent.width - 370px; height: s.app + s.warning == "" ? parent.height : 22px; text: s.about == "" ? "Nothing yet" : s.about; overflow: elide; }
+            if s.app + s.warning != "": Label { x: 200px; y: 29px; width: parent.width - 370px; height: 19px; font-size: 13px; text: s.warning != "" ? s.warning : s.app; color: s.warning != "" ? Theme.warn : Theme.muted; overflow: elide; }
             if s.own: Pill { x: parent.width - 94px; width: 84px; text: "Delete"; clicked => { Tools.remove(i); } }
+            if s.own: Pill { x: parent.width - 164px; width: 68px; text: "Copy"; clicked => { Tools.copy(i); } }
         }
     }
     HorizontalLayout {
-        spacing: 8px; alignment: start;
+        spacing: 8px;
         Pill { text: "New shortcut"; strong: true; clicked => { Tools.new-shortcut(); } }
+        Pill { text: "Ready-made"; on: root.ideas; clicked => { root.ideas = !root.ideas; } }
+        Rectangle { horizontal-stretch: 1; }
+        Toggle { y: 3px; text: "Pause all shortcuts"; on: Tools.paused; toggled(v) => { Tools.pause(v); } }
+    }
+    if root.ideas: Rectangle {
+        height: 78px;
+        for t[i] in Tools.ideas: Rectangle {
+            x: mod(i, 3) * (parent.width / 3 + 2px); y: floor(i / 3) * 40px;
+            width: parent.width / 3 - 4px; height: 36px; border-radius: 18px;
+            background: idea-area.has-hover ? Theme.track : Theme.bg;
+            accessible-role: button;
+            accessible-label: "Add " + t;
+            accessible-action-default => { Tools.add-idea(i); }
+            idea-area := TouchArea { mouse-cursor: pointer; clicked => { Tools.add-idea(i); } }
+            Label { x: 14px; width: parent.width - 24px; height: 100%; font-size: 14px; text: "+  " + t; overflow: elide; }
+        }
     }
     Line {
         Label { x: 20px; y: 8px; height: 22px; text: "Quick panel"; font-weight: 600; }
@@ -211,25 +338,29 @@ component GameList inherits VerticalLayout {
     spacing: 14px;
     if Tools.games.length == 0: Note { text: "Play a game for a moment and it appears here. Then it can get its own sound, mouse DPI and shortcuts, which come and go with it."; }
     if Tools.games.length > 0: Scroller {
-        height: min(6, Tools.games.length) * 56px;
-        content-height: Tools.games.length * 56px;
+        height: min(4, Tools.games.length) * 96px;
+        content-height: Tools.games.length * 96px;
         for g[i] in Tools.games: Line {
-            x: 0; y: i * 56px; height: 50px; width: parent.width - 12px;
-            Label { x: 20px; width: 180px; height: 100%; text: g.name; font-weight: 600; overflow: elide; }
+            x: 0; y: i * 96px; height: 88px; width: parent.width - 12px;
+            Label { x: 20px; y: 6px; width: parent.width - 260px; height: 36px; text: g.name; font-weight: 600; overflow: elide; }
             HorizontalLayout {
-                x: parent.width - self.width - 7px; y: 7px; width: self.preferred-width; height: 36px;
+                x: parent.width - self.width - 7px; y: 6px; width: self.preferred-width; height: 36px;
+                Pill { text: "Shortcut"; icon: "bolt"; clicked => { Tools.game-shortcut(i); } }
+                Pill { text: g.ready ? "Reset" : "Forget"; clicked => { Tools.forget-game(i); } }
                 if !g.ready: Pill { text: "Set up"; strong: true; clicked => { Tools.setup-game(i); } }
-                if g.ready: Pill { text: "Sound · " + g.sound; limit: 190px; clicked => { Tools.next-sound(i); } }
+            }
+            HorizontalLayout {
+                x: 7px; y: 46px; width: self.preferred-width; height: 36px; spacing: 4px;
+                if g.keys != "": Pill { text: "Keys · " + g.keys; icon: "triggers"; clicked => { Tools.game-keys(i); } }
+                if g.ready: Pill { text: "Sound · " + g.sound; icon: "equalizer"; limit: 220px; clicked => { Tools.next-sound(i); } }
                 if g.dpi > 0: Pill { text: "−"; accessible-label: "Lower DPI"; clicked => { Tools.game-dpi(i, -1); } }
                 if g.dpi > 0: Label { text: g.dpi + " DPI"; }
                 if g.dpi > 0: Pill { text: "+"; accessible-label: "Higher DPI"; clicked => { Tools.game-dpi(i, 1); } }
-                Pill { text: "Shortcut"; clicked => { Tools.game-shortcut(i); } }
-                Pill { text: g.ready ? "Reset" : "Forget"; clicked => { Tools.forget-game(i); } }
             }
         }
     }
     Toggle { text: "Offer to set up a new game"; on: Tools.offer; toggled(v) => { Tools.set-offer(v); } }
-    Note { font-size: 13px; text: "Each game becomes a scene under Desk. Autopilot chooses it while the game runs, and goes back afterwards."; }
+    Note { font-size: 13px; text: "Each game becomes a scene under Desk. Autopilot chooses it while the game runs, and goes back afterwards. “Keys” sets the triggers of your keyboard for as long as the game runs."; }
 }
 
 component Phone inherits VerticalLayout {
@@ -286,17 +417,18 @@ export component ToolsPanel inherits VerticalLayout {
     init => { Tools.opened(Tools.tab); }
     HorizontalLayout {
         spacing: 4px; alignment: start;
-        for t[i] in ["Shortcuts", "Sound devices", "Games", "Phone", "Fix my sound"]: Pill {
-            text: t; strong: Tools.tab == i;
+        for t[i] in ["Everyday", "Shortcuts", "Device order", "Games", "Phone", "Fix my sound"]: Pill {
+            text: t; icon: Pictures.of(t); strong: Tools.tab == i;
             clicked => { Tools.tab = i; Tools.opened(i); }
         }
     }
-    if Tools.tab == 0 && !Tools.editing: ShortcutList { }
-    if Tools.tab == 0 && Tools.editing: ShortcutEditor { }
-    if Tools.tab == 1: DeviceOrder { }
-    if Tools.tab == 2: GameList { }
-    if Tools.tab == 3: Phone { }
-    if Tools.tab == 4: Repair { }
+    if Tools.tab == 0: Everyday { }
+    if Tools.tab == 1 && !Tools.editing: ShortcutList { }
+    if Tools.tab == 1 && Tools.editing: ShortcutEditor { }
+    if Tools.tab == 2: DeviceOrder { }
+    if Tools.tab == 3: GameList { }
+    if Tools.tab == 4: Phone { }
+    if Tools.tab == 5: Repair { }
     // Swallows what is pressed while a shortcut is being set.
     if Tools.recording != 0: Rectangle {
         height: 0px;

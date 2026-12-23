@@ -2,13 +2,17 @@
 //! is chosen.
 use crate::spectrum::{BARS, bar_freq};
 
-const REST: f32 = 0.12;
+/// The light between two beats. Bright enough that a lamp never seems to be off.
+const REST: f32 = 0.35;
+/// So many looks without any sound, and the light is steady again.
+const QUIET: u32 = 30;
 
 #[derive(Default)]
 pub struct Pulse {
     /// The bass of the last seconds. What stands out from it is a beat.
     usual: f32,
     level: f32,
+    quiet: u32,
     /// 0 to 1.
     hue: f32,
 }
@@ -34,7 +38,8 @@ impl Pulse {
         if bars.iter().any(|b| *b > 0.) {
             self.hue = (self.hue + 0.002 + self.level * 0.008).fract();
         }
-        let light = REST + (1. - REST) * self.level;
+        self.quiet = if bars.iter().any(|b| *b > 0.01) { 0 } else { self.quiet + 1 };
+        let light = if self.quiet > QUIET { 1. } else { REST + (1. - REST) * self.level };
         colour.map_or_else(|| rainbow(self.hue), |c| c.map(f32::from)).map(|v| (v * light).round() as u8)
     }
 }
@@ -56,9 +61,9 @@ mod tests {
         (0..100).for_each(|_| { p.step(&at(0.4), red); });
         let steady = p.step(&at(0.4), red)[0];
         let beat = p.step(&at(0.7), red)[0];
-        assert!(beat > 190 && steady < 80, "{steady} {beat}");
+        assert!(beat > 190 && (70..120).contains(&steady), "{steady} {beat}");
         (0..100).for_each(|_| { p.step(&at(0.), red); });
-        assert_eq!(p.step(&at(0.), red), [24, 0, 0]);
+        assert_eq!(p.step(&at(0.), red), [200, 0, 0], "without sound the light is steady");
         let a = p.step(&at(0.), None);
         assert_eq!(p.step(&at(0.), None), a, "nothing moves in silence");
         (0..60).for_each(|_| { p.step(&at(0.5), None); });

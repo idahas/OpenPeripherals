@@ -2,6 +2,7 @@
 use super::{Gap, State, choice, engine, extras, file_name, post, put, with};
 use crate::{Board as Panel, Choice, MixerRow};
 use openperipherals::{
+    apo_device::{self, Place},
     board::{self, Player, Sound},
     model::*,
     pulse::{self, Pulse},
@@ -40,13 +41,23 @@ pub(super) struct Runtime {
 }
 
 /// The chosen colour, and whether something more important shows now.
-type Wish = Arc<Mutex<(Option<[u8; 3]>, bool)>>;
+#[derive(Clone, Default)]
+struct Wish {
+    colour: Option<[u8; 3]>,
+    /// The muted microphone comes first.
+    wait: bool,
+    /// Lights that keep their own colour.
+    own: [bool; 2],
+    rgb: Vec<String>,
+    /// How bright the mouse and the microphone are, in percent.
+    levels: [u8; 2],
+}
 
 /// Runs until dropped.
 struct Music {
     stop: Arc<AtomicBool>,
     ended: Arc<AtomicBool>,
-    wish: Wish,
+    wish: Arc<Mutex<Wish>>,
     output: Option<String>,
 }
 
@@ -70,7 +81,7 @@ impl State {
         if voice.is_none() {
             return self.say("Choose your microphone first.");
         }
-        self.install(Wanted { on: None, voice });
+        self.install(Wanted { on: None, voice, raw: self.s.board.raw });
     }
 
     pub(super) fn choose_voice(&mut self, i: usize) {
@@ -236,7 +247,12 @@ impl State {
             Some(Gap::Cable) => ("Windows listens to the virtual cable, not to a microphone.".into(), ""),
             Some(Gap::Setup) => ("Your microphone needs the voice add-on first.".into(), "Set it up"),
             _ if !there.current => ("The voice add-on needs an update to carry sounds.".into(), "Update"),
+            _ if !there.newest => ("An update of the voice add-on makes the sounds steadier and reaches Discord’s Studio profile too.".into(), "Update"),
             _ => match self.microphone() {
+                Some(m) if apo_device::place(m.guid()).is_some_and(|p| (p == Place::Device) != self.s.board.raw) => {
+                    let text = if self.s.board.raw { "Programs that take the microphone raw do not hear the sounds yet." } else { "The add-on is still in the place for raw programs." };
+                    (text.into(), "Change it")
+                }
                 Some(m) => (format!("Everyone hears them through {}, except while it is muted.", m.label()), ""),
                 None => Default::default(),
             },
@@ -246,7 +262,7 @@ impl State {
     // ---------- Light with the sound ----------
 
     pub(super) fn music_tick(&mut self) {
-        let want = self.s.desk.music_light && !self.leaving;
+        let want = self.s.desk.music_light && !self.s.desk.off && !self.leaving;
         let output = self.windows.as_ref().and_then(|w| w.output.clone());
         let over = self.board.music.as_ref().is_some_and(|m| m.output != output || m.ended.load(Ordering::Relaxed));
         if self.board.music.is_some() && (!want || over) {
@@ -263,26 +279,34 @@ impl State {
         let m = Music { stop: Default::default(), ended: Default::default(), wish: Default::default(), output };
         let (stop, ended, wish) = (m.stop.clone(), m.ended.clone(), m.wish.clone());
         let lights = self.desk.lights.clone().filter(|_| !engine::demo());
+        let rig = self.desk.rig.clone();
         self.board.music = Some(m);
         self.wish_music();
         thread::spawn(move || {
-            let (mut pulse, mut last, mut sent) = (Pulse::default(), [0; 3], [0; 3]);
-            let (mut headset, mut looked) = (Instant::now(), None::<Instant>);
+            let (mut pulse, mut last, mut sent, mut shown) = (Pulse::default(), [[0; 3]; 2], [0; 3], [0; 3]);
+            let (mut headset, mut looked) = (Instant::now(), [None::<Instant>; 2]);
             let mut listen = Spectrum::start();
             while !stop.load(Ordering::Relaxed)
                 && let Some(bars) = listen.as_mut().and_then(|s| s.look())
             {
-                let (colour, wait) = wish.lock().map_or((None, true), |w| *w);
-                let now = pulse.step(bars, colour);
-                if !wait {
+                let Ok(want) = wish.lock().map(|w| w.clone()) else { break };
+                let now = pulse.step(bars, want.colour);
+                if !want.wait {
                     // Now and then also for a device that was plugged in meanwhile.
-                    let find = looked.is_none_or(|t| t.elapsed() > Duration::from_secs(10));
-                    if let Some(t) = lights.as_ref().filter(|_| (now != last || find) && !extras::PULSING.swap(true, Ordering::Relaxed)) {
-                        last = now;
-                        if find {
-                            looked = Some(Instant::now());
+                    for (i, kind) in [extras::MOUSE, extras::ORB].into_iter().enumerate().filter(|(i, _)| !want.own[*i]) {
+                        let now = now.map(|v| (v as u16 * want.levels[i] as u16 / 100) as u8);
+                        let find = looked[i].is_none_or(|t| t.elapsed() > Duration::from_secs(10));
+                        if let Some(t) = lights.as_ref().filter(|_| (now != last[i] || find) && !extras::PULSING[i].swap(true, Ordering::Relaxed)) {
+                            last[i] = now;
+                            if find {
+                                looked[i] = Some(Instant::now());
+                            }
+                            t.send(extras::Job::Pulse(kind, find, now));
                         }
-                        let _ = t.send(extras::Job::Pulse(find, now));
+                    }
+                    if let Some(t) = rig.as_ref().filter(|_| now != shown) {
+                        shown = now;
+                        let _ = t.send(super::rig::Job::Pulse(now, want.rgb.clone()));
                     }
                     let c = pulse::coarse(now);
                     if c != sent && headset.elapsed() >= HEADSET_EVERY {
@@ -321,7 +345,9 @@ impl State {
         if let Some(m) = &self.board.music
             && let Ok(mut w) = m.wish.lock()
         {
-            *w = (self.s.desk.color.filter(|c| *c != RAINBOW), self.muted_red());
+            let d = &self.s.desk;
+            *w = Wish { colour: d.color.filter(|c| *c != RAINBOW), wait: self.muted_red(), own: d.own_lights, rgb: d.own_rgb.iter().cloned().collect(),
+                levels: [extras::MOUSE, extras::ORB].map(|k| d.level(extras::key(k))) };
         }
     }
 
@@ -341,6 +367,7 @@ impl State {
         );
         ui.set_mic(b.mic);
         ui.set_ear(b.ear);
+        ui.set_raw(b.raw);
         ui.set_volume(b.volume as f32);
         let (note, action) = self.board_note();
         ui.set_note(note.into());
@@ -377,6 +404,7 @@ impl State {
             s.sync()
         });
         on!(on_set_ear(v) => |s| { s.s.board.ear = v; s.dirty(); s.sync() });
+        on!(on_set_raw(v) => |s| { s.s.board.raw = v; s.dirty(); s.sync() });
         on!(on_set_volume(v) => |s| { s.s.board.volume = v.round() as u8; s.dirty(); s.sync() });
         on!(on_fix() => |s| s.update_addon());
         on!(on_set_part(i, v) => |s| s.edit_custom(|c| if let Some(p) = c.parts.get_mut(i as usize) { *p = v.round() as u8 }));

@@ -263,12 +263,14 @@ pub struct Board {
     pub mic: bool,
     /// The user hears it.
     pub ear: bool,
+    /// Also for programs that take the microphone raw, past the effects of Windows.
+    pub raw: bool,
     pub volume: u8,
 }
 
 impl Default for Board {
     fn default() -> Self {
-        Board { clips: vec![], mic: false, ear: true, volume: 70 }
+        Board { clips: vec![], mic: false, ear: true, raw: true, volume: 70 }
     }
 }
 
@@ -336,6 +338,17 @@ pub struct DeskScene {
     /// DPI and polling rate by mouse.
     pub mice: BTreeMap<String, (u16, u16)>,
     pub light: Option<Paint>,
+    pub look: Option<Look>,
+}
+
+/// The colours of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub palette: u8,
+    pub daylight: bool,
+    pub daylight_auto: bool,
+    pub accent: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +402,18 @@ pub struct Desk {
     pub color: Option<[u8; 3]>,
     /// The mouse and the microphone, if they got a light of their own after that.
     pub own_lights: [bool; 2],
+    /// The same for any other device with lights.
+    pub own_rgb: std::collections::BTreeSet<String>,
+    /// The headset keeps its own light.
+    pub own_headset: bool,
+    /// How bright each device shows the light of the desk, in percent. All others: fully.
+    pub levels: BTreeMap<String, u8>,
+    /// What the keyboard showed before the desk coloured it: effect, brightness, speed, rainbow, colour.
+    pub keyboard_before: Option<(i32, i32, i32, bool, [u8; 3])>,
+    /// Switched off as a whole. What was chosen is kept for the next time.
+    pub off: bool,
+    /// How the desk was before a scene was chosen by hand.
+    pub home: Option<Box<DeskScene>>,
     pub popups: bool,
     pub battery_alerts: bool,
     /// Sound goes to the headset when it is switched on, and back when it is off.
@@ -412,6 +437,12 @@ impl Default for Desk {
             before: None,
             color: None,
             own_lights: [false; 2],
+            own_rgb: Default::default(),
+            own_headset: false,
+            levels: BTreeMap::new(),
+            keyboard_before: None,
+            off: false,
+            home: None,
             popups: true,
             battery_alerts: true,
             follow: false,
@@ -425,6 +456,10 @@ impl Default for Desk {
 }
 
 impl Desk {
+    pub fn level(&self, id: &str) -> u8 {
+        self.levels.get(id).copied().unwrap_or(100)
+    }
+
     pub fn put(&mut self, scene: DeskScene) {
         match self.scenes.iter_mut().find(|s| s.name == scene.name) {
             Some(s) => *s = scene,
@@ -445,7 +480,7 @@ impl Desk {
     }
 
     fn sanitize(&mut self) {
-        for s in self.scenes.iter_mut().chain(self.before.as_deref_mut()) {
+        for s in self.scenes.iter_mut().chain(self.before.as_deref_mut()).chain(self.home.as_deref_mut()) {
             if let Some(p) = &mut s.sound {
                 p.eq.sanitize();
                 p.pitch = p.pitch.clamp(-12, 12);
@@ -456,6 +491,7 @@ impl Desk {
                 d.volume = d.volume.map(|v| v.min(100));
             }
         }
+        self.levels.values_mut().for_each(|v| *v = (*v).clamp(5, 100));
         self.scenes.retain(|s| !s.name.trim().is_empty());
         let names: Vec<_> = self.scenes.iter().map(|s| s.name.clone()).collect();
         self.rules.retain(|r| names.contains(&r.scene));
@@ -467,11 +503,15 @@ impl Desk {
 pub struct Prefs {
     pub palette: u8,
     pub daylight: bool,
+    /// Light or dark, as Windows shows its apps.
+    pub daylight_auto: bool,
+    /// The user's own colour instead of that of the theme.
+    pub accent: Option<[u8; 3]>,
     pub hide_screens: bool,
-    pub openrgb: bool,
     pub battery_style: u8,
     pub headset_icon: bool,
     pub mouse_icon: bool,
+    pub keyboard_icon: bool,
     pub start_with_windows: bool,
     pub reduce_motion: bool,
     pub tray_tip_shown: bool,
@@ -481,9 +521,29 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { palette: 0, daylight: false, hide_screens: false, openrgb: false, battery_style: 0, headset_icon: true, mouse_icon: true,
+        Prefs { palette: 0, daylight: false, daylight_auto: false, accent: None, hide_screens: false, battery_style: 0, headset_icon: true, mouse_icon: true, keyboard_icon: true,
             start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false }
     }
+}
+
+impl Prefs {
+    pub fn look(&self) -> Look {
+        Look { palette: self.palette, daylight: self.daylight, daylight_auto: self.daylight_auto, accent: self.accent }
+    }
+    pub fn wear(&mut self, l: Look) {
+        (self.palette, self.daylight, self.daylight_auto, self.accent) = (l.palette, l.daylight, l.daylight_auto, l.accent);
+    }
+}
+
+/// A colour that can be read on every dark theme, or on every light one, and that can be written on.
+pub fn readable(color: [u8; 3], daylight: bool) -> [u8; 3] {
+    let line = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let bright = |c: [f32; 3]| 0.2126 * line(c[0]) + 0.7152 * line(c[1]) + 0.0722 * line(c[2]);
+    let c = color.map(|v| f32::from(v) / 255.);
+    let toward = if daylight { 0. } else { 1. };
+    let mixed = |part: f32| c.map(|v| v + (toward - v) * part);
+    let part = (0..=20).map(|i| i as f32 / 20.).find(|p| if daylight { bright(mixed(*p)) <= 0.15 } else { bright(mixed(*p)) >= 0.28 });
+    mixed(part.unwrap_or(1.)).map(|v| (v * 255.).round() as u8)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -547,7 +607,20 @@ pub struct Control {
     pub known_games: Vec<String>,
     pub remote: bool,
     pub remote_key: String,
+    /// The buttons of the first page, as commands.
+    pub tiles: Vec<String>,
+    /// Shortcuts rest. The quick panel still opens.
+    pub paused: bool,
+    /// What the keyboard's triggers do while a game runs, by file name. 0: as they are, 1: no SOCD,
+    /// 2: no SOCD and no Rapid Trigger, 3: Rapid Trigger without SOCD.
+    pub game_keys: BTreeMap<String, u8>,
 }
+
+/// What the first page of Control has until it is changed.
+pub const TILES: [&str; 12] =
+    ["mute", "speakers", "play", "next", "equalizer", "voice", "desk", "music-lights", "next-output", "next-input", "next-scene", "stop-sounds"];
+/// Buttons there were once.
+const GONE: [&str; 4] = ["awake", "screenshot", "screens-off", "lock"];
 
 impl Default for Control {
     fn default() -> Self {
@@ -566,6 +639,9 @@ impl Default for Control {
             known_games: vec![],
             remote: false,
             remote_key: String::new(),
+            tiles: TILES.map(Into::into).into(),
+            paused: false,
+            game_keys: BTreeMap::new(),
         }
     }
 }
@@ -577,6 +653,17 @@ impl Control {
             l.level = l.level.map(|v| v.min(100));
             l.group = l.group.filter(|g| *g < 4);
         }
+        for (old, new) in GONE.iter().zip(&TILES[8..]) {
+            if let Some(i) = self.tiles.iter().position(|t| t == old) {
+                if self.tiles.iter().any(|t| t == new) {
+                    self.tiles.remove(i);
+                } else {
+                    self.tiles[i] = (*new).into();
+                }
+            }
+        }
+        self.tiles.truncate(12);
+        self.game_keys.retain(|_, plan| *plan < 4);
         self.shortcuts.truncate(100);
         for (i, s) in self.shortcuts.iter_mut().enumerate() {
             s.id = i as u32 + 1;
@@ -596,6 +683,8 @@ pub struct Settings {
     pub button_maps: BTreeMap<String, BTreeMap<u8, u8>>,
     /// No entry means the endpoint follows the original system-wide filters.
     pub endpoint_fx: BTreeMap<String, EndpointFx>,
+    /// The default output has no page of its own any more. What it had went to the equalizer.
+    pub one_output: bool,
     pub prefs: Prefs,
     pub desk: Desk,
     pub control: Control,
@@ -610,6 +699,31 @@ pub struct Settings {
     pub devices: BTreeMap<String, DeviceSettings>,
     /// The lights of a mouse and a microphone. No entry leaves them alone.
     pub lamps: BTreeMap<String, Light>,
+    pub triggers: Triggers,
+}
+
+/// Which keys of the keyboard the trigger settings are for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Triggers {
+    /// 0: WASD, 1: every key, 2: the chosen ones.
+    pub scope: u8,
+    pub keys: std::collections::BTreeSet<u8>,
+    /// Actuation and reset of the Rapid Trigger that was applied last, in tenths of a millimetre.
+    pub rapid: Option<(u8, u8)>,
+    /// The game the keyboard is set for right now and how, and what to put back afterwards.
+    pub game: Option<(String, u8)>,
+    pub before: Option<KeysBefore>,
+}
+
+/// How the keyboard was before a game.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeysBefore {
+    /// SOCD was on.
+    pub socd: bool,
+    /// Mode and values as the keyboard gives them, and the keys that had them.
+    pub sets: Vec<(u8, [u8; 8], Vec<u8>)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -617,10 +731,9 @@ pub struct Settings {
 pub struct EndpointFx {
     pub character: VoicePreset,
     pub speaker_trim: [i8; 10],
-    /// Keep the trusted correction separate from arbitrary imported filters.
-    pub pebble_v3: bool,
-    /// Optional listening curve, separate from the measured correction.
-    pub pebble_preset: Option<u8>,
+    /// Optional listening curve.
+    #[serde(alias = "pebble_preset")]
+    pub listening_preset: Option<u8>,
     /// Optional Find My Voice output trim, in percent.
     pub voice_level: Option<u8>,
     pub imported: Option<EqState>,
@@ -638,12 +751,11 @@ impl EndpointFx {
         self.tone=[0;3];
         self.speaker_trim=[0;10];
         self.imported=None;
-        self.pebble_preset=None;
-        self.pebble_v3=false;
+        self.listening_preset=None;
     }
     pub fn is_flat(&self)->bool {
         !self.shared && !self.bypass && self.tone==[0;3] && self.speaker_trim==[0;10] &&
-        self.imported.is_none() && self.pebble_preset.is_none() && !self.pebble_v3
+        self.imported.is_none() && self.listening_preset.is_none()
     }
     fn sanitize(&mut self) {
         self.speaker_trim = self.speaker_trim.map(|v| v.clamp(-12, 12));
@@ -672,6 +784,7 @@ impl Default for Settings {
             hotkeys: BTreeMap::new(),
             custom_keys: BTreeMap::new(),
             endpoint_fx: BTreeMap::new(),
+            one_output: false,
             prefs: Prefs::default(),
             desk: Desk::default(),
             control: Control::default(),
@@ -687,6 +800,7 @@ impl Default for Settings {
             presets: vec![],
             devices: BTreeMap::new(),
             lamps: BTreeMap::new(),
+            triggers: Triggers::default(),
         }
     }
 }

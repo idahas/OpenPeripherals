@@ -1,9 +1,28 @@
 //! QK61HE-AL only. Report offsets below exclude HID report ID 1.
 //! Firmware layout and command formats follow https://he.qwertykey.eu/.
 use hidapi::{HidApi, HidDevice};
+use openperipherals::model::KeysBefore;
 type Result<T> = std::result::Result<T, &'static str>;
 type Report = [u8; 63];
-const WASD: [(u8, u8); 4] = [(2, 2), (3, 2), (3, 3), (3, 4)];
+/// A key is row × 22 + column. The table is that of the maker for this model.
+pub(super) const WASD: [u8; 4] = [46, 68, 69, 70];
+type Key = (u8, &'static str, f32);
+/// Each row of the keyboard: the key, what it says and its width. Fn is fixed and has no number.
+pub const ROWS: [&[Key]; 5] = [
+    &[(22, "Esc", 1.), (23, "1", 1.), (24, "2", 1.), (25, "3", 1.), (26, "4", 1.), (27, "5", 1.), (28, "6", 1.), (29, "7", 1.), (30, "8", 1.),
+        (31, "9", 1.), (32, "0", 1.), (33, "-", 1.), (34, "=", 1.), (36, "Back", 2.)],
+    &[(44, "Tab", 1.5), (45, "Q", 1.), (46, "W", 1.), (47, "E", 1.), (48, "R", 1.), (49, "T", 1.), (50, "Y", 1.), (51, "U", 1.), (52, "I", 1.),
+        (53, "O", 1.), (54, "P", 1.), (55, "[", 1.), (56, "]", 1.), (58, "\\", 1.5)],
+    &[(66, "Caps", 1.75), (68, "A", 1.), (69, "S", 1.), (70, "D", 1.), (71, "F", 1.), (72, "G", 1.), (73, "H", 1.), (74, "J", 1.), (75, "K", 1.),
+        (76, "L", 1.), (77, ";", 1.), (78, "'", 1.), (80, "Enter", 2.25)],
+    &[(88, "Shift", 2.25), (90, "Z", 1.), (91, "X", 1.), (92, "C", 1.), (93, "V", 1.), (94, "B", 1.), (95, "N", 1.), (96, "M", 1.), (97, ",", 1.),
+        (98, ".", 1.), (99, "/", 1.), (100, "Shift", 2.75)],
+    &[(110, "Ctrl", 1.25), (111, "Win", 1.25), (112, "Alt", 1.25), (116, "Space", 6.25), (119, "Alt", 1.25), (120, "Menu", 1.25), (121, "Ctrl", 1.25),
+        (0, "Fn", 1.25)],
+];
+pub(super) fn keys() -> impl Iterator<Item = &'static Key> {
+    ROWS.iter().flat_map(|r| r.iter()).filter(|k| k.0 != 0)
+}
 const BUSY: &str = "Keyboard unavailable. Close Studio and check the USB connection.";
 const UNKNOWN: &str = "Unexpected keyboard response. Check your settings in Studio.";
 const VERIFY: &str = "Could not confirm all changes. Check the keyboard in Studio.";
@@ -77,8 +96,8 @@ impl Board {
         }
         Err(UNKNOWN)
     }
-    fn key(&self, (r, c): (u8, u8)) -> Result<Report> {
-        self.read(&[33, 0, 0, 0, 24, 5, r, c], 0)
+    fn key(&self, slot: u8) -> Result<Report> {
+        self.read(&[33, 0, 0, 0, 24, 5, slot / 22, slot % 22], 0)
     }
     fn pairs(&self) -> Result<[u8; 80]> {
         let mut out = [0; 80];
@@ -94,6 +113,31 @@ impl Board {
             1 => Ok(true),
             _ => Err(UNKNOWN),
         }
+    }
+    /// All rules for opposite keys at once. They stay in the keyboard.
+    fn set_power(&self, on: bool) -> Result<()> {
+        if self.power()? == on {
+            return Ok(());
+        }
+        self.send(&[36, 3, 0, 0, 1, on as u8])?;
+        for wait in [20, 60, 150] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            if self.power()? == on {
+                return Ok(());
+            }
+        }
+        Err(VERIFY)
+    }
+    /// The values as the keyboard gives them.
+    fn set_keys(&self, mode: u8, values: [u8; 8], keys: &[u8]) -> Result<()> {
+        self.send(&raw(mode, values, keys))?;
+        for key in keys {
+            let q = self.key(*key)?;
+            if q[6] != mode || q[7] != values[0] || q[11] != values[4] || (mode != 0 && q[9..11] != values[2..4]) {
+                return Err(VERIFY);
+            }
+        }
+        Ok(())
     }
     fn apply_pair(&self, choice: i32) -> Result<()> {
         let mut pages = self.pairs()?;
@@ -140,21 +184,114 @@ fn edit(pages: &mut [u8; 80], choice: i32, power: bool) -> Result<Option<usize>>
     pages[i * 4..i * 4 + 4].copy_from_slice(&rule);
     Ok(Some(i / 10))
 }
-fn trigger(rapid: bool, travel: i32, reset: i32) -> Result<Report> {
-    if !(1..=33).contains(&travel) || !(1..=15).contains(&reset) {
-        return Err(UNKNOWN);
-    }
+/// The keys as the keyboard counts them, one bit for each.
+fn raw(mode: u8, values: [u8; 8], keys: &[u8]) -> Report {
     let mut p = [0; 63];
     p[0] = 33;
     p[4] = 24;
-    p[5] = if rapid { 13 } else { 0 };
-    for (r, c) in WASD {
-        p[6 + c as usize] |= 1 << r;
+    p[5] = mode;
+    for k in keys {
+        p[6 + (k % 22) as usize] |= 1 << (k / 22);
+    }
+    p[28..36].copy_from_slice(&values);
+    p
+}
+fn trigger(rapid: bool, travel: i32, reset: i32, keys: &[u8]) -> Result<Report> {
+    if !(1..=33).contains(&travel) || !(1..=15).contains(&reset) {
+        return Err(UNKNOWN);
     }
     let [lo, hi] = (travel as u16 * 10).to_le_bytes();
     let step = if rapid { reset as u8 * 10 } else { 0 };
-    p[28..36].copy_from_slice(&[lo, lo, step, step, hi, hi, 0, 0]);
-    Ok(p)
+    Ok(raw(if rapid { 13 } else { 0 }, [lo, lo, step, step, hi, hi, 0, 0], keys))
+}
+
+/// The keyboard says how far its keys are pressed as long as this lives. They type all the while.
+pub(super) struct Live(Board);
+impl Live {
+    pub fn open() -> Result<Self> {
+        let all: Vec<u8> = keys().map(|k| k.0).collect();
+        let live = Live(Board::open()?);
+        live.0.send(&raw(2, [0; 8], &all))?;
+        Ok(live)
+    }
+    /// The next key that moved and how far it is down, in hundredths of a millimetre.
+    pub fn read(&self, wait: i32) -> Result<Option<(u8, u16)>> {
+        loop {
+            let mut frame = [0; 64];
+            match self.0.0.read_timeout(&mut frame, wait) {
+                Ok(0) => return Ok(None),
+                Ok(_) => {
+                    if let Some(k) = moved(&frame) {
+                        return Ok(Some(k));
+                    }
+                }
+                Err(_) => return Err(BUSY),
+            }
+        }
+    }
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = self.0.send(&[33, 0, 0, 0, 24, 3]);
+    }
+}
+fn moved(frame: &[u8; 64]) -> Option<(u8, u16)> {
+    let p = &frame[1..];
+    (frame[0] == 1 && p[0] == 33 && p[5] == 1 && p[6] < 6 && p[7] < 22).then(|| (p[6] * 22 + p[7], u16::from_le_bytes([p[8], p[9]])))
+}
+
+/// Set the keyboard for a game. `before` tells how it was, as soon as something is changed.
+/// 1: no SOCD, 2: no Rapid Trigger either, 3: Rapid Trigger for the given keys.
+pub(super) fn game(plan: u8, (travel, reset): (u8, u8), rapid: &[u8], before: &mut Option<KeysBefore>) -> Result<bool> {
+    let h = Board::open()?;
+    let mut sets: Vec<(u8, [u8; 8], Vec<u8>)> = vec![];
+    if plan > 1 {
+        config(&h)?;
+        for (k, ..) in keys() {
+            let q = h.key(*k)?;
+            // A key with a function of its own, set in Studio, keeps that.
+            let on = matches!(q[6], 12 | 13);
+            if !(on || q[6] == 0 && plan == 3 && rapid.contains(k)) {
+                continue;
+            }
+            let values: [u8; 8] = q[7..15].try_into().unwrap();
+            match sets.iter_mut().find(|s| (s.0, s.1) == (q[6], values)) {
+                Some(s) => s.2.push(*k),
+                None => sets.push((q[6], values, vec![*k])),
+            }
+        }
+    }
+    let was = KeysBefore { socd: h.power()?, sets };
+    let changed = was.socd || !was.sets.is_empty();
+    *before = Some(was.clone());
+    h.set_power(false)?;
+    for (_, v, keys) in &was.sets {
+        let (fast, plain): (Vec<u8>, Vec<u8>) = keys.iter().partition(|k| plan == 3 && rapid.contains(k));
+        if !plain.is_empty() {
+            h.set_keys(0, [v[0], v[0], 0, 0, v[4], v[4], 0, 0], &plain)?;
+        }
+        if !fast.is_empty() {
+            let p = trigger(true, travel.into(), reset.into(), &fast)?;
+            h.set_keys(p[5], p[28..36].try_into().unwrap(), &fast)?;
+        }
+    }
+    Ok(changed)
+}
+
+/// Put back what `game` has changed.
+pub(super) fn restore(before: &KeysBefore) -> Result<()> {
+    if !before.socd && before.sets.is_empty() {
+        return Ok(());
+    }
+    let h = Board::open()?;
+    for (mode, values, keys) in &before.sets {
+        // Read from a file, so nothing else gets through to the keyboard.
+        if !matches!(mode, 0 | 12 | 13) || keys.iter().any(|k| !self::keys().any(|x| x.0 == *k)) {
+            return Err(UNKNOWN);
+        }
+        h.set_keys(*mode, *values, keys)?;
+    }
+    if before.socd { h.set_power(true) } else { Ok(()) }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Settings {
@@ -167,6 +304,8 @@ pub(super) struct Settings {
     /// All colours instead of one.
     pub rainbow: bool,
     pub speed: i32,
+    /// The keys with Rapid Trigger.
+    pub rapid: Vec<u8>,
     pub status: String,
 }
 impl Default for Settings {
@@ -180,6 +319,7 @@ impl Default for Settings {
             rgb: [82, 218, 218],
             rainbow: false,
             speed: 50,
+            rapid: vec![],
             status: String::new(),
         }
     }
@@ -256,10 +396,12 @@ pub(super) fn inspect(performance: bool) -> Result<Settings> {
     if s.mode == 1 {
         s.reset = ((u16::from_le_bytes([w[9], w[13]]) as i32 + 5) / 10).clamp(1, 15);
     }
-    s.status = format!(
-        "W reads {:.2} mm. Sliders use 0.1 mm steps.",
-        travel as f32 / 100.
-    );
+    for (k, ..) in keys() {
+        if matches!(h.key(*k)?[6], 12 | 13) {
+            s.rapid.push(*k);
+        }
+    }
+    s.status = format!("Rapid Trigger is on for {} of {} keys. W acts at {:.2} mm.", s.rapid.len(), keys().count(), travel as f32 / 100.);
     Ok(s)
 }
 pub(super) fn light(
@@ -303,20 +445,29 @@ pub(super) fn light(
 fn step(percent: i32) -> u8 {
     ((percent.clamp(0, 100) + 12) / 25) as u8
 }
-pub(super) fn run(op: &str, a: i32, b: i32, c: i32) -> Result<String> {
+/// Returns what to tell, and the keys that were set.
+pub(super) fn run(op: &str, a: i32, b: i32, c: i32, wanted: &[u8]) -> Result<(String, Vec<u8>)> {
+    if op == "keys" && wanted.is_empty() {
+        return Err("Choose at least one key first.");
+    }
     let h = Board::open()?;
     match op {
         "keys" => {
             config(&h)?;
-            for key in WASD {
-                if !matches!(h.key(key)?[6], 0 | 12 | 13) {
-                    return Err("Custom WASD mapping detected. Use Studio.");
+            // A key with a function of its own, set in Studio, keeps that.
+            let mut keys = vec![];
+            for key in wanted {
+                if matches!(h.key(*key)?[6], 0 | 12 | 13) {
+                    keys.push(*key);
                 }
             }
-            let p = trigger(a == 1, b, c)?;
+            if keys.is_empty() {
+                return Err("These keys have functions of their own. Use Studio.");
+            }
+            let p = trigger(a == 1, b, c, &keys)?;
             h.send(&p)?;
-            for key in WASD {
-                let q = h.key(key)?;
+            for key in &keys {
+                let q = h.key(*key)?;
                 if q[6] != p[5]
                     || q[7] != p[28]
                     || q[11] != p[32]
@@ -325,11 +476,14 @@ pub(super) fn run(op: &str, a: i32, b: i32, c: i32) -> Result<String> {
                     return Err(VERIFY);
                 }
             }
+            let left = wanted.len() - keys.len();
+            let rest = if left > 0 { format!(" {left} with functions of their own were left alone.") } else { String::new() };
+            return Ok((format!("Confirmed by the keyboard for {} keys.{rest}", keys.len()), keys));
         }
         "pair" => h.apply_pair(a)?,
         _ => return Err(UNKNOWN),
     }
-    Ok("Confirmed by the keyboard.".into())
+    Ok(("Confirmed by the keyboard.".into(), vec![]))
 }
 #[cfg(test)]
 mod tests {
@@ -339,12 +493,58 @@ mod tests {
         assert_eq!([0, 25, 50, 75, 100].map(step), [0, 1, 2, 3, 4]);
     }
     #[test]
+    fn every_key_has_one_place() {
+        let all: std::collections::BTreeSet<u8> = keys().map(|k| k.0).collect();
+        assert_eq!((all.len(), keys().count()), (60, 60));
+        for r in ROWS {
+            assert_eq!(r.iter().map(|k| k.2).sum::<f32>(), 15.);
+        }
+        for (k, name) in WASD.iter().zip(["W", "A", "S", "D"]) {
+            assert!(keys().any(|x| x.0 == *k && x.1 == name));
+        }
+        let list: Vec<u8> = all.iter().copied().collect();
+        let p = trigger(true, 10, 2, &list).unwrap();
+        let bits: Vec<u8> = (0..132u8).filter(|k| p[6 + (k % 22) as usize] & (1 << (k / 22)) != 0).collect();
+        assert_eq!(bits, list);
+        assert!(run("keys", 1, 10, 2, &[]).is_err());
+    }
+    /// Reads only. Needs the keyboard: cargo test -- --ignored every_key_answers
+    #[test]
+    #[ignore]
+    fn every_key_answers() {
+        let s = inspect(true).unwrap();
+        println!("{} {:?}", s.status, s.rapid);
+        let l = inspect(false).unwrap();
+        println!("{} mode {} level {} rainbow {} {:?}", l.status, l.mode, l.level, l.rainbow, l.rgb);
+        let h = Board::open().unwrap();
+        for (k, name, _) in keys() {
+            let p = h.key(*k).unwrap();
+            println!("{name} {k}: mode {} travel {}", p[6], u16::from_le_bytes([p[7], p[11]]));
+        }
+    }
+    #[test]
     fn only_wasd() {
-        let p = trigger(true, 30, 3).unwrap();
+        let p = trigger(true, 30, 3, &WASD).unwrap();
         assert_eq!(&p[6..11], &[0, 0, 12, 8, 8]);
         assert_eq!(&p[11..28], &[0; 17]);
         assert_eq!(&p[28..36], &[44, 44, 30, 30, 1, 1, 0, 0]);
-        assert!(trigger(false, 40, 1).is_err());
+        assert!(trigger(false, 40, 1, &WASD).is_err());
+    }
+    #[test]
+    fn a_moving_key_is_understood() {
+        let mut f = [0; 64];
+        f[..12].copy_from_slice(&[1, 33, 0, 0, 0, 5, 1, 2, 2, 0x2c, 1, 0]);
+        assert_eq!(moved(&f), Some((46, 300)));
+        f[8] = 22;
+        assert_eq!(moved(&f), None);
+        f[1] = 7;
+        assert_eq!(moved(&f), None);
+    }
+    #[test]
+    fn a_file_cannot_set_other_keys() {
+        let bad = |mode, key| KeysBefore { socd: false, sets: vec![(mode, [0; 8], vec![key])] };
+        assert!(restore(&KeysBefore::default()).is_ok());
+        assert!(restore(&bad(13, 131)).is_err() && restore(&bad(7, 46)).is_err());
     }
     #[test]
     fn keep_other_rules() {

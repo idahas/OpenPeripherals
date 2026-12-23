@@ -1,7 +1,7 @@
 //! Everything that is told to the app in short texts: shortcuts, the quick panel, the phone. And
 //! what keeps the sound as the user wants it: the order of devices and the volume of each app.
 use super::{CUSTOM, State, engine, post, put, shortcuts::keys, with};
-use crate::{DeviceRow, FindingRow, GameRow, QuickPanel, QuickRow, ShortcutRow, StepRow, Theme, Tools};
+use crate::{DeviceRow, FindingRow, GameRow, QuickPanel, QuickRow, ShortcutRow, StepRow, Theme, TileRow, Tools};
 use openperipherals::{
     command::{self, Item},
     doctor::{self, Finding},
@@ -16,6 +16,8 @@ use openperipherals::{
     win,
 };
 use slint::{ComponentHandle, Global, ModelRc, Timer, TimerMode, VecModel};
+/// What the keyboard can do while a game runs.
+const PLANS: [&str; 4] = ["As it is", "SOCD off", "All off", "Rapid Trigger"];
 use std::{
     collections::BTreeSet,
     rc::Rc,
@@ -33,7 +35,7 @@ const ROWS: usize = 9;
 /// Registered shortcuts: 1 to 6 are the older slots.
 const PANEL: u8 = 7;
 const FIRST: u8 = 10;
-const TABS: [&str; 5] = ["shortcuts", "devices", "games", "phone", "fix"];
+const TABS: [&str; 6] = ["quick", "shortcuts", "devices", "games", "phone", "fix"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Source {
@@ -84,11 +86,22 @@ pub(super) struct Runtime {
     edit: Option<usize>,
     picks: Vec<Item>,
 
+    /// Whether the headset has said if it is on.
+    heard: bool,
     connected: Option<BTreeSet<String>>,
     changed: Option<Instant>,
     remote: Option<Remote>,
     findings: Vec<Finding>,
     checking: bool,
+
+    /// What happens when the time is up.
+    timer: Option<(Instant, String)>,
+    /// The keyboard is being set for a game, how often that failed, and when it is tried again.
+    pub(super) keys_busy: bool,
+    pub(super) keys_failed: u32,
+    pub(super) keys_next: Option<Instant>,
+    quick_look: Option<Instant>,
+    tile_rows: Rc<VecModel<TileRow>>,
 
     shortcut_rows: Rc<VecModel<ShortcutRow>>,
     step_rows: Rc<VecModel<StepRow>>,
@@ -290,10 +303,75 @@ impl State {
                 Ok(label)
             }
             "next-output" | "next-input" => self.next_device(what == "next-input"),
-            "play" | "next" | "previous" => {
-                let key = [("play", 0xb3), ("next", 0xb0), ("previous", 0xb1)].iter().find(|k| k.0 == what).map_or(0xb3, |k| k.1);
-                self.type_later(vec![Typed::Keys(Chord { key, modifiers: 0 })]);
+            "play" | "next" | "previous" | "stop-music" | "record" | "desktop" | "clipboard" => {
+                // Alt is 1 and the Windows key 8.
+                let (key, modifiers) = match what {
+                    "next" => (0xb0, 0),
+                    "previous" => (0xb1, 0),
+                    "stop-music" => (0xb2, 0),
+                    "record" => (0x52, 9),
+                    "desktop" => (0x44, 8),
+                    "clipboard" => (0x56, 8),
+                    _ => (0xb3, 0),
+                };
+                self.type_later(vec![Typed::Keys(Chord { key, modifiers })]);
                 nothing
+            }
+            "sleep" => {
+                if engine::demo() {
+                    return nothing;
+                }
+                thread::spawn(|| {
+                    // Letting go of the key would wake it up again.
+                    released();
+                    thread::sleep(Duration::from_millis(400));
+                    if !win::sleep() {
+                        post(|s| s.say("Windows did not allow that."));
+                    }
+                });
+                nothing
+            }
+            "pin" => {
+                let front = if win::in_front() { self.control.back } else { win::front_window() };
+                Ok(if win::pin(front)? { "The window stays on top" } else { "The window is a normal one again" }.into())
+            }
+            "brightness" => {
+                let by = arg.parse::<i32>().ok().filter(|n| n.abs() <= 100).ok_or("Say how much, such as +10.")?;
+                if !engine::demo() {
+                    thread::spawn(move || {
+                        let note = brighten(by);
+                        post(move |s| s.pop(note, false));
+                    });
+                }
+                nothing
+            }
+            "desk" => {
+                self.switch_desk(self.s.desk.off);
+                nothing
+            }
+            "music-lights" => {
+                if self.s.desk.off && self.s.desk.music_light {
+                    self.switch_desk(true);
+                } else {
+                    self.desk_option(5);
+                }
+                Ok(if self.s.desk.music_light { "Lights follow the music" } else { "Lights no longer follow the music" }.into())
+            }
+            "pause-shortcuts" => {
+                self.s.control.paused = !self.s.control.paused;
+                self.changed();
+                Ok(if self.s.control.paused { "Shortcuts are off" } else { "Shortcuts are on" }.into())
+            }
+            "timer" if off.is_some() => {
+                let was = self.control.timer.take().is_some();
+                self.sync_tools();
+                Ok(if was { "Timer cancelled" } else { "No timer is running" }.into())
+            }
+            "timer" => {
+                let (minutes, what) = command::timer(arg).ok_or("That timer is not known.")?;
+                self.control.timer = Some((Instant::now() + Duration::from_secs(60 * minutes), what.into()));
+                self.sync_tools();
+                Ok(self.timer_text())
             }
             "equalizer" => {
                 let on = !self.eq().on;
@@ -417,8 +495,7 @@ impl State {
         let ui = self.ui();
         match page {
             "mixer" => {
-                crate::Desk::get(&self.ui).set_tab(2);
-                ui.set_sheet("desk".into());
+                ui.set_sheet("mixer".into());
             }
             "desk" | "board" | "sound" => ui.set_sheet(page.into()),
             _ => {
@@ -515,6 +592,9 @@ impl State {
         } else {
             let front = win::front_program().map(|p| file(&p)).unwrap_or_default();
             let Some(s) = choose(&self.s.control.shortcuts, &source, &front).cloned() else { return false };
+            if self.s.control.paused && !resumes(&s) {
+                return false;
+            }
             let mut gesture = Gesture::new(!s.double.is_empty(), !s.hold.is_empty());
             let made = gesture.press(now).map(|m| (s.clone(), m));
             self.control.live.push(Live { source, shortcut: s, gesture });
@@ -612,7 +692,7 @@ impl State {
         self.control.failed.clear();
         let c = &self.s.control;
         let mut wanted: Vec<Chord> = vec![];
-        for s in c.shortcuts.iter().filter(|s| s.app.is_empty() || s.app == self.control.front) {
+        for s in c.shortcuts.iter().filter(|s| (s.app.is_empty() || s.app == self.control.front) && (!c.paused || resumes(s))) {
             if let Some(k) = s.chord.filter(|k| !wanted.contains(k) && Some(*k) != c.panel_key)
                 && !(s.tap.is_empty() && s.double.is_empty() && s.hold.is_empty())
             {
@@ -793,7 +873,7 @@ impl State {
     fn edit_shortcut(&mut self, i: usize) {
         self.control.edit = (i < self.s.control.shortcuts.len()).then_some(i);
         let ui = Tools::get(&self.ui);
-        ui.set_tab(0);
+        ui.set_tab(1);
         ui.set_slot(0);
         self.offer_steps("");
         self.sync_tools();
@@ -941,6 +1021,8 @@ impl State {
         let Some(p) = &self.control.panel else { return };
         let (from, to) = (Theme::get(&self.ui), Theme::get(p));
         to.set_palette(from.get_palette());
+        to.set_own(from.get_own());
+        to.set_accent(from.get_accent());
         to.set_daylight(from.get_daylight());
         to.set_glow_color(from.get_glow_color());
         to.set_still(from.get_still());
@@ -1041,7 +1123,7 @@ impl State {
     // ---------- The order of devices ----------
 
     /// The ends of the headset that is switched off: Windows still lists them.
-    fn asleep(&self) -> BTreeSet<String> {
+    pub(super) fn asleep(&self) -> BTreeSet<String> {
         let Some(w) = self.windows.as_ref().filter(|_| self.name.is_some() && self.desk.headset == Some(false)) else { return BTreeSet::new() };
         let words: Vec<String> = self.name.iter().flat_map(|n| n.split_whitespace()).filter(|w| w.len() > 2).map(str::to_lowercase).collect();
         let named = |d: &&Device| d.kind == Kind::Headset && words.iter().any(|w| d.label().to_lowercase().contains(w));
@@ -1052,8 +1134,12 @@ impl State {
         let Some(w) = &self.windows else { return };
         let asleep = self.asleep();
         let there: BTreeSet<String> = w.outputs.iter().chain(&w.inputs).map(|d| d.id.clone()).filter(|id| !asleep.contains(id)).collect();
+        // The headset was off all the time. Only the app has learned it just now.
+        let learned = !self.control.heard && self.name.is_some() && self.desk.headset.is_some();
+        self.control.heard |= learned;
+        let learned = learned && self.desk.headset == Some(false);
         if self.control.connected.as_ref() != Some(&there) {
-            let first = self.control.connected.replace(there).is_none();
+            let first = self.control.connected.replace(there).is_none() || learned;
             self.control.changed = (!first).then(Instant::now);
         }
         if !self.s.control.rank || self.leaving || self.control.changed.is_none_or(|t| t.elapsed() > SETTLE) {
@@ -1135,7 +1221,7 @@ impl State {
             }
         }
         self.rank_devices();
-        if self.control.edit.is_some() && (self.ui().get_sheet() != "tools" || Tools::get(&self.ui).get_tab() != 0) {
+        if self.control.edit.is_some() && (self.ui().get_sheet() != "tools" || Tools::get(&self.ui).get_tab() != 1) {
             self.done_editing();
         }
         if self.control.record.is_some() && self.ui().get_sheet() != "tools" {
@@ -1178,7 +1264,7 @@ impl State {
             free = format!("{name} ({i})");
             i += 1;
         }
-        let mut scene = self.capture(&free, [true, false, false, true]);
+        let mut scene = self.capture(&free, [true, false, false, true, false]);
         scene.profile = None;
         scene.voice_on = None;
         if let Some(p) = &mut scene.sound {
@@ -1344,13 +1430,13 @@ impl State {
     // ---------- The window ----------
 
     fn opened(&mut self, tab: i32) {
-        if tab == 1
+        if tab == 2
             && let Some(w) = self.windows.clone()
         {
             merge(&mut self.s.control.outputs, &w.outputs, w.output.as_ref());
             merge(&mut self.s.control.inputs, &w.inputs, w.input.as_ref());
         }
-        if tab == 4 {
+        if tab == 5 {
             self.examine();
         }
         self.sync_tools();
@@ -1361,7 +1447,11 @@ impl State {
             return;
         }
         let (ui, c, r) = (Tools::get(&self.ui), &self.s.control, &self.control);
-        let all = if ui.get_tab() == 0 { self.catalogue(true) } else { vec![] };
+        let all = if ui.get_tab() < 2 { self.catalogue(true) } else { vec![] };
+        if ui.get_tab() == 0 {
+            self.sync_quick(&all);
+        }
+        ui.set_paused(c.paused);
         let summary = |s: &Shortcut| {
             let part = |name: &str, steps: &[String]| match steps {
                 [] => None,
@@ -1430,6 +1520,7 @@ impl State {
                 ready: scene.is_some(),
                 sound: scene.and_then(|s| s.sound.as_ref()).map(|p| p.eq.preset.as_str()).unwrap_or_default().into(),
                 dpi: scene.and_then(|s| s.mice.values().next()).map_or(0, |m| m.0.into()),
+                keys: if self.trigger_board() { PLANS[self.game_plan(g) as usize] } else { "" }.into(),
             }
         }));
         ui.set_offer(c.offer_games);
@@ -1450,6 +1541,126 @@ impl State {
         }));
         ui.set_checking(r.checking);
         ui.set_broken(r.findings.iter().any(|f| f.fix.as_ref().is_some_and(|x| doctor::simple(&x.1))));
+    }
+
+    // ---------- Everyday buttons and the timer ----------
+
+    /// What a button says about itself, whether it is lit, and its picture.
+    fn tile(&self, command: &str, all: &[Item]) -> TileRow {
+        let w = self.windows.as_ref();
+        let muted = |id: Option<&String>| id.and_then(|id| Volume::open(id).and_then(|v| v.read()).ok()).is_some_and(|v| v.1);
+        let switch = |title: &str, on: bool, icon: &str| (title.to_string(), if on { "On" } else { "Off" }.to_string(), on, icon.to_string());
+        let mute = |title: &str, on: bool, icon: &str| (title.to_string(), if on { "Muted" } else { "On" }.to_string(), on, icon.to_string());
+        let (title, state, on, icon) = match command {
+            "mute" => mute("Microphone", muted(w.and_then(|w| w.input.as_ref())), "microphone"),
+            "speakers" => mute("Sound", muted(w.and_then(|w| w.output.as_ref())), "volume"),
+            "equalizer" => switch("Equalizer", self.eq().on, "equalizer"),
+            "voice" => switch("Voice changer", self.voice_on, "voice"),
+            "desk" => switch("Desk", !self.s.desk.off, "rgb"),
+            "music-lights" => switch("Music lights", self.s.desk.music_light && !self.s.desk.off, "rgb"),
+            "autopilot" => switch("Autopilot", self.s.desk.autopilot, "skip"),
+            "pause-shortcuts" => switch("Shortcuts", !self.s.control.paused, "keyboard"),
+            _ => {
+                let known = all.iter().find(|i| i.command == command);
+                let icon = match command.split(' ').next().unwrap_or_default() {
+                    "play" | "sound" | "stop-music" => "play",
+                    "next" | "previous" | "next-scene" => "skip",
+                    "sleep" => "moon",
+                    "desktop" | "brightness" | "pin" => "screen",
+                    "record" => "camera",
+                    "timer" => "clock",
+                    "volume" | "front" | "game" | "chat" | "music" | "app" | "front-mute" | "app-mute" => "volume",
+                    "stop-sounds" => "sounds",
+                    "next-output" | "output" => "speakers",
+                    "next-input" | "input" => "microphone",
+                    "bass" | "treble" | "preset" => "equalizer",
+                    "dpi" => "mouse",
+                    "scene" => "rgb",
+                    _ => "",
+                };
+                let state = if command == "next-output" { w.and_then(|w| w.listening()).map(Device::label) } else { known.map(|i| i.about.clone()) };
+                (self.step_name(command, all), state.unwrap_or_default(), false, icon.into())
+            }
+        };
+        TileRow { title: title.into(), state: state.into(), on, icon: icon.into() }
+    }
+
+    fn sync_quick(&self, all: &[Item]) {
+        let ui = Tools::get(&self.ui);
+        put(&self.control.tile_rows, self.s.control.tiles.iter().map(|t| self.tile(t, all)));
+        let w = self.windows.as_ref();
+        let level = |id: Option<&String>| id.and_then(|id| Volume::open(id).and_then(|v| v.read()).ok()).map_or(-1., |v| v.0 as f32);
+        ui.set_volume(level(w.and_then(|w| w.output.as_ref())));
+        ui.set_microphone(level(w.and_then(|w| w.input.as_ref())));
+        ui.set_timer(self.timer_text().into());
+    }
+
+    fn timer_text(&self) -> String {
+        let Some((at, what)) = &self.control.timer else { return String::new() };
+        let what = match what.as_str() {
+            "stop-music" => "The music stops",
+            _ => "This PC goes to sleep",
+        };
+        let left = at.saturating_duration_since(Instant::now()).as_secs();
+        if left >= 60 { format!("{what} in {} min", left.div_ceil(60)) } else { format!("{what} in {left} s") }
+    }
+
+    pub(super) fn quick_tick(&mut self) {
+        if self.control.timer.as_ref().is_some_and(|t| t.0 <= Instant::now()) && !self.leaving {
+            let (at, what) = self.control.timer.take().unwrap_or((Instant::now(), String::new()));
+            // The PC slept meanwhile. Nobody wants it to happen right after waking up.
+            if at.elapsed() < Duration::from_secs(60) {
+                self.run(&what);
+            }
+            self.sync_tools();
+        }
+        let ui = self.ui();
+        let looking = self.ui.window().is_visible() && ui.get_sheet() == "tools" && Tools::get(&self.ui).get_tab() == 0;
+        if looking && self.control.quick_look.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+            self.control.quick_look = Some(Instant::now());
+            self.sync_tools();
+        }
+    }
+
+    fn add_tile(&mut self, i: usize) {
+        let Some(c) = self.control.picks.get(i).map(|p| p.command.clone()) else { return };
+        let tiles = &mut self.s.control.tiles;
+        if c == "talk" {
+            return self.say("Push to talk needs a key or a mouse button. Make a shortcut for it.");
+        }
+        if tiles.contains(&c) {
+            return self.say("This button is there already.");
+        }
+        if tiles.len() >= 12 {
+            return self.say("Twelve buttons are the most. Remove one first.");
+        }
+        tiles.push(c);
+        self.dirty();
+        self.sync_tools();
+    }
+
+    /// A shortcut that only needs its key.
+    fn add_idea(&mut self, i: usize) {
+        let Some((_, tap, double, hold)) = command::IDEAS.get(i) else { return };
+        let before = self.s.control.shortcuts.len();
+        self.new_shortcut(String::new());
+        if let Some(s) = self.s.control.shortcuts.get_mut(before) {
+            let own = |steps: &[&str]| steps.iter().map(|s| s.to_string()).collect();
+            (s.tap, s.double, s.hold) = (own(tap), own(double), own(hold));
+            self.changed();
+            self.start_record(Record::Trigger);
+        }
+    }
+
+    fn copy_shortcut(&mut self, i: usize) {
+        let Some(from) = self.s.control.shortcuts.get(i).cloned() else { return };
+        let before = self.s.control.shortcuts.len();
+        self.new_shortcut(from.app.clone());
+        if let Some(s) = self.s.control.shortcuts.get_mut(before) {
+            // Its key is still to be chosen.
+            *s = Shortcut { id: s.id, chord: None, button: None, ..from };
+            self.changed();
+        }
     }
 
     fn move_device(&mut self, input: bool, i: i32, skip: bool) {
@@ -1474,6 +1685,9 @@ impl State {
     pub(super) fn connect_tools(&self) {
         let (ui, r) = (Tools::get(&self.ui), &self.control);
         ui.set_shortcuts(ModelRc::from(r.shortcut_rows.clone()));
+        ui.set_tiles(ModelRc::from(r.tile_rows.clone()));
+        let ideas = command::IDEAS.map(|i| slint::SharedString::from(i.0));
+        ui.set_ideas(ModelRc::from(ideas.as_slice()));
         ui.set_steps(ModelRc::from(r.step_rows.clone()));
         ui.set_picks(ModelRc::from(r.pick_rows.clone()));
         ui.set_outputs(ModelRc::from(r.output_rows.clone()));
@@ -1488,6 +1702,20 @@ impl State {
             };
         }
         on!(on_opened(tab) => |s| s.opened(tab));
+        on!(on_use_tile(i) => |s| if let Some(c) = s.s.control.tiles.get(i as usize).cloned() { s.run(&c); s.sync_tools() });
+        on!(on_remove_tile(i) => |s| if (i as usize) < s.s.control.tiles.len() { s.s.control.tiles.remove(i as usize); s.dirty(); s.sync_tools() });
+        on!(on_add_tile(i) => |s| s.add_tile(i as usize));
+        on!(on_usual_tiles() => |s| { s.s.control.tiles = Control::default().tiles; s.dirty(); s.sync_tools() });
+        on!(on_turn(what, v) => |s| {
+            let id = s.windows.as_ref().and_then(|w| if what == "mic" { w.input.clone() } else { w.output.clone() });
+            if let Err(e) = s.turn(id, &format!("{}", v.round())) { s.say(e) }
+            s.sync_tools()
+        });
+        on!(on_start_timer(minutes, what) => |s| s.run(&format!("timer {minutes} {what}")));
+        on!(on_stop_timer() => |s| s.run("timer off"));
+        on!(on_add_idea(i) => |s| s.add_idea(i as usize));
+        on!(on_copy(i) => |s| s.copy_shortcut(i as usize));
+        on!(on_pause(v) => |s| { s.s.control.paused = v; s.changed() });
         on!(on_open_panel() => |s| s.toggle_panel());
         on!(on_new_shortcut() => |s| s.new_shortcut(String::new()));
         on!(on_edit(i) => |s| s.edit_shortcut(i as usize));
@@ -1532,6 +1760,7 @@ impl State {
         on!(on_setup_game(i) => |s| if let Some(g) = s.s.control.known_games.get(i as usize).cloned() { let _ = s.setup_game(&g).map(|t| s.say(t)); });
         on!(on_next_sound(i) => |s| s.next_sound(i));
         on!(on_game_dpi(i, by) => |s| s.game_dpi(i, by));
+        on!(on_game_keys(i) => |s| s.next_game_keys(i as usize));
         on!(on_game_shortcut(i) => |s| if let Some(g) = s.s.control.known_games.get(i as usize).cloned() { s.new_shortcut(g) });
         on!(on_forget_game(i) => |s| s.forget_game(i));
         on!(on_set_offer(v) => |s| { s.s.control.offer_games = v; s.dirty(); s.sync_tools() });
@@ -1542,6 +1771,26 @@ impl State {
         on!(on_fix(i) => |s| s.fix(usize::try_from(i).ok()));
         on!(on_restart_sound() => |s| s.run("restart-sound"));
     }
+}
+
+/// A shortcut that switches all of them on again works even while they are off.
+fn resumes(s: &Shortcut) -> bool {
+    [&s.tap, &s.double, &s.hold].into_iter().flatten().any(|c| c == "pause-shortcuts")
+}
+
+/// Turn every screen that lets itself be set, in percent of what it can do.
+fn brighten(by: i32) -> String {
+    use openperipherals::hardware::display;
+    let mut level = None;
+    for d in display::list() {
+        let Ok(rows) = display::controls(&d.id, None) else { continue };
+        let Some(c) = rows.iter().find(|c| c.key == 16 && c.high > c.low) else { continue };
+        let to = (c.value + by * (c.high - c.low) / 100).clamp(c.low, c.high);
+        if display::controls(&d.id, Some((16, to))).is_ok() {
+            level = Some((to - c.low) * 100 / (c.high - c.low));
+        }
+    }
+    level.map_or("No screen lets its brightness be set. Switch on DDC/CI in its menu.".into(), |l| format!("Screen brightness {l}%"))
 }
 
 enum Typed {

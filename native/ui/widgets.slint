@@ -4,17 +4,26 @@ export global Theme {
     in property <int> palette;
     in property <bool> daylight;
     in property <color> glow-color: #ffb02e;
-    out property <color> bg: daylight ? [#eff9fc,#faf5ff,#f0faf3][palette] : [#0f2c36,#241f39,#112e29][palette];
+    // A colour of the user's own instead of the main one.
+    in property <bool> own;
+    in property <color> accent;
+    out property <[string]> names: ["Ocean", "Lilac", "Mint", "Midnight", "Rose", "Ember", "Graphite", "Dune"];
+    // The background and the main colour of every theme, also for the samples in the settings.
+    out property <[color]> backs: daylight ? [#eff9fc,#faf5ff,#f0faf3,#f2f6fb,#fff5f8,#fff6f2,#f6f7f8,#fcf8ee]
+        : [#0f2c36,#241f39,#112e29,#000000,#351a28,#2e1713,#1c1e21,#2c261a];
+    out property <[color]> leds: daylight ? [#975100,#7139ac,#006552,#1a5fae,#b3295f,#b1400f,#3a4149,#7d5b00]
+        : [#ffbb46,#d1a5ff,#6ee1b3,#5eb5ff,#ff9dbd,#ff8f5c,#e3e7ec,#f0d078];
+    out property <color> bg: backs[palette];
     out property <color> text: daylight ? #17303c : #f3f7fa;
-    out property <color> muted: daylight ? [#416171,#695578,#426757][palette] : [#a1c2c6,#c6b8dc,#a3cbbd][palette];
-    out property <color> track: daylight ? [#b7d3de,#d4c6e7,#b1d6c6][palette] : [#2b525e,#504369,#29574b][palette];
-    out property <color> panel: daylight ? [#dbeef6,#eee4fa,#def2e7][palette] : [#1a3e4a,#362c50,#1a4037][palette];
+    out property <color> muted: daylight ? [#416171,#695578,#426757,#4b5f78,#7a4f60,#7a5446,#565b62,#6b5f42][palette] : [#a1c2c6,#c6b8dc,#a3cbbd,#9fb0c4,#dfb5c6,#dfb9ac,#b3b7bd,#d3c7aa][palette];
+    out property <color> track: daylight ? [#b7d3de,#d4c6e7,#b1d6c6,#c2d1e4,#ecc4d2,#eec9ba,#cfd3d8,#ddd0ae][palette] : [#2b525e,#504369,#29574b,#25303f,#643548,#5f352b,#42464c,#574c35][palette];
+    out property <color> panel: daylight ? [#dbeef6,#eee4fa,#def2e7,#e1eaf5,#fbe4ec,#fce6dd,#e7e9ec,#f3ebd6][palette] : [#1a3e4a,#362c50,#1a4037,#121820,#472436,#42231c,#2b2e33,#3d3525][palette];
     out property <color> warn: daylight ? #933a14 : #ffcf8a;
-    out property <color> led: daylight ? [#975100,#7139ac,#006552][palette] : palette == 0 ? #ffbb46 : palette == 1 ? #d1a5ff : #6ee1b3;
-    out property <color> shell: daylight ? [#9ec9da,#c9b0e3,#98ccb4][palette] : [#173945,#2d2646,#14382e][palette];
-    out property <color> edge: daylight ? [#79adbf,#ac8acf,#72b295][palette] : [#2c5563,#53446e,#29574b][palette];
-    out property <color> rim: daylight ? [#c7e4f0,#e5d4fb,#cbeddd][palette] : [#466f7e,#705f91,#397665][palette];
-    out property <color> detail: daylight ? [#396b80,#664681,#2e6a50][palette] : [#95c3ce,#cab9e7,#ace4d4][palette];
+    out property <color> led: own ? accent : leds[palette];
+    out property <color> shell: daylight ? [#9ec9da,#c9b0e3,#98ccb4,#adc3dd,#e2afc1,#e5b5a2,#bcc1c8,#d0c096][palette] : [#173945,#2d2646,#14382e,#10161f,#3d1f2e,#371c17,#24272b,#332c1f][palette];
+    out property <color> edge: daylight ? [#79adbf,#ac8acf,#72b295,#86a3c5,#cb89a0,#cd8f78,#969da6,#b3a06d][palette] : [#2c5563,#53446e,#29574b,#2a3647,#6b3a50,#683c31,#4a4f56,#5f533a][palette];
+    out property <color> rim: daylight ? [#c7e4f0,#e5d4fb,#cbeddd,#d3e1f1,#f8d7e2,#f9dacd,#dcdfe3,#ece1c3][palette] : [#466f7e,#705f91,#397665,#46566c,#8f5570,#8b5747,#686e77,#82734f][palette];
+    out property <color> detail: daylight ? [#396b80,#664681,#2e6a50,#3f6390,#8d4560,#8f4f36,#4f5761,#706031][palette] : [#95c3ce,#cab9e7,#ace4d4,#a8bdd6,#eebcd0,#ecc2b3,#c3c8cf,#e0d3b0][palette];
     in property <bool> still: false;
     // Multiplied into every duration, so "reduce motion" switches them all off.
     out property <duration> fast: still ? 0ms : 180ms;
@@ -32,6 +41,62 @@ export component Label inherits Text {
     vertical-alignment: center;
 }
 
+// Line drawings on a 24 by 24 grid.
+export component Icon inherits Path {
+    in property <string> kind;
+    in property <color> color: Theme.text;
+    width: 24px;
+    height: 24px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    fill: transparent;
+    commands: kind == "headset" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 13 H 7 V 19 H 5 A 1 1 0 0 1 4 18 Z M 20 13 H 17 V 19 H 19 A 1 1 0 0 0 20 18 Z M 19 19 C 19 22 16 22 12 22"
+        : kind == "headphones" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 14 H 7 V 20 H 5 A 1 1 0 0 1 4 19 Z M 20 14 H 17 V 20 H 19 A 1 1 0 0 0 20 19 Z"
+        : kind == "speakers" ? "M 6 3 H 18 V 21 H 6 Z M 8.5 14.5 A 3.5 3.5 0 1 0 15.5 14.5 A 3.5 3.5 0 1 0 8.5 14.5 M 11 7 A 1 1 0 1 0 13 7 A 1 1 0 1 0 11 7"
+        : kind == "controller" ? "M 6 6 H 18 Q 21 6 22 17 Q 22 22 17 17 L 15 15 H 9 L 7 17 Q 2 22 2 17 Q 3 6 6 6 M 6 11 H 10 M 8 9 V 13 M 15 12 H 15.5 M 18 10 H 18.5"
+        : kind == "camera" ? "M 4 5 H 20 Q 23 5 23 12 Q 23 18 20 18 H 4 Q 1 18 1 12 Q 1 5 4 5 M 8 11.5 A 4 4 0 1 0 16 11.5 A 4 4 0 1 0 8 11.5 M 7 21 H 17"
+        : kind == "rgb" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 M 12 7 A 5 5 0 1 1 12 17 A 5 5 0 1 1 12 7"
+        : kind == "screen" || kind == "display" ? "M 3 5 H 21 V 16 H 3 Z M 12 16 V 20 M 8 20 H 16"
+        : kind == "microphone" ? "M 9 6 A 3 3 0 0 1 15 6 V 11 A 3 3 0 0 1 9 11 Z M 5 11 A 7 7 0 0 0 19 11 M 12 18 V 21 M 9 21 H 15"
+        : kind == "equalizer" ? "M 6 4 V 20 M 12 4 V 20 M 18 4 V 20 M 4 9 H 8 M 10 15 H 14 M 16 8 H 20"
+        : kind == "voice" ? "M 4 10 V 14 M 8 6 V 18 M 12 3 V 21 M 16 7 V 17 M 20 10 V 14"
+        : kind == "mouse" ? "M 5 9 A 7 7 0 0 1 19 9 V 15 A 7 7 0 0 1 5 15 Z M 12 2 V 6 M 12 8 V 10 M 5 12 H 19"
+        : kind == "keyboard" ? "M 2 6 H 22 V 18 H 2 Z M 5 9 H 6 M 9 9 H 10 M 13 9 H 14 M 17 9 H 18 M 5 12 H 6 M 9 12 H 10 M 13 12 H 14 M 17 12 H 18 M 8 15 H 16"
+        : kind == "volume" ? "M 3 9 H 7 L 12 5 V 19 L 7 15 H 3 Z M 15 9 A 4 4 0 0 1 15 15 M 17.5 6 A 8 8 0 0 1 17.5 18"
+        : kind == "play" ? "M 8 5 L 19 12 L 8 19 Z"
+        : kind == "skip" ? "M 5 6 L 14 12 L 5 18 Z M 18 6 V 18"
+        : kind == "lock" ? "M 5 11 H 19 V 20 H 5 Z M 8 11 V 8 A 4 4 0 0 1 16 8 V 11"
+        : kind == "moon" ? "M 20 14 A 8.5 8.5 0 1 1 10 4 A 7 7 0 0 0 20 14 Z"
+        : kind == "clock" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 M 12 7 V 12 L 15.5 14"
+        : kind == "check" ? "M 5 12.5 L 10 17.5 L 19 7"
+        : kind == "settings" ? "M 12 8.5 A 3.5 3.5 0 1 1 12 15.5 A 3.5 3.5 0 1 1 12 8.5 M 12 5.5 V 2.5 M 12 21.5 V 18.5 M 18.5 12 H 21.5 M 2.5 12 H 5.5 M 16.6 7.4 L 18.7 5.3 M 5.3 18.7 L 7.4 16.6 M 16.6 16.6 L 18.7 18.7 M 5.3 5.3 L 7.4 7.4"
+        : kind == "desk" ? "M 2 9 H 22 M 4 9 V 20 M 20 9 V 20 M 13 9 V 15 H 20 M 7 9 V 4 H 14 V 9"
+        : kind == "control" ? "M 4 7 H 13 M 18 7 H 20 M 13 7 A 2.5 2.5 0 1 1 18 7 A 2.5 2.5 0 1 1 13 7 M 4 17 H 6 M 11 17 H 20 M 6 17 A 2.5 2.5 0 1 1 11 17 A 2.5 2.5 0 1 1 6 17"
+        : kind == "profile" ? "M 12 4 A 4 4 0 1 1 12 12 A 4 4 0 1 1 12 4 M 4 21 C 4 13.5 20 13.5 20 21"
+        : kind == "sounds" ? "M 9 18 V 6 L 20 4 V 16 M 3.5 18 A 2.75 2.5 0 1 0 9 18 A 2.75 2.5 0 1 0 3.5 18 M 14.5 16 A 2.75 2.5 0 1 0 20 16 A 2.75 2.5 0 1 0 14.5 16"
+        : kind == "tune" ? "M 5 4 V 16 M 10 4 V 9 M 15 4 V 7 M 3 11 H 7 M 10.5 14 A 4 4 0 1 1 18.5 14 A 4 4 0 1 1 10.5 14 M 17.5 17 L 21 20.5"
+        : kind == "pointer" ? "M 6 3 L 19 12 L 13 13.5 L 16 20 L 13.5 21 L 10.5 14.5 L 6 18 Z"
+        : kind == "buttons" ? "M 12 4 A 8 8 0 1 1 12 20 A 8 8 0 1 1 12 4 M 12 9.5 A 2.5 2.5 0 1 1 12 14.5 A 2.5 2.5 0 1 1 12 9.5"
+        : kind == "aim" ? "M 12 5 A 7 7 0 1 1 12 19 A 7 7 0 1 1 12 5 M 12 2 V 8 M 12 16 V 22 M 2 12 H 8 M 16 12 H 22"
+        : kind == "bolt" ? "M 13 2 L 5 14 H 11 L 10 22 L 19 9 H 13 Z"
+        : kind == "typing" ? "M 5 7 V 5 H 15 V 7 M 10 5 V 19 M 8 19 H 12 M 19 4 V 20"
+        : kind == "triggers" ? "M 4 3 H 20 V 11 H 4 Z M 12 14 V 21 M 8.5 18 L 12 21.5 L 15.5 18"
+        : kind == "light" ? "M 9 17 C 9 14 6 13 6 9 A 6 6 0 0 1 18 9 C 18 13 15 14 15 17 Z M 9.5 20.5 H 14.5"
+        : kind == "scenes" ? "M 12 3 L 21 8 L 12 13 L 3 8 Z M 3 12.5 L 12 17.5 L 21 12.5 M 3 17 L 12 22 L 21 17"
+        : kind == "autopilot" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 M 16 8 L 13.5 13.5 L 8 16 L 10.5 10.5 Z"
+        : kind == "bell" ? "M 5 17 H 19 C 17 15 17 13 17 10 A 5 5 0 0 0 7 10 C 7 13 7 15 5 17 Z M 10 20.5 H 14 M 12 5 V 3"
+        : kind == "backup" ? "M 3 4 H 21 V 9 H 3 Z M 5 9 V 20 H 19 V 9 M 10 13 H 14"
+        : kind == "grid" ? "M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 20 V 20 H 14 Z"
+        : kind == "order" ? "M 10 6 H 21 M 10 12 H 21 M 10 18 H 21 M 5 20 V 4 M 2.5 6.5 L 5 4 L 7.5 6.5"
+        : kind == "phone" ? "M 7 2 H 17 V 22 H 7 Z M 11 19 H 13"
+        : kind == "wrench" ? "M 20.5 7 A 5.5 5.5 0 0 1 13.5 14 L 7 20.5 A 2.1 2.1 0 0 1 3.5 17 L 10 10.5 A 5.5 5.5 0 0 1 17 3.5 L 14 6.5 V 10 H 17.5 Z"
+        : kind == "charging" ? "M 13 2 L 5 14 H 11 L 10 22 L 19 9 H 13 Z"
+        : "M 3 12 H 6 L 9 5 L 14 19 L 17 12 H 21";
+}
+
 component Ring inherits Rectangle {
     in property <bool> shown;
     border-width: shown ? 2px : 0px;
@@ -43,11 +108,14 @@ export component Pill inherits Rectangle {
     in property <bool> on;
     in property <bool> strong;
     in property <bool> enabled: true;
+    // A small picture before the text.
+    in property <string> icon;
+    property <length> lead: icon == "" ? 0px : 24px;
     // Longer text is cut off.
     in property <length> limit: 1000px;
     callback clicked();
     height: 36px;
-    min-width: min(label.preferred-width + 30px, limit);
+    min-width: min(label.preferred-width + 30px + lead, limit);
     preferred-width: self.min-width;
     horizontal-stretch: 0;
     border-radius: 18px;
@@ -55,15 +123,20 @@ export component Pill inherits Rectangle {
     border-width: on && !strong ? 1px : 0px;
     border-color: Theme.led.with-alpha(0.55);
     opacity: enabled ? 1 : 0.45;
-    animate background { duration: Theme.fast; }
+    transform-scale: touch.pressed ? 0.95 : 1;
+    animate background, transform-scale { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: text;
     accessible-checkable: true;
     accessible-checked: on;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    if root.icon != "": Icon {
+        x: max(10px, (root.width - label.preferred-width - root.lead) / 2); width: 18px; height: 18px; stroke-width: 1.6px;
+        kind: root.icon; color: label.color;
+    }
     label := Label {
-        x: 8px;
-        width: root.width - 16px;
+        x: 8px + root.lead;
+        width: root.width - 16px - root.lead;
         height: 100%;
         horizontal-alignment: center;
         overflow: elide;
@@ -101,9 +174,13 @@ export component Pill inherits Rectangle {
 export component Pills inherits HorizontalLayout {
     in property <[Choice]> model;
     callback chosen(int);
+    // In a row that scrolls: the part in view. A name that is only half in it is left out.
+    in property <length> from: -10000px;
+    in property <length> to: 10000px;
     spacing: 4px;
     alignment: start;
     for c[i] in root.model: Pill {
+        opacity: self.x >= root.from - 1px && self.x + self.width <= root.to + 1px ? 1 : 0;
         text: c.text;
         on: c.on;
         clicked => { root.chosen(i); }
@@ -223,7 +300,8 @@ export component Toggle inherits Rectangle {
             height: 20px;
             border-radius: 10px;
             background: root.on ? Theme.bg : Theme.text;
-            animate x { duration: Theme.fast; easing: ease-out; }
+            transform-scale: toggle-area.pressed ? 0.8 : 1;
+            animate x, transform-scale { duration: Theme.fast; easing: ease-out; }
         }
     }
     label := Label {
@@ -231,7 +309,7 @@ export component Toggle inherits Rectangle {
         height: 100%;
         text: root.text;
     }
-    TouchArea {
+    toggle-area := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.toggled(!root.on); }
     }
@@ -298,7 +376,6 @@ export component Field inherits Rectangle {
     }
 }
 
-// Line drawings on a 24 by 24 grid.
 // Every colour at once: the hue from left to right, paler towards the bottom.
 export component Spectrum inherits Rectangle {
     in property <color> value;
@@ -444,34 +521,61 @@ export component LightMenu inherits VerticalLayout {
     @children
 }
 
+// The picture that belongs to the name of a tab.
+export global Pictures {
+    public pure function of(name: string) -> string {
+        return name == "Equalizer" ? "equalizer" : name == "Voice" ? "voice" : name == "Volume" || name == "Level" ? "volume" : name == "Headset" ? "headset"
+            : name == "G keys" || name == "Buttons" ? "buttons" : name == "Lighting" || name == "Lights" ? "light" : name == "Mouse" ? "mouse"
+            : name == "Pointer" ? "pointer" : name == "Aim" ? "aim" : name == "Keyboard" ? "keyboard" : name == "Shortcuts" ? "bolt" : name == "Typing" ? "typing"
+            : name == "Triggers" ? "triggers" : name == "Display" ? "display" : name == "Camera" ? "camera" : name == "Test" || name == "Games" ? "controller"
+            : name == "Scenes" ? "scenes" : name == "Autopilot" ? "autopilot" : name == "Alerts" ? "bell" : name == "Backup" ? "backup"
+            : name == "Everyday" ? "grid" : name == "Device order" ? "order" : name == "Phone" ? "phone" : name == "Fix my sound" ? "wrench" : "";
+    }
+}
+
+// A picture and a name, in the middle of a tab.
+export component TabFace inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> pressed;
+    alignment: center; spacing: 7px;
+    if Pictures.of(root.text) != "": Rectangle {
+        width: 18px;
+        Icon {
+            width: 18px; height: 18px; stroke-width: 1.6px; kind: Pictures.of(root.text); color: root.on ? Theme.bg : Theme.text;
+            transform-scale: root.pressed ? 0.8 : 1;
+            animate color, transform-scale { duration: Theme.fast; }
+        }
+    }
+    Label {
+        text: root.text; color: root.on ? Theme.bg : Theme.text; font-weight: root.on ? 600 : 400; font-size: 14px;
+        animate color { duration: Theme.fast; }
+    }
+}
+
 // The menus of one device. The mark slides to the one that is open.
 export component MenuDock inherits Rectangle {
     in property <[string]> items;
     in property <int> current;
     callback picked(int);
-    width: items.length * 112px + 10px;
+    width: items.length * 118px + 10px;
     height: 46px;
     border-radius: 23px;
     background: Theme.panel;
     animate width { duration: Theme.slow / 2; easing: ease-out; }
     Rectangle {
-        x: 5px + root.current * 112px; y: 5px; width: 112px; height: 36px; border-radius: 18px;
+        x: 5px + root.current * 118px; y: 5px; width: 118px; height: 36px; border-radius: 18px;
         background: Theme.led;
         animate x { duration: Theme.slow * 0.56; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
     }
     for t[i] in root.items: Rectangle {
-        x: 5px + i * 112px; y: 5px; width: 112px; height: 36px;
+        x: 5px + i * 118px; y: 5px; width: 118px; height: 36px;
         accessible-role: tab;
         accessible-label: t;
         accessible-item-selected: root.current == i;
         accessible-action-default => { root.picked(i); }
-        Label {
-            width: 100%; height: 100%; horizontal-alignment: center; text: t;
-            color: root.current == i ? Theme.bg : Theme.text;
-            font-weight: root.current == i ? 600 : 400;
-            animate color { duration: Theme.fast; }
-        }
-        TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
+        TabFace { width: 100%; height: 100%; text: t; on: root.current == i; pressed: tab-area.pressed; }
+        tab-area := TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
         keys := FocusScope {
             focus-on-click: false;
             key-pressed(e) => {
@@ -480,38 +584,39 @@ export component MenuDock inherits Rectangle {
             }
         }
         Rectangle {
-            width: 104px; height: 32px; border-radius: 16px;
+            width: 110px; height: 32px; border-radius: 16px;
             border-width: keys.has-focus ? 2px : 0px;
             border-color: root.current == i ? Theme.bg : Theme.text;
         }
     }
 }
 
-export component Icon inherits Path {
-    in property <string> kind;
-    in property <color> color: Theme.text;
-    width: 24px;
-    height: 24px;
-    viewbox-width: 24;
-    viewbox-height: 24;
-    stroke: color;
-    stroke-width: 1.8px;
-    stroke-line-cap: round;
-    fill: transparent;
-    commands: kind == "headset" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 13 H 7 V 19 H 5 A 1 1 0 0 1 4 18 Z M 20 13 H 17 V 19 H 19 A 1 1 0 0 0 20 18 Z M 19 19 C 19 22 16 22 12 22"
-        : kind == "headphones" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 14 H 7 V 20 H 5 A 1 1 0 0 1 4 19 Z M 20 14 H 17 V 20 H 19 A 1 1 0 0 0 20 19 Z"
-        : kind == "speakers" ? "M 6 3 H 18 V 21 H 6 Z M 8.5 14.5 A 3.5 3.5 0 1 0 15.5 14.5 A 3.5 3.5 0 1 0 8.5 14.5 M 11 7 A 1 1 0 1 0 13 7 A 1 1 0 1 0 11 7"
-        : kind == "controller" ? "M 6 6 H 18 Q 21 6 22 17 Q 22 22 17 17 L 15 15 H 9 L 7 17 Q 2 22 2 17 Q 3 6 6 6 M 6 11 H 10 M 8 9 V 13 M 15 12 H 15.5 M 18 10 H 18.5"
-        : kind == "camera" ? "M 4 5 H 20 Q 23 5 23 12 Q 23 18 20 18 H 4 Q 1 18 1 12 Q 1 5 4 5 M 8 11.5 A 4 4 0 1 0 16 11.5 A 4 4 0 1 0 8 11.5 M 7 21 H 17"
-        : kind == "rgb" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 M 12 7 A 5 5 0 1 1 12 17 A 5 5 0 1 1 12 7"
-        : kind == "screen" || kind == "display" ? "M 3 5 H 21 V 16 H 3 Z M 12 16 V 20 M 8 20 H 16"
-        : kind == "microphone" ? "M 9 6 A 3 3 0 0 1 15 6 V 11 A 3 3 0 0 1 9 11 Z M 5 11 A 7 7 0 0 0 19 11 M 12 18 V 21 M 9 21 H 15"
-        : kind == "equalizer" ? "M 6 4 V 20 M 12 4 V 20 M 18 4 V 20 M 4 9 H 8 M 10 15 H 14 M 16 8 H 20"
-        : kind == "voice" ? "M 4 10 V 14 M 8 6 V 18 M 12 3 V 21 M 16 7 V 17 M 20 10 V 14"
-        : kind == "mouse" ? "M 5 9 A 7 7 0 0 1 19 9 V 15 A 7 7 0 0 1 5 15 Z M 12 2 V 6 M 12 8 V 10 M 5 12 H 19"
-        : kind == "keyboard" ? "M 2 6 H 22 V 18 H 2 Z M 5 9 H 6 M 9 9 H 10 M 13 9 H 14 M 17 9 H 18 M 5 12 H 6 M 9 12 H 10 M 13 12 H 14 M 17 12 H 18 M 8 15 H 16"
-        : kind == "check" ? "M 5 12.5 L 10 17.5 L 19 7"
-        : "M 3 12 H 6 L 9 5 L 14 19 L 17 12 H 21";
+// A device in a circle. The circle shows how full its battery is.
+export component DeviceFace inherits Rectangle {
+    in property <string> icon;
+    // Below zero: it has none, or says nothing.
+    in property <int> battery: -1;
+    in property <bool> charging;
+    in property <bool> on;
+    in property <length> size: 32px;
+    property <angle> end: min(battery, 99.9) * 3.6deg;
+    width: size; height: size; border-radius: size / 2;
+    background: on ? Theme.led : Theme.bg;
+    animate background { duration: Theme.fast; }
+    if root.battery >= 0: Path {
+        width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
+        stroke: root.on ? Theme.bg.with-alpha(0.25) : Theme.track; stroke-width: root.size / 12; fill: transparent;
+        commands: "M 50 6 A 44 44 0 1 1 49.9 6";
+    }
+    if root.battery > 0: Path {
+        width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
+        stroke: root.battery <= 20 && !root.charging ? Theme.warn : root.on ? Theme.bg : Theme.led; stroke-width: root.size / 12; stroke-line-cap: round; fill: transparent;
+        commands: "M 50 6 A 44 44 0 " + (root.battery > 50 ? 1 : 0) + " 1 " + (50 + 44 * sin(root.end)) + " " + (50 - 44 * cos(root.end));
+    }
+    Icon {
+        width: root.size * (root.battery >= 0 ? 0.5 : 0.56); height: self.width; stroke-width: 1.6px;
+        kind: root.icon; color: root.on ? Theme.bg : Theme.text;
+    }
 }
 
 export struct SoundDevice {

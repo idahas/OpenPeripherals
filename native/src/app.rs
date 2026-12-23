@@ -6,9 +6,11 @@ mod calibration;
 mod control;
 mod desk;
 mod extras;
+mod live;
 mod shortcuts;
 mod input;
 mod hub;
+mod rig;
 use openperipherals::{
     apo::{self, ApoError},
     autoeq::{self, Entry},
@@ -191,6 +193,7 @@ struct State {
     desk: desk::Runtime,
     board: board::Runtime,
     control: control::Runtime,
+    live: live::Runtime,
     ui: MainWindow,
     lists: Lists,
     tray: Option<Tray>,
@@ -199,6 +202,8 @@ struct State {
     engine: Engine,
 
     key: String,
+    /// The headset that is known but switched off. The default output has its place meanwhile.
+    away: Option<String>,
     name: Option<String>,
     caps: Caps,
     status: Status,
@@ -220,6 +225,13 @@ struct State {
     meter: Option<(String, Option<Meter>)>,
     windows: Option<Sound>,
     usb: Vec<discovery::Device>,
+    /// Those with a battery that Windows knows about.
+    bluetooth: Vec<(discovery::Device, u8)>,
+    bluetooth_look: Option<Instant>,
+    /// The keys with Rapid Trigger, as the keyboard says.
+    rapid: Vec<u8>,
+    light_apps: bool,
+    light_look: Option<Instant>,
     controls: Option<endpoint::Controls>,
     calibration: Option<calibration::Session>,
     leaving: bool,
@@ -281,6 +293,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
         gear: Default::default(),
         hub: Default::default(),
         desk: Default::default(),
+        live: Default::default(),
         board: Default::default(),
         control: Default::default(),
         lists: Lists::default(),
@@ -289,6 +302,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
         s,
         engine,
         key: NO_HEADSET.into(),
+        away: None,
         name: None,
         caps: Caps::default(),
         status: Status::default(),
@@ -303,6 +317,11 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
         meter: None,
         windows: None,
         usb: Vec::new(),
+        bluetooth: vec![],
+        bluetooth_look: None,
+        rapid: vec![],
+        light_apps: false,
+        light_look: None,
         controls: None,
         calibration: None,
         leaving: false,
@@ -368,6 +387,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
                 previous = devices.clone();
                 post(move |s| {
                     s.usb = devices;
+                    s.bluetooth_look = None;
                     s.refresh_gear();
                     s.refresh_picker();
                     s.paint(true);
@@ -432,6 +452,7 @@ impl State {
         self.leaving = true;
         self.stop_sounds();
         self.rest_lights();
+        self.rest_rig();
         // Nobody should talk with a changed voice and not see why.
         if std::mem::take(&mut self.voice_on) || self.s.board.mic || !self.s.endpoint_fx.is_empty() {
             for _ in 0..10 {
@@ -491,6 +512,36 @@ impl State {
                 }
             });
         });
+    }
+
+    fn daylight(&self) -> bool {
+        if self.s.prefs.daylight_auto { self.light_apps } else { self.s.prefs.daylight }
+    }
+
+    /// The app follows Windows between light and dark, if that is wanted.
+    fn follow_light(&mut self) {
+        if !self.s.prefs.daylight_auto || self.light_look.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.light_look = Some(Instant::now());
+        let light = win::light_apps();
+        if light != self.light_apps {
+            self.light_apps = light;
+            Theme::get(&self.ui).set_daylight(light);
+            self.show_accent();
+            self.tint();
+        }
+    }
+
+    /// The user's own colour, as far as it can be read on this theme.
+    fn show_accent(&self) {
+        let theme = Theme::get(&self.ui);
+        let color = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+        theme.set_own(self.s.prefs.accent.is_some());
+        if let Some(c) = self.s.prefs.accent {
+            theme.set_accent(color(readable(c, self.daylight())));
+            self.ui().set_accent(color(c));
+        }
     }
 
     /// Give the title bar the colours of the theme.
@@ -582,11 +633,16 @@ impl State {
         match e {
             engine::Event::Connected { key, name, caps } => {
                 self.key = key;
+                self.away = None;
                 self.name = Some(name);
                 self.forget_found();
                 self.caps = caps;
                 self.status = Status::default();
                 self.current = DeviceSettings::default();
+                // Its own profile, not that of the speakers.
+                if let Some(p) = self.device().profile {
+                    self.s.profile = Some(p);
+                }
                 self.keep_profile(false);
                 self.send();
                 self.apo_due.get_or_insert(Instant::now());
@@ -605,12 +661,13 @@ impl State {
             }
             engine::Event::Disconnected => {
                 self.key = NO_HEADSET.into();
+                self.away = None;
                 self.name = None;
                 self.forget_found();
                 self.caps = Caps::default();
                 self.status = Status::default();
                 self.current = DeviceSettings::default();
-                self.keep_profile(true);
+                self.s.profile = self.device().profile;
                 self.apo_due.get_or_insert(Instant::now());
             }
             engine::Event::Error(e) => self.say(e),
@@ -629,16 +686,13 @@ impl State {
         if let Some(l) = self.painted_light() {
             d.light = Some(l);
         }
-        if self.desk.comparing && let Some(e) = &mut d.eq {
-            *e = desk::plain(e);
-        }
         self.engine.send(engine::Command::Apply(self.key.clone(), d));
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut DeviceSettings)) {
         let before = self.device();
         f(self.s.devices.entry(self.key.clone()).or_default());
-        if before.eq.is_none() && self.caps.eq && self.device().eq.is_some() && self.s.profile.is_some() {
+        if before.eq.is_none() && self.own_eq() && self.device().eq.is_some() && self.s.profile.is_some() {
             // The headset still had its own curve, so this is not a change to the profile's.
             self.leave_profile();
         }
@@ -648,18 +702,23 @@ impl State {
         self.sync();
     }
 
+    /// Whether the equalizer in the window is that of a headset with one of its own.
+    fn own_eq(&self) -> bool {
+        self.caps.eq && self.key != NO_HEADSET
+    }
+
     fn home(&self) -> Output {
-        if self.caps.eq { Output::Headset } else { Output::System }
+        if self.own_eq() { Output::Headset } else { Output::System }
     }
 
     fn eq(&self) -> EqState {
         let saved = |key: &str| self.s.devices.get(key).and_then(|d| d.eq.clone());
         let mut e = saved(&self.key)
-            .or_else(|| self.current.eq.clone())
+            .or_else(|| self.current.eq.clone().filter(|_| self.key != NO_HEADSET))
             // A headset without its own equalizer goes on with the system-wide one in use.
-            .or_else(|| if self.caps.eq { None } else { saved(NO_HEADSET) })
+            .or_else(|| if self.own_eq() { None } else { saved(NO_HEADSET) })
             .unwrap_or_else(|| EqState { output: self.home(), ..EqState::default() });
-        if !self.caps.eq {
+        if !self.own_eq() {
             e.output = Output::System;
         }
         e
@@ -675,7 +734,6 @@ impl State {
         e.sanitize();
         // What is still being loaded would replace this.
         self.finder.clicked = None;
-        self.desk.comparing = false;
         if self.voice_on {
             self.voice_changed();
         } else {
@@ -694,9 +752,8 @@ impl State {
     fn edit_light(&mut self, f: impl FnOnce(&mut Light)) {
         let mut l = self.light();
         f(&mut l);
-        // Its own light again, not the one for the whole desk.
-        self.s.desk.color = None;
-        self.paint(false);
+        // Its own light again, not the one for the whole desk. The other devices keep that.
+        self.s.desk.own_headset |= self.desk_paints();
         self.edit(|d| d.light = Some(l));
     }
 
@@ -748,11 +805,10 @@ impl State {
             self.voice_stuck = false;
             return;
         }
-        let e = if self.desk.comparing { desk::plain(&e) } else { e };
         let shared_eq = apo::to_text(&if system { e } else { EqState { on: false, ..e } });
         // Without the voice changer the soundboard brings nothing but itself.
         let plain = VoiceSettings { denoise: false, ..VoiceSettings::default() };
-        let plugin = (installed.voice && !self.leaving).then_some(apo::Plugin { current: installed.current, board: sounds });
+        let plugin = installed.library.filter(|_| !self.leaving).map(|file| apo::Plugin { file, able: installed.current, board: sounds });
         let text = openperipherals::endpoint_fx::config(
             &self.s.endpoint_fx, &shared_eq, voice.then_some(&self.s.voice).or(sounds.then_some(&plain)), plugin,
         );
@@ -782,7 +838,7 @@ impl State {
             }
             Some(ApoError::NoDevice) => {
                 let on = self.silent_output().cloned();
-                self.install(Wanted { on, voice: None });
+                self.install(Wanted { on, ..Wanted::default() });
             }
             Some(ApoError::Denied) => {
                 self.run_setup(|| setup::allow().map(|_| "The system-wide equalizer is ready.".into()))
@@ -850,10 +906,50 @@ impl State {
         self.sync();
     }
 
-    fn choose_preset(&mut self, i: usize) {
+    /// The row of presets: those for speakers or those for headsets, and the user's own.
+    fn preset_row(&self, now: &str) -> Vec<EqState> {
+        let built = || BUILT_IN.iter().map(|(name, gains)| EqState::from_gains(name, gains));
+        let named = |n: &'static str| built().filter(move |e| e.preset == n);
+        let speakers = !self.headset_here() && !self.listening().is_some_and(|d| matches!(d.kind, Kind::Headphones | Kind::Headset));
         let mut all: Vec<EqState> = self.device().matched.into_iter().map(|m| m.eq).collect();
-        all.extend(BUILT_IN.iter().map(|(name, gains)| EqState::from_gains(name, gains)));
-        all.extend(self.s.presets.iter().map(|p| p.eq.clone()));
+        if speakers {
+            all.extend(named("Flat").chain(openperipherals::endpoint_fx::speaker_curves()).chain(named("Bass boost")).chain(named("V-shape")));
+            // The one in use is always there.
+            if !all.iter().any(|e| e.preset == now) {
+                all.extend(built().filter(|e| e.preset == now));
+            }
+        } else {
+            all.extend(built());
+        }
+        all.extend(self.s.presets.iter().map(|p| EqState { preset: p.name.clone(), ..p.eq.clone() }));
+        all
+    }
+
+    /// Once: the default output lost its own page, so the equalizer takes over what it had there.
+    fn join_default_output(&mut self) {
+        let Some(id) = self.listening().map(|d| d.id.clone()).filter(|_| !engine::demo() && !self.s.one_output) else { return };
+        self.s.one_output = true;
+        self.dirty();
+        let Some(fx) = self.s.endpoint_fx.get_mut(&id).filter(|f| !f.shared) else { return };
+        fx.shared = true;
+        let new = openperipherals::endpoint_fx::as_shared(fx);
+        let d = self.s.devices.entry(NO_HEADSET.into()).or_default();
+        d.profile = None;
+        if self.key == NO_HEADSET {
+            self.s.profile = None;
+        }
+        let e = &mut d.eq;
+        // A curve nobody has heard is not thrown away either.
+        let old = e.take().filter(|e| e.preset == CUSTOM && *e.bands != *new.bands);
+        *e = Some(new);
+        if let Some(old) = old {
+            let name = self.free_name("Earlier equalizer");
+            self.s.presets.push(UserPreset { name: name.clone(), eq: EqState { preset: name, ..old } });
+        }
+    }
+
+    fn choose_preset(&mut self, i: usize) {
+        let mut all = self.preset_row(&self.eq().preset);
         if i < all.len() {
             self.use_eq(all.swap_remove(i));
         }
@@ -869,7 +965,7 @@ impl State {
         if name.is_empty() {
             return;
         }
-        if name == CUSTOM || name == MATCHED || BUILT_IN.iter().any(|(n, _)| *n == name) {
+        if name == CUSTOM || name == MATCHED || openperipherals::endpoint_fx::SPEAKER_NAMES.contains(&name) || BUILT_IN.iter().any(|(n, _)| *n == name) {
             return self.say(format!("“{name}” is a built-in name. Choose another one."));
         }
         let eq = EqState { preset: name.into(), ..self.eq() };
@@ -967,7 +1063,7 @@ impl State {
         }
         if let (Ok(Some(best)), Some(first)) = (best, self.finder.own.first().map(|f| f.entry.clone())) {
             let m = self.keep_match(&first, &best);
-            let free = if self.caps.eq {
+            let free = if self.own_eq() {
                 // Not readable means not known, and then it is not overwritten.
                 self.current.eq.as_ref().is_some_and(flat)
             } else {
@@ -992,7 +1088,7 @@ impl State {
 
     /// A headset plays ten fixed bands, so show and keep exactly those.
     fn shaped(&self, eq: &EqState) -> EqState {
-        let mut e = if self.caps.eq { autoeq::ten_bands(eq) } else { eq.clone() };
+        let mut e = if self.own_eq() { autoeq::ten_bands(eq) } else { eq.clone() };
         e.sanitize();
         e
     }
@@ -1102,7 +1198,7 @@ impl State {
     /// Not the name of a saved preset, which would look as if that one was in use.
     fn free_name(&self, name: &str) -> String {
         let used = |n: &str| {
-            n == MATCHED || BUILT_IN.iter().any(|(b, _)| *b == n) || self.s.presets.iter().any(|p| p.name == n)
+            n == MATCHED || openperipherals::endpoint_fx::SPEAKER_NAMES.contains(&n) || BUILT_IN.iter().any(|(b, _)| *b == n) || self.s.presets.iter().any(|p| p.name == n)
         };
         let mut free = name.to_string();
         let mut i = 2;
@@ -1175,7 +1271,7 @@ impl State {
     /// Equalizer APO is of no use to a headset with its own equalizer, unless the user says so.
     fn wants_apo(&self) -> bool {
         self.want_apo.unwrap_or_else(|| {
-            self.listening().is_some_and(|d| !d.is_cable() && (!self.caps.eq || d.kind != Kind::Headset))
+            self.listening().is_some_and(|d| !d.is_cable() && (!self.own_eq() || d.kind != Kind::Headset))
         })
     }
 
@@ -1205,6 +1301,7 @@ impl State {
         self.install(Wanted {
             on: on.filter(|d| !(d.equalizer && there.equalizer)),
             voice: voice.filter(|d| !(d.equalizer && there.voice)),
+            raw: self.s.board.raw,
         });
     }
 
@@ -1240,7 +1337,7 @@ impl State {
                 if !engine::demo() {
                     s.on_sound(now);
                 } else if !s.setup_failed {
-                    s.installed = Some(Installed { equalizer: true, voice: true, current: true });
+                    s.installed = Some(ALL_THERE);
                     let all = s.windows.iter_mut().flat_map(|w| w.outputs.iter_mut().chain(&mut w.inputs));
                     all.for_each(|d| d.equalizer = true);
                 }
@@ -1272,8 +1369,11 @@ impl State {
     }
 
     fn refresh_picker(&self) {
-        let (devices,targets)=openperipherals::hardware::merge(discovery::inventory(&self.awake(),self.windows.as_ref()),&self.hub.devices,self.s.prefs.hide_screens);
-        crate::picker::update_targets(&self.ui,&devices,&targets);
+        let (mut devices,targets)=openperipherals::hardware::merge(discovery::inventory(&self.awake(),self.windows.as_ref()),&[&self.hub.devices[..],&self.hub.lights].concat(),&self.hub.homes,self.s.prefs.hide_screens);
+        if !self.ui().get_headset_here() {
+            crate::picker::without_default(&mut devices, &targets, self.windows.as_ref());
+        }
+        crate::picker::update_targets(&self.ui,&devices,&targets,&self.battery_levels());
     }
 
     fn selected_audio(&self) -> Option<&Device> {
@@ -1294,9 +1394,9 @@ impl State {
             return;
         }
         if self.controls.as_ref().is_none_or(|c| c.id != d.id) {
-            self.controls = Some(endpoint::Controls::new(&d.id));
+            self.controls = Some(endpoint::Controls::new(&d.id, |e| post(move |s| s.say(e))));
         }
-        if let Some(c) = &mut self.controls {
+        if let Some(c) = &self.controls {
             c.refresh(&self.ui, w);
         }
         let ready = d.equalizer && self.installed.is_some_and(|i| i.equalizer && (d.kind != Kind::Microphone || i.voice));
@@ -1308,9 +1408,8 @@ impl State {
 
     fn change_volume(&mut self, level: Option<i32>, muted: Option<bool>) {
         if engine::demo() || self.selected_audio().is_none() { return; }
-        if let Some(c) = &mut self.controls && c.id == self.ui.get_selected_id().as_str() {
-            if let Err(e) = c.change(level, muted) { self.say(e); }
-            self.poll_audio();
+        if let Some(c) = &self.controls && self.windows.as_ref().and_then(|w| endpoint::selected(&self.ui, w)).is_some_and(|d| d.id == c.id) {
+            c.change(level, muted);
         }
     }
 
@@ -1327,10 +1426,7 @@ impl State {
             "mids" => fx.tone[1] = gain,
             "treble" => fx.tone[2] = gain,
             "preset" => {
-                let preset = if !mic && openperipherals::endpoint_fx::is_pebble(&d.maker) {
-                    openperipherals::endpoint_fx::pebble_preset(value)
-                } else { openperipherals::endpoint_fx::preset(mic, value) };
-                let Some(preset) = preset else { return };
+                let Some(preset) = openperipherals::endpoint_fx::preset(mic, value) else { return };
                 fx = preset;
                 self.ui().set_sheet("".into());
             }
@@ -1343,10 +1439,6 @@ impl State {
                 fx.bypass = false;
             }
             "trim" if mic => fx.voice_level = Some(value.clamp(60, 150) as u8),
-            "pebble" if !mic && openperipherals::endpoint_fx::is_pebble(&d.maker) => {
-                fx = EndpointFx { pebble_v3: true, ..Default::default() };
-                self.ui().set_sheet("".into());
-            }
             "denoise" if mic => fx.denoise = value != 0,
             "flat" => fx.flat(),
             "reset" => fx = EndpointFx::default(),
@@ -1395,9 +1487,6 @@ impl State {
                 openperipherals::endpoint_fx::import(mic, &text, apo)
             }) {
                 Ok(fx) => {
-                    if (fx.pebble_v3 || fx.pebble_preset.is_some()) && !s.selected_audio().is_some_and(|d| openperipherals::endpoint_fx::is_pebble(&d.maker)) {
-                        return s.say("This correction is only for the Creative Pebble V3.");
-                    }
                     s.store_effects(id, fx);
                     s.ui().set_sheet("".into());
                     if let Some(note) = note {
@@ -1418,6 +1507,7 @@ impl State {
         let (output, input) = (changed(|s| &s.output), changed(|s| &s.input));
         crate::picker::audio_headset(&self.ui, &now);
         self.windows = Some(now);
+        self.join_default_output();
         self.show_mic();
         self.refresh_picker();
         // Another device may not be set up yet.
@@ -1505,7 +1595,7 @@ impl State {
             // What is missing is installed right away: that is what starting it means.
             Some(Gap::Setup) => {
                 let voice = self.microphone().cloned();
-                self.install(Wanted { on: None, voice });
+                self.install(Wanted { on: None, voice, raw: self.s.board.raw });
             }
             Some(Gap::Cable) => self.ui().set_sheet("sound".into()),
             Some(Gap::Own) => {
@@ -1653,7 +1743,7 @@ impl State {
         let Some(name) = self.s.profile.clone().or(d.profile).filter(exists) else {
             return self.leave_profile();
         };
-        if self.caps.eq && d.eq.is_none() {
+        if self.own_eq() && d.eq.is_none() {
             match &self.current.eq {
                 None if !reported => return,
                 Some(e) if flat(e) => {}
@@ -1752,6 +1842,7 @@ impl State {
                 };
                 self.s.put_profile(p.clone());
                 self.s.sanitize();
+                openperipherals::endpoint_fx::tidy_all(&mut self.s);
                 self.use_profile(&p.name);
                 self.say(format!("Profile “{}” added", p.name));
             }
@@ -1773,6 +1864,9 @@ impl State {
         self.gear_tick();
         self.hub_tick();
         self.desk_tick();
+        self.quick_tick();
+        let watched = self.live_tick();
+        self.follow_light();
         self.poll_calibration();
         let now = Instant::now();
         let past = |t: &mut Option<Instant>| t.take_if(|t| *t <= now).is_some();
@@ -1820,6 +1914,8 @@ impl State {
         let pace = self.animate(frames);
         self.set_timer(match pace {
             Pace::Fast => FRAME,
+            // Fingers are quicker than the eye.
+            _ if watched => FRAME,
             Pace::Slow => SLOW_FRAME,
             Pace::Still => REST,
         });
@@ -1895,7 +1991,7 @@ impl State {
                 Node {
                     x,
                     y: y.clamp(140., 500.),
-                    gain: if b.kind.has_gain() { signed(b.gain).into() } else { b.kind.label().into() },
+                    gain: if !room[i] { SharedString::default() } else if b.kind.has_gain() { signed(b.gain).into() } else { b.kind.label().into() },
                     freq: if room[i] { hertz(b.freq).into() } else { SharedString::default() },
                     on: b.on,
                     active: active == Some(i),
@@ -1904,11 +2000,35 @@ impl State {
         );
     }
 
+    fn headset_here(&self) -> bool {
+        let audio = self.name.is_none() && !self.ui().get_audio_headset().is_empty();
+        self.status.online || audio || self.name.is_some() && self.desk.headset == Some(true)
+    }
+
+    /// A headset that is off leaves its place to the default output and that one's equalizer.
+    fn take_turns(&mut self) {
+        let here = self.headset_here();
+        if !here && self.name.is_some() && self.key != NO_HEADSET {
+            self.away = Some(std::mem::replace(&mut self.key, NO_HEADSET.into()));
+            // The speakers keep their own curve and profile.
+            self.s.profile = self.device().profile;
+        } else if here && let Some(key) = self.away.take() {
+            self.key = key;
+            self.s.profile = self.device().profile;
+            self.keep_profile(false);
+            self.send();
+        } else {
+            return;
+        }
+        self.apo_due.get_or_insert(Instant::now());
+    }
+
     /// Show the current state everywhere. Unchanged values cost nothing.
     fn sync(&mut self) {
         if self.ui.window().is_visible() {
             self.set_timer(FRAME);
         }
+        self.take_turns();
         let (e, d, light, l) = (self.eq(), self.device(), self.light(), &self.lists);
         let ui = self.ui();
 
@@ -1937,7 +2057,7 @@ impl State {
         );
         ui.set_has_battery(self.caps.battery);
         ui.set_has_light(self.caps.light);
-        ui.set_has_eq(self.caps.eq);
+        ui.set_has_eq(self.own_eq());
         ui.set_has_auto_off(self.caps.auto_off);
         ui.set_has_sidetone(self.caps.sidetone != Sidetone::None);
         ui.set_sidetone_levels(self.caps.sidetone == Sidetone::Levels);
@@ -1952,9 +2072,7 @@ impl State {
 
         ui.set_eq_on(e.on);
         ui.set_in_headset(e.output == Output::Headset);
-        let names = d.matched.iter().map(|_| MATCHED).chain(BUILT_IN.iter().map(|p| p.0));
-        let names = names.chain(self.s.presets.iter().map(|p| p.name.as_str()));
-        put(&l.presets, names.map(|n| choice(n, n == e.preset)));
+        put(&l.presets, self.preset_row(&e.preset).into_iter().map(|p| choice(p.preset.as_str(), p.preset == e.preset)));
         ui.set_preset(e.preset.as_str().into());
         ui.set_own_preset(self.s.presets.iter().any(|p| p.name == e.preset));
         let on = |f: &Found| match &d.matched {
@@ -2021,7 +2139,7 @@ impl State {
         );
 
         // Until it is known, nothing is offered.
-        let there = self.installed.unwrap_or(Installed { equalizer: true, voice: true, current: true });
+        let there = self.installed.unwrap_or(ALL_THERE);
         ui.set_has_apo(there.equalizer);
         ui.set_want_apo(self.wants_apo());
         ui.set_want_voice(self.wants_voice());
@@ -2036,8 +2154,9 @@ impl State {
         ui.set_output_kind(listening.map_or("speakers", |d| icon(d.kind)).into());
         let none = Sound::default();
         let w = self.windows.as_ref().unwrap_or(&none);
-        put(&l.sound_outputs, devices(&w.outputs, false).into_iter().map(|d| card(d, &w.output, "Equalizer on")));
-        put(&l.sound_inputs, devices(&w.inputs, true).into_iter().map(|d| card(d, &w.input, if there.voice { "Voice changer ready" } else { "" })));
+        let off = self.asleep();
+        put(&l.sound_outputs, devices(&w.outputs, false, &off).into_iter().map(|d| card(d, &w.output, "Equalizer on")));
+        put(&l.sound_inputs, devices(&w.inputs, true, &off).into_iter().map(|d| card(d, &w.input, if there.voice { "Voice changer ready" } else { "" })));
         ui.set_setup_busy(self.setup_busy);
         ui.set_setup_note(self.setup_note.as_str().into());
 
@@ -2068,12 +2187,15 @@ impl State {
         ui.set_tray_style(self.s.prefs.battery_style.min(2).into());
         ui.set_show_headset(self.s.prefs.headset_icon);
         ui.set_show_mouse(self.s.prefs.mouse_icon);
+        ui.set_show_keyboard(self.s.prefs.keyboard_icon);
+        ui.set_follow_windows(self.s.prefs.daylight_auto);
         ui.set_reduce_motion(self.s.prefs.reduce_motion);
         Theme::get(&self.ui).set_still(self.s.prefs.reduce_motion);
-        Theme::get(&self.ui).set_palette(self.s.prefs.palette.min(2).into());
-        Theme::get(&self.ui).set_daylight(self.s.prefs.daylight);
+        let theme = Theme::get(&self.ui);
+        theme.set_palette(i32::from(self.s.prefs.palette).min(theme.get_names().row_count() as i32 - 1));
+        theme.set_daylight(self.daylight());
+        self.show_accent();
         crate::Hub::get(&self.ui).set_hide_screens(self.s.prefs.hide_screens);
-        crate::Hub::get(&self.ui).set_openrgb(self.s.prefs.openrgb);
 
         self.sync_desk();
         self.sync_board();
@@ -2084,10 +2206,11 @@ impl State {
             None => "No headset connected".into(),
         };
         let profiles = self.s.profiles.iter().map(|p| (p.name.clone(), self.s.profile.as_ref() == Some(&p.name))).collect();
+        let off = self.asleep();
         if let Some(t) = &mut self.tray {
             let list = |all: &[Device], input: bool, used: &Option<String>| {
                 let row = |d: &Device| (d.id.clone(), d.label(), used.as_ref() == Some(&d.id));
-                devices(all, input).into_iter().map(row).collect()
+                devices(all, input, &off).into_iter().map(row).collect()
             };
             let w = self.windows.as_ref().unwrap_or(&none);
             let (outputs, inputs) = (list(&w.outputs, false, &w.output), list(&w.inputs, true, &w.input));
@@ -2103,14 +2226,15 @@ impl State {
         self.connect_gear();
         input::connect(&self.ui);
         self.desk.lights = Some(self.connect_extras());
+        self.desk.rig = Some(self.connect_rig());
         self.connect_desk();
         self.connect_board();
         self.connect_tools();
         let l = &self.lists;
         let ui = self.ui();
         ui.set_version(env!("CARGO_PKG_VERSION").into());
-        let swatches: Vec<slint::Image> = (0..6).map(|i| {
-            let pixels = tray::battery::pixels(i/2,i%2==1,if i%2==1 {62} else {84});
+        let swatches: Vec<slint::Image> = (0..9).map(|i| {
+            let pixels = tray::battery::pixels(i / 3, i % 3, [84, 62, 47][i as usize % 3]);
             slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels,32,32))
         }).collect();
         ui.set_samples(ModelRc::from(swatches.as_slice()));
@@ -2144,7 +2268,6 @@ impl State {
         let panel = Endpoint::get(&self.ui);
         panel.on_volume(|v| { with(|s| s.change_volume(Some(v), None)); });
         panel.on_calibrate(|action| { with(|s| s.calibration(action.as_str())); });
-        panel.on_measurement(|| { with(|s| s.ui().set_sheet("pebble".into())); });
         panel.on_mute(|v| { with(|s| s.change_volume(None, Some(v))); });
         panel.on_make_default(|| { with(|s| {
             if let Some(d) = s.selected_audio() { s.use_device(d.id.clone()); }
@@ -2172,9 +2295,9 @@ impl State {
             let Some(d) = s.selected_audio().cloned() else { return };
             if s.ui().get_sheet() != "endpoint-setup" || d.id != Endpoint::get(&s.ui).get_id().as_str() { return; }
             s.install(if d.kind == Kind::Microphone {
-                Wanted { on: None, voice: Some(d) }
+                Wanted { on: None, voice: Some(d), raw: s.s.board.raw }
             } else {
-                Wanted { on: Some(d), voice: None }
+                Wanted { on: Some(d), ..Wanted::default() }
             });
         }); });
 
@@ -2218,12 +2341,12 @@ impl State {
         });
         on!(on_use_output(i) => |s| {
             let w = s.windows.as_ref();
-            let id = w.and_then(|w| devices(&w.outputs, false).get(i as usize).map(|d| d.id.clone()));
+            let id = w.and_then(|w| devices(&w.outputs, false, &s.asleep()).get(i as usize).map(|d| d.id.clone()));
             if let Some(id) = id { s.use_device(id) }
         });
         on!(on_use_input(i) => |s| {
             let w = s.windows.as_ref();
-            let id = w.and_then(|w| devices(&w.inputs, true).get(i as usize).map(|d| d.id.clone()));
+            let id = w.and_then(|w| devices(&w.inputs, true, &s.asleep()).get(i as usize).map(|d| d.id.clone()));
             if let Some(id) = id { s.use_device(id) }
         });
         on!(on_eq_hover(x, y) => |s| {
@@ -2305,11 +2428,25 @@ impl State {
         });
 
         on!(on_appearance(i, light) => |s| {
-            s.s.prefs.palette=i.clamp(0,2) as u8;
-            s.s.prefs.daylight=light;
+            let p = &mut s.s.prefs;
+            p.palette = i.clamp(0, Theme::get(&s.ui).get_names().row_count() as i32 - 1) as u8;
+            // Dark, light, or as Windows.
+            p.daylight_auto = light == 2;
+            if light < 2 { p.daylight = light == 1; }
+            if light == 2 { s.light_apps = win::light_apps(); }
             s.dirty();
             s.sync();
             s.tint();
+        });
+        on!(on_set_accent(c) => |s| {
+            s.s.prefs.accent = Some([c.red(), c.green(), c.blue()]);
+            s.dirty();
+            s.show_accent();
+        });
+        on!(on_no_accent() => |s| {
+            s.s.prefs.accent = None;
+            s.dirty();
+            s.show_accent();
         });
         on!(on_battery_option(i) => |s| {
             let prefs=&mut s.s.prefs;
@@ -2317,6 +2454,7 @@ impl State {
                 0..=2 => prefs.battery_style=i as u8,
                 3 => prefs.headset_icon=!prefs.headset_icon,
                 4 => prefs.mouse_icon=!prefs.mouse_icon,
+                5 => prefs.keyboard_icon=!prefs.keyboard_icon,
                 _=>return,
             }
             s.dirty();
@@ -2359,8 +2497,11 @@ fn icon(k: Kind) -> &'static str {
 }
 
 /// Those to choose from: real ones first. Nothing can be heard from a cable.
-fn devices(list: &[Device], input: bool) -> Vec<&Device> {
-    let mut d: Vec<&Device> = list.iter().filter(|d| input || !d.is_cable()).collect();
+const ALL_THERE: Installed = Installed { equalizer: true, voice: true, current: true, newest: true, library: Some(apo::ADDON) };
+
+/// `off`: what belongs to a headset that is switched off, which Windows lists all the same.
+fn devices<'a>(list: &'a [Device], input: bool, off: &std::collections::BTreeSet<String>) -> Vec<&'a Device> {
+    let mut d: Vec<&Device> = list.iter().filter(|d| (input || !d.is_cable()) && !off.contains(&d.id)).collect();
     d.sort_by_key(|d| d.kind == Kind::Virtual);
     d
 }

@@ -24,9 +24,14 @@ pub(super) struct Device {
     /// When it last answered.
     seen: Option<Instant>,
     status: String,
+    /// It sleeps, and the reading is the last one before that.
+    asleep: bool,
     pub(super) listening: bool,
     requested: bool,
 }
+
+/// A mouse sleeps after seconds without a move. It counts as switched off only after this.
+const STAY: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub(super) struct Manager {
@@ -37,6 +42,10 @@ pub(super) struct Manager {
     shown: String,
     /// The devices the window offered last.
     listed: Vec<String>,
+    /// The batteries it showed last.
+    levels: crate::picker::Levels,
+    /// The buttons that are pressed. True: of the headset.
+    pub(super) down: std::collections::BTreeSet<(bool, u8)>,
     mapping: String,
     pub(super) hotkeys: Hotkeys,
 }
@@ -139,8 +148,28 @@ impl State {
         self.start_hotkeys(self.gear.hotkeys.window);
         self.restart_control();
     }
+    /// Every battery that is known, by the id of its device. The headset has none.
+    pub(super) fn battery_levels(&self) -> crate::picker::Levels {
+        let mut all = crate::picker::Levels::new();
+        if self.status.online && let Some(b) = self.status.battery.filter(|_| self.name.is_some()) {
+            all.insert(String::new(), (b, self.status.charging));
+        }
+        for (id, r) in self.mice() {
+            if let Some(b) = r.percent {
+                all.insert(id.clone(), (b, r.battery.contains("Charging")));
+            }
+        }
+        all.extend(self.bluetooth.iter().map(|(d, b)| (d.id.clone(), (*b, false))));
+        all
+    }
+
     pub(super) fn refresh_batteries(&mut self) {
         self.battery_alerts();
+        let levels = self.battery_levels();
+        if self.gear.levels != levels {
+            self.gear.levels = levels;
+            self.refresh_picker();
+        }
         use openperipherals::tray::battery::Battery;
         if self.leaving || engine::demo() {
             return;
@@ -162,7 +191,7 @@ impl State {
             };
             devices.push(Battery {
                 id: "headset".into(),
-                mouse: false,
+                kind: 0,
                 level,
                 style,
                 tooltip: format!("{name} · {level}%{charging}"),
@@ -175,12 +204,18 @@ impl State {
                 {
                     devices.push(Battery {
                         id: id.clone(),
-                        mouse: true,
+                        kind: 1,
                         level,
                         style,
                         tooltip: format!("{} · {}", d.reading.name, d.reading.battery),
                     });
                 }
+            }
+        }
+        for (d, level) in &self.bluetooth {
+            let kind = if d.kind == "Mouse" { 1 } else { 2 };
+            if if kind == 1 { p.mouse_icon } else { p.keyboard_icon } {
+                devices.push(Battery { id: d.id.clone(), kind, level: *level, style, tooltip: format!("{} · {level}%", d.name) });
             }
         }
         tray.batteries(devices);
@@ -469,6 +504,7 @@ impl State {
                     reading: Reading::default(),
                     seen: None,
                     status: "Connecting…".into(),
+                    asleep: false,
                     listening: false,
                 },
             );
@@ -477,7 +513,7 @@ impl State {
 
     #[cfg(debug_assertions)]
     fn pretend_gear(&mut self) {
-        let headset = self.key.contains("g733");
+        let headset = self.away.as_ref().unwrap_or(&self.key).contains("g733");
         Gear::get(&self.ui).set_g733(headset);
         if !self.usb.is_empty() {
             return;
@@ -490,14 +526,13 @@ impl State {
                 let key = name.clone();
                 post(move |s| s.on_gear(key, 0, event));
             });
-            let d = Device { worker, generation: 0, requested: true, reading: Reading::default(), seen: None, status: String::new(), listening: false };
+            let d = Device { worker, generation: 0, requested: true, reading: Reading::default(), seen: None, status: String::new(), asleep: false, listening: false };
             self.gear.devices.insert(id.into(), d);
         }
     }
 
-    /// What is switched on. A mouse that sleeps stays for a moment, so that it does not flicker.
+    /// What is switched on. A mouse that sleeps stays.
     pub(super) fn awake(&self) -> Vec<discovery::Device> {
-        const STAY: Duration = Duration::from_secs(15);
         let here = |d: &&discovery::Device| {
             d.kind != "Mouse"
                 || !d.name.to_ascii_uppercase().contains("G502")
@@ -524,7 +559,8 @@ impl State {
                 d.seen = Some(Instant::now());
                 d.status.clear();
                 let dpi = d.reading.dpi;
-                if before == 0 && dpi > 0 {
+                let woke = std::mem::take(&mut d.asleep);
+                if (before == 0 || woke) && dpi > 0 {
                     self.light_job(super::extras::Job::Again(super::extras::MOUSE));
                 } else if before > 0 && dpi > 0 && before != dpi {
                     self.pop(format!("{dpi} DPI"), false);
@@ -532,16 +568,23 @@ impl State {
             }
             Event::Offline(reason) => {
                 d.status = reason;
-                d.reading = Reading::default();
-                d.listening = false;
+                d.asleep = key != HEADSET && d.reading.dpi > 0 && d.seen.is_some_and(|t| t.elapsed() < STAY);
+                if !d.asleep {
+                    d.reading = Reading::default();
+                    d.listening = false;
+                }
             }
             Event::Listening(v) => d.listening = v,
             Event::Error(e) => {
                 self.say(e);
                 return;
             }
-            Event::Released(b) => return self.button_released(&key, b),
+            Event::Released(b) => {
+                self.gear.down.remove(&(key == HEADSET, b));
+                return self.button_released(&key, b);
+            }
             Event::Pressed(b) => {
+                self.gear.down.insert((key == HEADSET, b));
                 let (requested, count) = (d.requested, d.reading.count);
                 let learning = self.gear.mapping == key && panel.get_learning();
                 // Left and right click stay what they are.
@@ -644,7 +687,22 @@ impl State {
         }
     }
 
+    /// Mice and keyboards that tell Windows about their battery.
+    fn look_at_bluetooth(&mut self) {
+        const EVERY: Duration = Duration::from_secs(60);
+        if self.bluetooth_look.is_some_and(|t| t.elapsed() < EVERY) || engine::demo() {
+            return;
+        }
+        self.bluetooth_look = Some(Instant::now());
+        let now: Vec<_> = self.usb.iter().filter_map(|d| Some((d.clone(), discovery::battery(&d.id)?))).collect();
+        if now != self.bluetooth {
+            self.bluetooth = now;
+            self.refresh_batteries();
+        }
+    }
+
     pub(super) fn gear_tick(&mut self) {
+        self.look_at_bluetooth();
         // What is switched off is not offered, and appears by itself when it is back.
         let listed: Vec<_> = self.awake().into_iter().map(|d| d.id).collect();
         if self.gear.listed != listed {
@@ -652,9 +710,17 @@ impl State {
             self.refresh_picker();
         }
         let app = self.ui();
-        let audio = self.name.is_none() && !app.get_audio_headset().is_empty();
-        let here = self.status.online || audio || self.name.is_some() && self.desk.headset == Some(true);
-        app.set_headset_here(here);
+        let here = self.headset_here();
+        if app.get_headset_here() != here {
+            app.set_headset_here(here);
+            if here && app.get_page() == "volume" {
+                app.set_page("eq".into());
+            }
+            // The default output is listed by itself only next to a headset.
+            self.refresh_picker();
+            // The page still shows the other one's equalizer.
+            post(State::sync);
+        }
         if !here && ["device", "light", "keys"].contains(&app.get_page().as_str()) {
             app.set_page("eq".into());
         }

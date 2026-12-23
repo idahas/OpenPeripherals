@@ -31,6 +31,27 @@ fn property(node: u32, key: &DEVPROPKEY) -> String {
         .into()
 }
 
+/// What Windows itself knows about the battery of a Bluetooth device, in percent.
+pub fn battery(id: &str) -> Option<u8> {
+    const LEVEL: DEVPROPKEY = DEVPROPKEY {
+        fmtid: windows_sys::core::GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
+        pid: 2,
+    };
+    if !id.starts_with("BTH") {
+        return None;
+    }
+    let name: Vec<u16> = id.encode_utf16().chain([0]).collect();
+    let (mut node, mut ty, mut level, mut size) = (0, 0, 0u8, 1u32);
+    // SAFETY: the name is NUL terminated, and one byte is offered for the answer.
+    let result = unsafe {
+        if CM_Locate_DevNodeW(&mut node, name.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
+            return None;
+        }
+        CM_Get_DevNode_PropertyW(node, &LEVEL, &mut ty, &mut level, &mut size, 0)
+    };
+    (result == CR_SUCCESS && ty == DEVPROP_TYPE_BYTE && level <= 100).then_some(level)
+}
+
 // Composite devices expose several HID collections. Walk up to the physical
 // device, skipping interface nodes. Never group Bluetooth devices by USB radio.
 fn physical_id(id: &str) -> bool {

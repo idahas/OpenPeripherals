@@ -2,47 +2,11 @@
 //! as the fallback for endpoints that have never been customized.
 use crate::{
     apo,
-    model::{Band, BandKind, EndpointFx, EqState, VoiceSettings},
+    model::{Band, BandKind, EndpointFx, EqState, FREQS, VoiceSettings},
 };
 use std::collections::BTreeMap;
 
-pub fn is_pebble(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "pebble v3" | "creative pebble v3"
-    )
-}
-
-// Community REW measurement, June 2021. Reconstruct from constants after every
-// load so the 11.397 kHz cut survives without relaxing the general ±12 dB limit.
-// https://gall.dcinside.com/mgallery/board/view/?id=speakers&no=181872
-fn pebble() -> EqState {
-    let bands = [
-        (1787., -6.2, 3.528),
-        (2122., -5.2, 4.856),
-        (2620., -4.2, 5.),
-        (3633., -6.9, 1.508),
-        (6456., -5.2, 2.339),
-        (7715., -1.1, 4.964),
-        (11397., -17., 3.149),
-        (13608., -6., 4.598),
-        (15115., -1.4, 4.944),
-    ]
-    .into_iter()
-    .map(|(freq, gain, q)| Band {
-        freq,
-        gain,
-        q,
-        ..Band::default()
-    })
-    .collect();
-    EqState {
-        bands,
-        ..EqState::default()
-    }
-}
-
-pub const PEBBLE_NAMES: [&str; 6] = [
+pub const SPEAKER_NAMES: [&str; 6] = [
     "Balanced",
     "Music",
     "Dialogue",
@@ -51,10 +15,10 @@ pub const PEBBLE_NAMES: [&str; 6] = [
     "Late night",
 ];
 
-pub fn pebble_preset(index: i32) -> Option<EndpointFx> {
-    PEBBLE_NAMES.get(index as usize)?;
+pub fn speaker_preset(index: i32) -> Option<EndpointFx> {
+    SPEAKER_NAMES.get(index as usize)?;
     Some(EndpointFx {
-        pebble_preset: Some(index as u8),
+        listening_preset: Some(index as u8),
         ..Default::default()
     })
 }
@@ -90,9 +54,54 @@ fn listening_curve(index: u8, tone: [i8; 3]) -> Option<EqState> {
         .collect();
     Some(EqState {
         bands,
-        preset: PEBBLE_NAMES[index as usize].into(),
+        preset: SPEAKER_NAMES[index as usize].into(),
         ..EqState::default()
     })
+}
+
+/// The listening curves as presets for the equalizer of the default output, on its ten points.
+pub fn speaker_curves() -> impl Iterator<Item = EqState> {
+    (0..SPEAKER_NAMES.len() as u8).filter_map(|i| listening_curve(i, [0; 3])).map(|e| on_ten(&e))
+}
+
+fn on_ten(e: &EqState) -> EqState {
+    let gains = FREQS.map(|f| (crate::eq::response(e, f) * 2.).round() / 2. + 0.);
+    EqState { on: e.on, ..EqState::from_gains(&e.preset, &gains) }
+}
+
+/// An equalizer that took over a listening curve filter by filter, with points that lie on top of
+/// each other. It gets the usual ten.
+pub fn tidy(e: &mut EqState) {
+    const OWN: [f32; 10] = [175., 350., 950., 1950., 3550., 6500., 11300., 180., 1300., 7500.];
+    if e.bands.len() != 10 || e.bands.iter().zip(OWN).any(|(b, f)| b.freq != f) {
+        return;
+    }
+    if let Some(name) = e.preset.strip_prefix("Pebble ") {
+        e.preset = SPEAKER_NAMES.iter().find(|n| n.eq_ignore_ascii_case(name)).map_or("Custom", |n| n).into();
+    }
+    *e = EqState { output: e.output, ..on_ten(e) };
+}
+
+pub fn tidy_all(s: &mut crate::model::Settings) {
+    let d = &mut s.desk;
+    let scenes = d.scenes.iter_mut().chain(d.before.as_deref_mut()).chain(d.home.as_deref_mut());
+    let sounds = scenes.filter_map(|x| x.sound.as_mut()).chain(&mut s.profiles).map(|p| &mut p.eq);
+    sounds.chain(s.devices.values_mut().filter_map(|x| x.eq.as_mut())).chain(s.presets.iter_mut().map(|p| &mut p.eq)).for_each(tidy);
+}
+
+/// What a device plays with its own settings, as one curve for the shared equalizer.
+pub fn as_shared(fx: &EndpointFx) -> EqState {
+    let base = speaker_eq(fx);
+    let on = !fx.bypass;
+    if fx.speaker_trim == [0; 10] && fx.imported.is_some() {
+        return EqState { on, preset: "Imported".into(), ..base };
+    }
+    if fx.speaker_trim == [0; 10] && fx.listening_preset.is_some() && fx.tone == [0; 3] {
+        return EqState { on, ..on_ten(&base) };
+    }
+    let trim = trim_eq(fx.speaker_trim);
+    let gains = FREQS.map(|f| ((crate::eq::response(&base, f) + crate::eq::response(&trim, f)) * 2.).round() / 2.);
+    EqState { on, ..EqState::from_gains(if gains == [0.; 10] { "Flat" } else { "Custom" }, &gains) }
 }
 
 /// Use the same three biquads for local audition and microphone processing.
@@ -120,18 +129,18 @@ pub fn voice_eq(tone: [i8; 3]) -> EqState {
 
 /// Starting points, not measurements. Keep Windows volume and mute out of presets.
 pub fn preset(mic: bool, index: i32) -> Option<EndpointFx> {
-    let tone = match (mic, index) {
-        (false, 0) => [-3, 3, 1],
-        (false, 1) => [2, 0, 1],
-        (false, 2) => [-4, 1, -2],
-        (true, 0) => [-3, 2, 1],
-        (true, 1) => [1, 1, -1],
-        (true, 2) => [0, 0, 0],
+    if !mic {
+        return speaker_preset(index);
+    }
+    let tone = match index {
+        0 => [-3, 2, 1],
+        1 => [1, 1, -1],
+        2 => [0, 0, 0],
         _ => return None,
     };
     Some(EndpointFx {
         tone,
-        denoise: mic && index == 0,
+        denoise: index == 0,
         ..Default::default()
     })
 }
@@ -174,13 +183,12 @@ pub fn import(mic: bool, text: &str, apo_text: bool) -> Result<EndpointFx, Strin
     fx.pitch = fx.pitch.clamp(-12, 12);
     fx.speaker_trim = fx.speaker_trim.map(|v| v.clamp(-12, 12));
     if mic {
-        fx.pebble_v3 = false;
-        fx.pebble_preset = None;
+        fx.listening_preset = None;
         fx.imported = None;
-    } else if let Some(i) = fx.pebble_preset
-        && (i as usize >= PEBBLE_NAMES.len() || fx.pebble_v3 || fx.imported.is_some())
+    } else if let Some(i) = fx.listening_preset
+        && (i as usize >= SPEAKER_NAMES.len() || fx.imported.is_some())
     {
-        return Err("Invalid Pebble V3 preset.".into());
+        return Err("Invalid listening preset.".into());
     }
     if let Some(eq) = &mut fx.imported {
         eq.sanitize();
@@ -210,13 +218,10 @@ fn guid(id: &str, capture: bool) -> Option<String> {
 }
 
 pub fn speaker_eq(fx: &EndpointFx) -> EqState {
-    if fx.pebble_v3 {
-        return pebble();
-    }
     if let Some(eq) = &fx.imported {
         return eq.clone();
     }
-    if let Some(eq) = fx.pebble_preset.and_then(|i| listening_curve(i, fx.tone)) {
+    if let Some(eq) = fx.listening_preset.and_then(|i| listening_curve(i, fx.tone)) {
         return eq;
     }
     let [bass, mid, treble] = fx.tone.map(|v| v.clamp(-12, 12) as f32);
@@ -259,7 +264,8 @@ pub fn config(
     shared_voice: Option<&VoiceSettings>,
     mic_plugin: Option<apo::Plugin>,
 ) -> String {
-    let plugin = mic_plugin.unwrap_or_default();
+    let through = |v: &VoiceSettings| mic_plugin.map_or_else(|| "# The add-on is not installed\r\n".into(), |p| apo::for_microphones(v, p));
+    let board = mic_plugin.is_some_and(|p| p.board);
     let plain = VoiceSettings { denoise: false, ..VoiceSettings::default() };
     let mut text = String::new();
     for capture in [false, true] {
@@ -275,9 +281,9 @@ pub fn config(
             branched = true;
             text +=
                 &format!("{keyword}: sizeof(regexSearch(\"{guid}\", tolower(deviceGuid))) > 0\r\n");
-            if fx.bypass && capture && plugin.board {
+            if fx.bypass && capture && board {
                 // No effects, but the soundboard still comes through.
-                text += &apo::for_microphones(&plain, plugin);
+                text += &through(&plain);
             } else if fx.bypass || (capture && mic_plugin.is_none()) {
                 text += "# Bypass this endpoint\r\n";
             } else if capture {
@@ -290,13 +296,13 @@ pub fn config(
                     };
                     text += "EndIf:\r\n";
                 }
-                text += &apo::for_microphones(&VoiceSettings {
+                text += &through(&VoiceSettings {
                     preset: fx.character,
                     pitch: fx.pitch.clamp(-12, 12),
                     level: fx.voice_level.unwrap_or(100).clamp(60, 150),
                     denoise: fx.denoise,
                     ..VoiceSettings::default()
-                }, plugin);
+                });
             } else {
                 text += &apo::for_playback(&speaker(fx));
             }
@@ -307,7 +313,7 @@ pub fn config(
         if !capture {
             text += &apo::for_playback(shared_eq);
         } else if let Some(v) = shared_voice {
-            text += &apo::for_microphones(v, plugin);
+            text += &through(v);
         } else if branched {
             text += "# No shared microphone effect\r\n";
         }
@@ -321,9 +327,10 @@ pub fn config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PLUGIN: apo::Plugin = apo::Plugin { file: apo::ADDON, able: false, board: false };
     #[test]
     fn flat_removes_all_eq_layers_without_touching_voice(){
-        let mut fx=EndpointFx{shared:true,bypass:true,tone:[3;3],pebble_v3:true,pebble_preset:Some(1),speaker_trim:[4;10],imported:Some(EqState::default()),pitch:4,denoise:true,..Default::default()};
+        let mut fx=EndpointFx{shared:true,bypass:true,tone:[3;3],listening_preset:Some(1),speaker_trim:[4;10],imported:Some(EqState::default()),pitch:4,denoise:true,..Default::default()};
         fx.flat();
         assert!(fx.is_flat());
         assert_eq!(speaker_eq(&fx).preamp,0.);
@@ -335,10 +342,10 @@ mod tests {
     const OUT: &str = "{0.0.0.00000000}.{B1234567-0000-0000-0000-000000000002}";
 
     #[test]
-    fn pebble_listening_curves_have_headroom_and_survive_export() {
+    fn listening_curves_have_headroom_and_survive_export() {
         use crate::eq::{preamp, response};
         for i in 0..6 {
-            let fx = pebble_preset(i).unwrap();
+            let fx = speaker_preset(i).unwrap();
             let eq = listening_curve(i as u8, fx.tone).unwrap();
             let restored = import(false, &export(false, fx.clone()).unwrap(), false).unwrap();
             assert_eq!(restored, fx);
@@ -353,7 +360,7 @@ mod tests {
         }
         let fps = listening_curve(4, [0; 3]).unwrap();
         assert!(response(&fps, 1950.) - response(&fps, 175.) > 5.);
-        assert!(pebble_preset(6).is_none());
+        assert!(speaker_preset(6).is_none());
     }
 
     #[test]
@@ -364,7 +371,7 @@ mod tests {
                 let all = BTreeMap::from([(id.to_string(), EndpointFx { shared, bypass, ..Default::default() })]);
                 assert_eq!(overrides(&all, id), !shared);
                 // What is said must be what is written.
-                let text = config(&all, "SHARED\r\n", Some(&voice), Some(apo::Plugin::default()));
+                let text = config(&all, "SHARED\r\n", Some(&voice), Some(PLUGIN));
                 let own = guid(id, id == MIC).unwrap();
                 assert_eq!(text.contains(&own), overrides(&all, id));
             }
@@ -373,18 +380,40 @@ mod tests {
     }
 
     #[test]
-    fn pebble_preserves_all_nine_cuts() {
-        assert!(is_pebble("Creative Pebble V3"));
-        assert!(!is_pebble("Creative Pebble V3 Pro"));
-        let fx = EndpointFx {
-            pebble_v3: true,
-            ..Default::default()
-        };
-        let restored = import(false, &export(false, fx).unwrap(), false).unwrap();
-        let text = speaker(&restored);
-        assert_eq!(text.matches("Filter: ON PK").count(), 9);
-        assert!(text.contains("11397 Hz Gain -17.0 dB Q 3.149"));
-        assert!(text.contains("15115 Hz Gain -1.4 dB Q 4.944"));
+    fn settings_with_the_former_measured_curve_still_load() {
+        let old: EndpointFx = serde_json::from_str(r#"{"pebble_v3":true}"#).unwrap();
+        assert!(old.is_flat());
+    }
+
+    #[test]
+    fn own_settings_move_to_the_shared_equalizer() {
+        let fx = speaker_preset(0).unwrap();
+        let e = as_shared(&fx);
+        assert_eq!(e.preset, "Balanced");
+        assert_eq!(speaker_curves().next().unwrap().bands, e.bands);
+        // One point for each of the usual places. Only the narrow dip near 11 kHz comes out flatter.
+        for (i, e) in speaker_curves().enumerate() {
+            assert!(crate::eq::is_graphic(&e) && e.bands.iter().zip(FREQS).all(|(b, f)| b.freq == f));
+            let own = listening_curve(i as u8, [0; 3]).unwrap();
+            for step in 0..=60 {
+                let f = 60. * 200f32.powf(step as f32 / 60.);
+                let off = crate::eq::response(&e, f) - crate::eq::response(&own, f);
+                assert!(off.abs() < 1.8, "{} {f} {off}", e.preset);
+            }
+        }
+        // What an earlier version left behind is put in order.
+        let mut old = EqState { preset: "Pebble late night".into(), ..listening_curve(5, [0; 3]).unwrap() };
+        tidy(&mut old);
+        assert_eq!(old, speaker_curves().last().unwrap());
+        let mut other = EqState::default();
+        tidy(&mut other);
+        assert_eq!(other, EqState::default());
+        assert_eq!(as_shared(&EndpointFx::default()).preset, "Flat");
+        assert!(!as_shared(&EndpointFx { bypass: true, ..fx.clone() }).on);
+        let mut trimmed = fx;
+        trimmed.speaker_trim[5] = 4;
+        let gain = as_shared(&trimmed).bands[5].gain;
+        assert!((3. ..5.5).contains(&gain), "{gain}");
     }
 
     #[test]
@@ -406,7 +435,7 @@ mod tests {
 
     #[test]
     fn speaker_edits_preserve_the_base_and_mic_character_is_local() {
-        let mut speaker_fx = pebble_preset(4).unwrap();
+        let mut speaker_fx = speaker_preset(4).unwrap();
         let original = speaker(&speaker_fx);
         speaker_fx.speaker_trim[5] = 3;
         let mic = EndpointFx {
@@ -416,7 +445,7 @@ mod tests {
         };
         let mic = import(true, &export(true, mic).unwrap(), false).unwrap();
         let settings = BTreeMap::from([(OUT.into(), speaker_fx), (MIC.into(), mic)]);
-        let text = config(&settings, "", None, Some(apo::Plugin::default()));
+        let text = config(&settings, "", None, Some(PLUGIN));
         assert!(text.contains(&original));
         assert!(text.contains("1000 3.0"));
         assert!(text.contains("Preset 3 Pitch -2"));
@@ -446,7 +475,7 @@ mod tests {
             &profiles,
             "shared\r\n",
             Some(&VoiceSettings::default()),
-            Some(apo::Plugin::default()),
+            Some(PLUGIN),
         );
         let (speaker, rest) = config.split_once("Else:\r\n").unwrap();
         assert!(

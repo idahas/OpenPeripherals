@@ -10,6 +10,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::{
     Win32::Media::MediaFoundation::{
         IMFSample, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
@@ -62,9 +63,8 @@ unsafe fn frames(path: &Path) -> windows::core::Result<Vec<f32>> {
         let got = reader.GetCurrentMediaType(stream)?;
         let channels = got.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?.max(1) as usize;
         let rate = got.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?.clamp(8000, 384000);
-        let mut to_48k = Resampler::new(rate, RATE);
         let mut out: Vec<f32> = vec![];
-        while out.len() < LONGEST * RATE as usize {
+        while out.len() < LONGEST * rate as usize {
             let (mut flags, mut sample) = (0u32, None::<IMFSample>);
             reader.ReadSample(stream, 0, None, Some(&mut flags), None, Some(&mut sample))?;
             if let Some(s) = sample {
@@ -75,7 +75,7 @@ unsafe fn frames(path: &Path) -> windows::core::Result<Vec<f32>> {
                 for frame in data.chunks_exact(4 * channels) {
                     let sum: f32 = frame.chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).sum();
                     let x = sum / channels as f32;
-                    to_48k.push(if x.is_finite() { x } else { 0. }, |y| out.push(y));
+                    out.push(if x.is_finite() { x } else { 0. });
                 }
                 b.Unlock()?;
             }
@@ -83,9 +83,50 @@ unsafe fn frames(path: &Path) -> windows::core::Result<Vec<f32>> {
                 break;
             }
         }
+        let mut out = at_our_rate(&out, rate);
         out.truncate(LONGEST * RATE as usize);
         Ok(out)
     }
+}
+
+/// Files are changed to 48 kHz with care: straight lines between samples would dull the high
+/// tones and add some that were never there.
+fn at_our_rate(x: &[f32], rate: u32) -> Vec<f32> {
+    if rate == RATE {
+        return x.to_vec();
+    }
+    const PHASES: usize = 256;
+    let step = rate as f64 / RATE as f64;
+    let cut = 0.96 / step.max(1.);
+    let half = (24. / cut).ceil() as i64;
+    let taps = 2 * half as usize;
+    // The weight of every sample around a place, for 256 places between two samples.
+    let weights: Vec<f32> = (0..=PHASES)
+        .flat_map(|p| {
+            let row: Vec<f64> = (1 - half..=half)
+                .map(|k| {
+                    let t = k as f64 - p as f64 / PHASES as f64;
+                    let (a, w) = (std::f64::consts::PI * t * cut, std::f64::consts::PI * t / half as f64);
+                    let sinc = if a.abs() < 1e-9 { 1. } else { a.sin() / a };
+                    sinc * (0.42 + 0.5 * w.cos() + 0.08 * (2. * w).cos())
+                })
+                .collect();
+            let sum: f64 = row.iter().sum();
+            row.into_iter().map(move |v| (v / sum) as f32)
+        })
+        .collect();
+    (0..(x.len() as f64 / step) as usize)
+        .map(|n| {
+            let at = n as f64 * step;
+            let first = at as i64 + 1 - half;
+            let place = at.fract() * PHASES as f64;
+            let (p, between) = (place as usize, place.fract() as f32);
+            let (a, b) = (&weights[p * taps..][..taps], &weights[(p + 1) * taps..][..taps]);
+            let from = (-first).max(0) as usize;
+            let to = (x.len() as i64 - first).clamp(0, taps as i64) as usize;
+            (from..to).map(|i| x[(first + i as i64) as usize] * (a[i] + (b[i] - a[i]) * between)).sum()
+        })
+        .collect()
 }
 
 /// Everything that is playing at one of the two places.
@@ -133,6 +174,8 @@ impl Player {
 }
 
 fn run(rx: &Receiver<Command>, file: &Path, failed: &dyn Fn(String)) {
+    // A game that needs the whole computer must not make gaps. This thread hardly works at all.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
     let mut ring: Option<Ring> = None;
     let mut mic = Playing::default();
     let ear = Arc::new(Mutex::new(Playing::default()));
@@ -155,7 +198,9 @@ fn run(rx: &Receiver<Command>, file: &Path, failed: &dyn Fn(String)) {
                     if ring.is_none() {
                         ring = Ring::create(file).map_err(|e| failed(format!("The soundboard could not reach the microphone: {e}"))).ok();
                     }
-                    if mic.0.is_empty() {
+                    // What is written of the last sound may still be waiting. Going on after it
+                    // keeps the delay from growing with every sound.
+                    if mic.0.is_empty() && played(&clock) >= clock.1 {
                         clock = (Instant::now(), 0);
                     }
                     if ring.is_some() {
@@ -182,9 +227,9 @@ fn run(rx: &Receiver<Command>, file: &Path, failed: &dyn Fn(String)) {
             Err(RecvTimeoutError::Disconnected) => return,
         }
         if let Some(r) = ring.as_ref().filter(|_| !mic.0.is_empty()) {
-            let due = (clock.0.elapsed().as_secs_f64() * RATE as f64) as u64 + ring::LEAD;
+            let due = played(&clock) + ring::LEAD;
             // After a pause of the computer there is no need to catch up.
-            let n = due.saturating_sub(clock.1).min(RATE as u64 / 5);
+            let n = due.saturating_sub(clock.1).min(RATE as u64 / 4);
             let x: Vec<f32> = (0..n).map(|_| mic.next()).collect();
             r.write(&x);
             clock.1 = due.max(clock.1);
@@ -195,6 +240,10 @@ fn run(rx: &Receiver<Command>, file: &Path, failed: &dyn Fn(String)) {
             speakers = None;
         }
     }
+}
+
+fn played(clock: &(Instant, u64)) -> u64 {
+    (clock.0.elapsed().as_secs_f64() * RATE as f64) as u64
 }
 
 /// Sound from `next` at 48 kHz, for a device that wants another rate.
@@ -247,6 +296,33 @@ mod tests {
         assert!(decode(&f).unwrap_err().contains("no sound"));
         std::fs::write(&f, "text").unwrap();
         assert!(decode(&f).is_err() && decode(&d.join("missing.mp3")).is_err());
+    }
+
+    #[test]
+    fn high_tones_stay_and_none_are_added() {
+        for rate in [44100u32, 22050, 96000] {
+            let of = |f: f32| {
+                let x: Vec<f32> = (0..rate / 5).map(|i| (i as f32 * f * std::f32::consts::TAU / rate as f32).sin() * 0.5).collect();
+                at_our_rate(&x, rate)
+            };
+            let f = if rate == 22050 { 9000. } else { 15000. };
+            let y = of(f);
+            assert!(y.len().abs_diff(9600) <= 1);
+            // What is left without the tone itself.
+            let (mut a, mut b) = (0f32, 0f32);
+            let part = &y[2400..7200];
+            let w = |i: usize| i as f32 * f * std::f32::consts::TAU / RATE as f32;
+            for (i, v) in part.iter().enumerate() {
+                a += v * w(i).cos() / 2400.;
+                b += v * w(i).sin() / 2400.;
+            }
+            let rest = part.iter().enumerate().map(|(i, v)| (v - a * w(i).cos() - b * w(i).sin()).powi(2)).sum::<f32>() / 4800.;
+            assert!((a.hypot(b) - 0.5).abs() < 0.01, "{rate}: {}", a.hypot(b));
+            assert!(rest.sqrt() < 0.001, "{rate}: {}", rest.sqrt());
+        }
+        // Too high for our rate: gone instead of folded down.
+        let x: Vec<f32> = (0..19200).map(|i| (i as f64 * 30000. * std::f64::consts::TAU / 96000.).sin() as f32).collect();
+        assert!(at_our_rate(&x, 96000)[1000..8000].iter().all(|v| v.abs() < 0.001));
     }
 
     #[test]

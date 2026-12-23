@@ -80,6 +80,7 @@ pub fn undo(before: &DeskScene, scene: &DeskScene, now: &DeskScene) -> DeskScene
         input: device(|s| s.input.as_ref()),
         mice: before.mice.iter().filter(|(id, _)| scene.mice.contains_key(*id) && scene.mice.get(*id) == now.mice.get(*id)).map(|(k, v)| (k.clone(), *v)).collect(),
         light: before.light.filter(|_| scene.light.is_some() && now.light == scene.light),
+        look: before.look.filter(|_| scene.look.is_some() && now.look == scene.look),
     }
 }
 
@@ -97,15 +98,8 @@ pub fn over(base: DeskScene, top: DeskScene) -> DeskScene {
         input: top.input.or(base.input),
         mice,
         light: top.light.or(base.light),
+        look: top.look.or(base.look),
     }
-}
-
-/// How loud an equalizer makes everyday sound on average, in dB, to compare it fairly with none.
-pub fn loudness(e: &EqState) -> f32 {
-    const N: i32 = 40;
-    // Evenly over the octaves, as music is, where the ear hears best.
-    let sum: f32 = (0..=N).map(|i| 10f32.powf(crate::eq::response(e, 100. * 80f32.powf(i as f32 / N as f32)) / 10.)).sum();
-    10. * (sum / (N + 1) as f32).log10() + crate::eq::preamp(e)
 }
 
 /// Says when a battery gets low: once at 20% and once at 10%, and again after it was charged.
@@ -324,11 +318,13 @@ mod tests {
     }
 
     #[test]
-    fn loudness_counts_the_preamp() {
-        let flat = EqState { auto_preamp: false, preamp: -4., ..EqState::from_gains("f", &[0.; 10]) };
-        assert!((loudness(&flat) + 4.).abs() < 0.01);
-        let bass = EqState::from_gains("b", &[6., 6., 6., 0., 0., 0., 0., 0., 0., 0.]);
-        assert!(loudness(&bass) > -6. && loudness(&bass) < -3., "{}", loudness(&bass));
+    fn a_theme_goes_back_only_if_nobody_chose_another() {
+        use crate::model::Look;
+        let look = |palette| Some(Look { palette, ..Look::default() });
+        let (before, scene) = (DeskScene { look: look(1), ..DeskScene::default() }, DeskScene { look: look(2), ..DeskScene::default() });
+        assert_eq!(undo(&before, &scene, &scene.clone()).look, look(1));
+        assert_eq!(undo(&before, &scene, &DeskScene { look: look(3), ..DeskScene::default() }).look, None);
+        assert_eq!(undo(&before, &DeskScene::default(), &before.clone()).look, None);
     }
 
     #[test]

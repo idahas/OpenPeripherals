@@ -2,7 +2,7 @@ use super::{State, post, with};
 use crate::{HardwareRow, Hub, Port};
 use openperipherals::{
     discovery::Device,
-    hardware::{self, camera, display, native, openrgb, pad},
+    hardware::{self, camera, display, pad},
 };
 use slint::{ComponentHandle, Global, ModelRc};
 use std::{
@@ -13,13 +13,16 @@ use std::{
 enum Action {
     Read,
     Set(i32, i32, bool),
-    Light([u8; 3], bool, u8),
     Rumble,
 }
 #[derive(Default)]
 pub(super) struct Runtime {
     pub devices: Vec<Device>,
+    /// Devices with lights, and the mouse or keyboard they are.
+    pub lights: Vec<Device>,
+    pub homes: std::collections::BTreeMap<String, String>,
     selected: String,
+    light: String,
     serial: u64,
     next: Option<Instant>,
     scanning: bool,
@@ -54,16 +57,6 @@ fn rows(values: Vec<hardware::Control>) -> ModelRc<HardwareRow> {
 }
 fn execute(id: &str, job: Action) -> Result<(Vec<hardware::Control>, &'static str), String> {
     match job {
-        Action::Light(color, cycle, level) => {
-            if id.starts_with("native:") {
-                native::set(id, color, cycle, level)?
-            } else if id.starts_with("orgb:") {
-                openrgb::set(id, color, cycle, level)?
-            } else {
-                return Err("Select an RGB device.".into());
-            }
-            Ok((vec![], "Lighting command sent."))
-        }
         Action::Rumble => {
             let slot = id
                 .strip_prefix("pad:")
@@ -141,24 +134,10 @@ impl State {
         p.on_rumble(|| {
             with(|s| s.job(Action::Rumble));
         });
-        p.on_light(|c, cycle, level| {
-            with(|s| {
-                s.job(Action::Light(
-                    [c.red(), c.green(), c.blue()],
-                    cycle,
-                    level.clamp(0, 100) as u8,
-                ))
-            });
-        });
-        p.on_configure(|hide, enabled| {
+        p.on_configure(|hide| {
             with(|s| {
                 s.s.prefs.hide_screens = hide;
-                s.s.prefs.openrgb = enabled;
                 s.hub.next = None;
-                if !enabled {
-                    Hub::get(&s.ui).set_rgb_count(0);
-                    s.hub.devices.retain(|d| !d.id.starts_with("orgb:"))
-                }
                 s.refresh_picker();
                 s.dirty();
                 s.sync();
@@ -186,31 +165,26 @@ impl State {
         }
     }
     pub(super) fn hub_tick(&mut self) {
+        let light = self.ui.get_light_id();
+        if self.hub.light != light.as_str() {
+            self.hub.light = light.into();
+            self.show_rig();
+        }
         if openperipherals::engine::demo() {
             return;
         }
         let now = Instant::now();
-        if !self.hub.scanning && self.hub.next.is_none_or(|t| t <= now) {
+        // Nobody sees the list while the window is closed.
+        if self.ui.window().is_visible() && !self.hub.scanning && self.hub.next.is_none_or(|t| t <= now) {
             self.hub.next = Some(now + Duration::from_secs(8));
             self.hub.scanning = true;
-            let rgb = self.s.prefs.openrgb;
             std::thread::spawn(move || {
                 com(|| {
                     let mut devices = display::list();
                     devices.extend(camera::list());
                     devices.extend(pad::list());
-                    devices.extend(native::list());
-                    if rgb {
-                        devices.extend(openrgb::list());
-                    }
                     post(move |s| {
                         s.hub.scanning = false;
-                        if rgb != s.s.prefs.openrgb {
-                            return;
-                        }
-                        Hub::get(&s.ui).set_rgb_count(
-                            devices.iter().filter(|d| d.id.starts_with("orgb:")).count() as i32,
-                        );
                         if s.hub.devices != devices {
                             s.hub.devices = devices;
                             s.refresh_picker();
