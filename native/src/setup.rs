@@ -25,6 +25,7 @@ pub const ADMIN: &str = "--setup-as-admin";
 const EQUALIZER_ARG: &str = "--install-equalizer";
 const VOICE_ARG: &str = "--voice";
 const ON_ARG: &str = "--on=";
+const RESTART_ARG: &str = "--restart-sound";
 
 /// Exit code bits of the administrator part.
 const EQUALIZER_FAILED: i32 = 2;
@@ -67,10 +68,13 @@ pub struct Wanted {
 pub struct Installed {
     pub equalizer: bool,
     pub voice: bool,
+    /// The add-on is the one that belongs to this version of the app.
+    pub current: bool,
 }
 
 pub fn installed() -> Installed {
-    Installed { equalizer: apo::install_dir().is_some(), voice: apo::addon().is_some_and(|f| f.is_file()) }
+    let current = apo::addon().is_some_and(|f| f.is_file());
+    Installed { equalizer: apo::install_dir().is_some(), voice: current || apo::old_addon(), current }
 }
 
 /// Install and switch on, reporting each step. Takes minutes; not for the window's
@@ -110,7 +114,7 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
         return Err("The equalizer's folder could not be prepared. Run this setup again.".into());
     }
     let on = |d: &Device| apo_device::is_on(d.guid());
-    report(&wanted, wanted.on.as_ref().is_some_and(on), there.voice && wanted.voice.as_ref().is_some_and(on))
+    report(&wanted, wanted.on.as_ref().is_some_and(on), there.current && wanted.voice.as_ref().is_some_and(on))
 }
 
 /// What the user is told at the end.
@@ -135,6 +139,15 @@ fn report(wanted: &Wanted, equalizer: bool, voice: bool) -> Result<String, Strin
     if failed { Err(notes.join(" ")) } else { Ok(notes.join(" ")) }
 }
 
+/// Start Windows' sound service again. Windows asks the user first.
+pub fn restart_sound() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    match win::elevated(&exe, &format!("{ADMIN} {RESTART_ARG}"))? {
+        0 => Ok("Windows' sound was started again.".into()),
+        _ => Err("Windows' sound service could not be started again. Restart your PC.".into()),
+    }
+}
+
 /// Equalizer APO's own window, for devices this app cannot switch.
 pub fn choose_device() -> Result<String, String> {
     let dir = apo::install_dir().ok_or("Equalizer APO is not installed.")?;
@@ -156,6 +169,9 @@ pub fn allow() -> Result<(), String> {
 
 /// Runs as administrator. Without anything to do it only prepares Equalizer APO's folder.
 pub fn admin(arguments: &[String]) -> i32 {
+    if arguments.iter().any(|a| a == RESTART_ARG) {
+        return !win::restart_audio() as i32;
+    }
     let equalizer = arguments.iter().any(|a| a == EQUALIZER_ARG);
     let voice = arguments.iter().any(|a| a == VOICE_ARG);
     let on = arguments.iter().filter_map(|a| a.strip_prefix(ON_ARG)).filter(|g| apo_device::is_guid(g));

@@ -1,0 +1,78 @@
+import { Label, Theme, Pill, Slide } from "widgets.slint";
+
+export global InputPrefs {
+    callback read(int) -> int;
+    callback apply(int, int, int) -> int;
+}
+
+component Preference inherits Rectangle {
+    in property <int> option;
+    in property <string> title;
+    in property <int> low;
+    in property <int> high;
+    property <int> saved: -1;
+    property <int> pending;
+    property <int> undo: -1;
+    property <string> note;
+    property <bool> dirty: pending != saved;
+    function refresh() {
+        saved = InputPrefs.read(option);
+        pending = saved;
+        note = saved < 0 ? "Unavailable" : "";
+        undo = -1;
+    }
+    property <int> result;
+    function commit(value: int) {
+        result = InputPrefs.apply(option,saved,value);
+        if (result >= 0) {
+            undo = saved;
+            saved = result;
+            pending = result;
+            note = "Saved";
+        } else {
+            root.refresh();
+            note = result == -2 ? "Updated elsewhere" : "Check Windows settings";
+        }
+    }
+    init => { root.refresh(); }
+    changed option => { root.refresh(); }
+    height: 128px; border-radius: 22px; background: Theme.panel;
+    VerticalLayout {
+        padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 10px;
+        spacing: 4px;
+        HorizontalLayout {
+            Label { text: root.title; font-size: 17px; font-weight: 600; }
+            Label { horizontal-alignment: right; color: Theme.led; font-weight: 600;
+                text: root.saved < 0 ? "—" : root.option == 3 ? "≈ " + ((root.pending + 1) * 250) + " ms"
+                    : root.option == 1 ? (root.pending == 101 ? "One page" : root.pending == 0 ? "Off" : root.pending + (root.pending == 1 ? " line" : " lines"))
+                    : root.pending + " / " + root.high; }
+        }
+        if root.saved >= 0: Slide {
+            label: root.title; minimum: root.low; maximum: root.high; value: root.pending; step: 1;
+            changed-to(v) => { root.pending = round(v); root.note = ""; }
+        }
+        HorizontalLayout {
+            height: 36px; spacing: 6px;
+            if root.saved >= 0: Pill { text: "−"; enabled: root.pending > root.low; clicked => { root.pending = min(root.high, root.pending - 1); root.note = ""; } }
+            if root.saved >= 0: Pill { text: "+"; enabled: root.pending < root.high; clicked => { root.pending += 1; root.note = ""; } }
+            Label { horizontal-stretch: 1; text: root.note; color: Theme.muted; overflow: elide; }
+            if root.option == 1 && root.saved >= 0: Pill { text: "Page"; on: root.pending == 101; clicked => { root.pending = root.pending == 101 ? 3 : 101; root.note = ""; } }
+            if root.dirty || root.saved < 0: Pill { text: root.saved < 0 ? "Retry" : "Cancel"; clicked => { root.refresh(); } }
+            if !root.dirty && root.undo >= 0: Pill { text: "Undo"; clicked => { root.commit(root.undo); root.undo = -1; } }
+            if root.dirty: Pill { text: "Apply"; strong: true; clicked => { root.commit(root.pending); } }
+        }
+    }
+}
+
+export component InputPanel inherits VerticalLayout {
+    in property <bool> typing;
+    in property <string> model;
+    x: 556px; width: 458px; height: self.preferred-height; y: 324px - self.height / 2;
+    spacing: 15px;
+    Label { text: root.model; font-size: 28px; font-weight: 300; overflow: elide; }
+    Label { color: Theme.muted; wrap: word-wrap;
+        text: root.typing ? "Windows · Applies to all keyboards when you hold a key."
+            : "Windows · Applies to all mice. Hardware DPI stays the same."; }
+    Preference { option: root.typing ? 2 : 0; title: root.typing ? "Repeat speed" : "Pointer speed"; low: root.typing ? 0 : 1; high: root.typing ? 31 : 20; }
+    Preference { option: root.typing ? 3 : 1; title: root.typing ? "Delay before repeat" : "Scroll per wheel step"; high: root.typing ? 3 : 100; }
+}

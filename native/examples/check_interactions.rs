@@ -27,6 +27,10 @@ fn main() -> Result<(), slint::PlatformError> {
         ("Keyboard", "QK61HE-AL"),
         ("Microphone", "Yeti Orb"),
         ("Speakers", "Pebble V3"),
+        ("Mouse", "Wireless Mouse"),
+        ("Keyboard", "Bluetooth Keyboard"),
+        ("Headphones", "Studio Headphones"),
+        ("Screen", "HDMI Display"),
     ]
     .map(|(kind, name)| Device {
         id: name.into(),
@@ -37,7 +41,16 @@ fn main() -> Result<(), slint::PlatformError> {
     picker::update(&ui, &devices);
     ui.global::<Theme>().set_still(true);
     let a = ui.global::<App>();
+    a.set_headset_here(true);
     a.set_connected(true);
+    ui.global::<InputPrefs>()
+        .on_read(|id| [10, 3, 23, 1][id as usize]);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let changes = writes.clone();
+    ui.global::<InputPrefs>().on_apply(move |id, old, value| {
+        changes.borrow_mut().push((id, old, value));
+        value
+    });
     a.set_online(true);
     a.set_headset("Logitech G733".into());
     a.set_battery("84%".into());
@@ -211,10 +224,12 @@ fn main() -> Result<(), slint::PlatformError> {
                     assert_eq!(ui.get_light_kind(), 3);
                     ui.global::<Theme>().set_daylight(true);
                     ui.global::<Theme>().set_palette(1);
-                    a.set_sheet("performance".into());
+                    click(&ui, 652., 639.);
+                    assert_eq!(ui.get_menu_at(), 3);
                 }
                 8 => {
-                    a.set_sheet("lighting".into());
+                    click(&ui, 764., 639.);
+                    assert_eq!(ui.get_menu_at(), 4);
                     ui.global::<Theme>().set_palette(2);
                 }
                 9 => {
@@ -224,7 +239,58 @@ fn main() -> Result<(), slint::PlatformError> {
                 10 => {
                     ui.invoke_select_device(3);
                     assert_eq!(ui.get_light_kind(), 2);
-                    a.set_sheet("lighting".into());
+                    click(&ui, 652., 639.);
+                    assert_eq!(ui.get_menu_at(), 2);
+                }
+                11 => {
+                    ui.invoke_select_device(5);
+                    assert_eq!(ui.get_light_kind(), 0);
+                }
+                12 => {
+                    ui.invoke_select_device(6);
+                    click(&ui, 652., 639.);
+                    assert_eq!(ui.get_menu_at(), 2);
+                    assert_eq!(ui.get_light_kind(), 0);
+                }
+                13 => {
+                    ui.invoke_select_device(7);
+                    e.set_id("Studio Headphones".into());
+                    e.set_pebble(false);
+                    assert!(ui.get_speaker_eq());
+                    click(&ui, 596., 639.);
+                    assert_eq!(ui.get_menu_at(), 1);
+                }
+                14 => {
+                    ui.invoke_select_device(8);
+                    e.set_id("HDMI Display".into());
+                    assert!(ui.get_speaker_eq());
+                    click(&ui, 596., 639.);
+                }
+                15 => {
+                    ui.invoke_select_device(1);
+                    click(&ui, 596., 639.);
+                    assert_eq!(ui.get_menu_at(), 2);
+                }
+                16 => {
+                    click(&ui, 708., 639.);
+                    assert_eq!(ui.get_menu_at(), 3);
+                    assert_eq!(a.get_sheet(), "");
+                }
+                17 => {
+                    assert!(writes.borrow().is_empty());
+                    ui.invoke_select_device(5);
+                }
+                18 => {
+                    click(&ui, 650., 334.);
+                    assert!(writes.borrow().is_empty());
+                }
+                19 => {
+                    click(&ui, 954., 334.);
+                    assert_eq!(&*writes.borrow(), &[(0, 10, 11)]);
+                }
+                20 => {
+                    click(&ui, 954., 334.);
+                    assert_eq!(&*writes.borrow(), &[(0, 10, 11), (0, 11, 10)]);
                 }
                 _ => slint::quit_event_loop().unwrap(),
             }

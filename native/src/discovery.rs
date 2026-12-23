@@ -32,8 +32,14 @@ fn property(node: u32, key: &DEVPROPKEY) -> String {
 }
 
 // Composite devices expose several HID collections. Walk up to the physical
-// USB device, skipping interface nodes, so each receiver gets just one entry.
-fn usb_parent(mut node: u32) -> Option<(String, u32)> {
+// device, skipping interface nodes. Never group Bluetooth devices by USB radio.
+fn physical_id(id: &str) -> bool {
+    (id.starts_with("USB\\VID_") && !id.contains("&MI_"))
+        || id.starts_with("BTHENUM\\DEV_")
+        || id.starts_with("BTHLE\\DEV_")
+}
+
+fn input_parent(mut node: u32) -> Option<(String, u32)> {
     for _ in 0..6 {
         let mut parent = 0;
         let mut id = [0u16; 256];
@@ -48,7 +54,7 @@ fn usb_parent(mut node: u32) -> Option<(String, u32)> {
         let id = String::from_utf16_lossy(&id)
             .trim_end_matches('\0')
             .to_ascii_uppercase();
-        if id.starts_with("USB\\VID_") && !id.contains("&MI_") {
+        if physical_id(&id) {
             return Some((id, parent));
         }
         node = parent;
@@ -58,14 +64,20 @@ fn usb_parent(mut node: u32) -> Option<(String, u32)> {
 
 /// Match a HID collection path to the exact USB instance used in the picker.
 pub fn parent_id(path: &str) -> Option<String> {
-    let path = path.strip_prefix(r"\\?\")?.split("#{").next()?.replace('#', "\\");
+    let path = path
+        .strip_prefix(r"\\?\")?
+        .split("#{")
+        .next()?
+        .replace('#', "\\");
     let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
     let mut node = 0;
     // SAFETY: NUL-terminated instance ID and writable output.
-    if unsafe { CM_Locate_DevNodeW(&mut node, wide.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) } != CR_SUCCESS {
+    if unsafe { CM_Locate_DevNodeW(&mut node, wide.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) }
+        != CR_SUCCESS
+    {
         return None;
     }
-    usb_parent(node).map(|p| p.0)
+    input_parent(node).map(|p| p.0)
 }
 
 #[derive(Default)]
@@ -100,7 +112,14 @@ impl Input {
             _ => return None,
         };
         let name = if name.is_empty() {
-            format!("USB {kind}")
+            format!(
+                "{} {kind}",
+                if id.starts_with("BTH") {
+                    "Bluetooth"
+                } else {
+                    "USB"
+                }
+            )
         } else {
             name
         };
@@ -140,9 +159,19 @@ pub fn inputs() -> Option<Vec<Device>> {
         if !matches!(class.as_str(), "Mouse" | "Keyboard") {
             continue;
         }
-        let Some((id, parent)) = usb_parent(node) else {
+        let Some((id, parent)) = input_parent(node) else {
             continue;
         };
+        if id.starts_with("BTH") {
+            let (mut status, mut problem) = (0, 0);
+            // Paired devices may retain a HID node when the driver has stopped.
+            if unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, node, 0) } != CR_SUCCESS
+                || status & DN_STARTED == 0
+                || problem != 0
+            {
+                continue;
+            }
+        }
         let input = groups.entry(id).or_insert_with(|| Input {
             friendly: property(parent, &DEVPKEY_Device_FriendlyName),
             bus: property(parent, &DEVPKEY_Device_BusReportedDeviceDesc),
@@ -166,9 +195,14 @@ pub fn inventory(usb: &[Device], audio: Option<&Sound>) -> Vec<Device> {
             let kind = match endpoint.kind {
                 Kind::Microphone => "Microphone",
                 Kind::Speakers => "Speakers",
+                Kind::Headphones => "Headphones",
+                Kind::Screen => "Screen",
                 _ => continue,
             };
-            let name = if endpoint.maker.is_empty() {
+            // Displays often share an audio driver. Use the actual monitor name.
+            let name = if endpoint.maker.is_empty()
+                || (endpoint.kind == Kind::Screen && !endpoint.name.is_empty())
+            {
                 &endpoint.name
             } else {
                 &endpoint.maker
@@ -181,13 +215,21 @@ pub fn inventory(usb: &[Device], audio: Option<&Sound>) -> Vec<Device> {
             });
         }
     }
-    devices.sort_by_key(|d| {
-        (
-            d.kind,
-            d.name.to_lowercase(),
-            d.id.clone(),
-        )
-    });
+    devices.sort_by_key(|d| (d.kind, d.name.to_lowercase(), d.id.clone()));
+    for group in
+        devices.chunk_by_mut(|a, b| a.kind == b.kind && a.name.eq_ignore_ascii_case(&b.name))
+    {
+        if group.len() > 1
+            && matches!(
+                group[0].kind,
+                "Screen" | "Headphones" | "Speakers" | "Microphone"
+            )
+        {
+            for (i, device) in group.iter_mut().enumerate() {
+                device.name = format!("{} · {}", device.name, i + 1);
+            }
+        }
+    }
     devices
 }
 
@@ -217,7 +259,33 @@ mod tests {
         }
     }
     #[test]
-    fn audio_does_not_duplicate_headsets_or_displays() {
+    fn screen_names_distinguish_shared_drivers() {
+        let display = |id: &str| crate::sound::Device {
+            kind: Kind::Screen,
+            id: id.into(),
+            name: "Monitor".into(),
+            maker: "Audio driver".into(),
+            equalizer: false,
+        };
+        let audio = Sound {
+            outputs: vec![display("b"), display("a")],
+            ..Default::default()
+        };
+        let result = inventory(&[], Some(&audio));
+        assert_eq!(result[0].id, "a");
+        assert_eq!(result[0].name, "Monitor · 1");
+        assert_eq!(result[1].name, "Monitor · 2");
+    }
+    #[test]
+    fn physical_nodes_exclude_interfaces_and_radios() {
+        assert!(physical_id(r"BTHENUM\DEV_123456"));
+        assert!(physical_id(r"BTHLE\DEV_123456"));
+        assert!(physical_id(r"USB\VID_1234&PID_BEEF"));
+        assert!(!physical_id(r"USB\VID_1234&PID_BEEF&MI_01"));
+        assert!(!physical_id(r"BTH\MS_BTHBRB"));
+    }
+    #[test]
+    fn audio_includes_physical_playback_without_duplicating_headsets() {
         let endpoint = |kind, name: &str| crate::sound::Device {
             kind,
             id: name.into(),
@@ -232,6 +300,7 @@ mod tests {
             ],
             outputs: vec![
                 endpoint(Kind::Screen, "Display"),
+                endpoint(Kind::Headphones, "Studio"),
                 endpoint(Kind::Speakers, "Pebble V3"),
                 endpoint(Kind::Virtual, "Cable"),
             ],
@@ -240,7 +309,7 @@ mod tests {
         let found = inventory(&[], Some(&audio));
         assert_eq!(
             found.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
-            ["Yeti Orb", "Pebble V3"]
+            ["Studio", "Yeti Orb", "Display", "Pebble V3"]
         );
         assert!(inventory(&[], Some(&Sound::default())).is_empty());
     }

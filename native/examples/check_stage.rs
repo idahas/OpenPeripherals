@@ -122,7 +122,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let fx = openperipherals::endpoint_fx::preset(mic, 0).unwrap();
                         let settings = std::collections::BTreeMap::from([(device.id.clone(), fx)]);
                         let text =
-                            openperipherals::endpoint_fx::config(&settings, "flat\r\n", None, true);
+                            openperipherals::endpoint_fx::config(&settings, "flat\r\n", None, Some(Default::default()));
                         assert!(text.contains("tolower(deviceGuid)"));
                         println!("{} effects ready {}", device.maker, panel.get_installed());
                         println!(

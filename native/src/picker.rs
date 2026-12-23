@@ -35,7 +35,7 @@ pub fn update(ui: &MainWindow, devices: &[Device]) {
             "Mouse" => ("Side buttons", "Wheel"),
             "Keyboard" => ("WASD", "Shortcuts"),
             "Microphone" => ("Grille", "Stand"),
-            "Speakers" => ("Left", "Right"),
+            "Speakers" | "Headphones" | "Screen" => ("Equalizer", "Volume"),
             _ => continue,
         };
         if selected == d.id.as_str() {

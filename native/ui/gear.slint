@@ -40,7 +40,6 @@ export global Gear {
 }
 
 export component MousePanel inherits Rectangle {
-    callback lights();
     in property <string> device-id;
     in property <string> model;
     private property <bool> online: device-id == Gear.mouse-id && Gear.name != "";
@@ -96,15 +95,6 @@ export component MousePanel inherits Rectangle {
                 }
                 if root.pending >= 0 || root.pending-rate > 0: Pill { text: "Cancel"; clicked => { root.pending = -1; root.pending-rate = 0; } }
             }
-        }
-    }
-    Rectangle {
-        y: 616px; height: 46px; width: 354px; border-radius: 23px; background: Theme.panel;
-        HorizontalLayout {
-            padding: 5px; spacing: 4px;
-            Pill { width: 112px; text: "Mouse"; strong: true; }
-            Pill { width: 112px; text: "Buttons"; enabled: root.online && Gear.count >= 3; clicked => { Gear.open-buttons(false, min(4,Gear.count)); } }
-            Pill { width: 112px; text: "Lighting"; clicked => { root.lights(); } }
         }
     }
 }
@@ -209,13 +199,13 @@ export component ButtonControls inherits VerticalLayout {
             }
         }
         Label { text: "On press"; color: Theme.muted; }
-        for row in 3: HorizontalLayout {
+        for row in 4: HorizontalLayout {
             alignment: start; spacing: 6px;
             for col in 4: Rectangle {
                 property <int> value: row * 4 + col;
                 width: 152px; height: 36px;
-                if value < 12: Pill {
-                    text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers", "Volume down", "Volume up", "Previous track", "Next track", "Custom keys", "Next scene"][parent.value];
+                if value < 16: Pill {
+                    text: ["No shortcut", "Mute active mic", "Mute G733 mic", "Discord mute", "Play / pause", "Mute speakers", "Volume down", "Volume up", "Previous track", "Next track", "Custom keys", "Next scene", "Sound 1", "Sound 2", "Sound 3", "Stop sounds"][parent.value];
                     width: 152px; strong: root.action == parent.value;
                     enabled: !Gear.keyboard || Gear.triggers[Gear.selected] != "" || parent.value == 0;
                     clicked => { if (parent.value == 10) { Gear.learn(false); Gear.editing = 2; } else { Gear.assign(Gear.selected, parent.value); } }

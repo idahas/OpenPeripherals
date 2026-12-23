@@ -116,7 +116,7 @@ pub fn percent(mv: u16) -> u8 {
         .map_or(0, |w| (w[1].1 + (mv - w[1].0) * (w[0].1 - w[1].1) / (w[0].0 - w[1].0)) as u8)
 }
 
-fn effect_id(e: Effect) -> u16 {
+pub(crate) fn effect_id(e: Effect) -> u16 {
     match e {
         Effect::Off => 0x0000,
         Effect::Solid => 0x0001,

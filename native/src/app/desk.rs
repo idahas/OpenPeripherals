@@ -1,9 +1,9 @@
 //! Scenes, the rules that choose them, pop-ups, one colour for every light, and the mixer.
-use super::{COLOURS, State, extras, post, put, with};
+use super::{COLOURS, State, dots, extras, post, put, with};
 use crate::{Desk, Dot, MixerRow, RuleRow, SceneRow, Theme};
 use openperipherals::{
     desk::{self, Facts},
-    engine, mixer,
+    engine, levels, mixer,
     model::*,
     popup::{Look, Popup},
     sound::{self, Kind, Volume},
@@ -26,8 +26,8 @@ const START: Duration = Duration::from_secs(8);
 const STEADY: Duration = Duration::from_secs(3);
 const BOTTOM: f32 = 498.;
 
-/// The output whose programs are listed, while someone looks at the list.
-static MIXER: Mutex<Option<String>> = Mutex::new(None);
+/// The output whose programs are watched, and whether someone looks at the list.
+static MIXER: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
 #[derive(Default)]
 pub(super) struct Runtime {
@@ -37,25 +37,37 @@ pub(super) struct Runtime {
     lamps: Option<[u8; 3]>,
     keyboard: Option<[u8; 3]>,
     /// The headset has had a colour that is not its own.
-    painted: bool,
+    pub(super) painted: bool,
     facts: Facts,
     pending: Option<(Option<u32>, Instant)>,
     started: Option<Instant>,
-    muted: Option<bool>,
-    headset: Option<bool>,
+    pub(super) muted: Option<bool>,
+    pub(super) headset: Option<bool>,
     headset_pending: Option<Instant>,
     batteries: desk::Batteries,
     /// The equalizer is taken out for a moment to hear the difference.
     pub(super) comparing: bool,
     spectrum: Option<(Option<String>, Spectrum)>,
     spectrum_retry: Option<Instant>,
-    mixer: Vec<mixer::App>,
+    pub(super) mixer: Vec<mixer::App>,
     mixer_set: Option<Instant>,
     apps: Vec<String>,
     scene_rows: Rc<VecModel<SceneRow>>,
     rule_rows: Rc<VecModel<RuleRow>>,
     mixer_rows: Rc<VecModel<MixerRow>>,
     dots: Rc<VecModel<Dot>>,
+}
+
+impl Runtime {
+    /// The list shows a change before it is read again.
+    pub(super) fn touched(&mut self, all: &[openperipherals::levels::Change]) {
+        for (exe, level, muted) in all {
+            if let Some(a) = self.mixer.iter_mut().find(|a| a.exe == *exe) {
+                (a.level, a.muted) = (*level, *muted);
+                self.mixer_set = Some(Instant::now());
+            }
+        }
+    }
 }
 
 /// No equalizer, but just as loud, so that louder does not pass for better.
@@ -77,7 +89,7 @@ fn about(s: &DeskScene) -> String {
     parts.extend(s.output.iter().map(|d| d.name.clone()));
     parts.extend(s.input.iter().map(|d| d.name.clone()));
     if let Some(p) = s.light {
-        parts.push(if p == Paint::Own { "own lights" } else { "one light colour" }.into());
+        parts.push(match p { Paint::Own => "own lights", Paint::Color(RAINBOW) => "rainbow lights", _ => "one light colour" }.into());
     }
     parts.extend(s.mice.values().next().map(|(dpi, _)| format!("{dpi} DPI")));
     parts.join(" · ")
@@ -103,9 +115,16 @@ impl State {
                         s.on_muted(now.1);
                     });
                 }
-                let output = MIXER.lock().ok().and_then(|m| m.clone());
-                if let Some(Ok(list)) = output.map(|o| mixer::read(&o)) {
+                // Less often while nobody looks.
+                let output = MIXER.lock().ok().and_then(|m| m.clone()).filter(|m| m.1 || round % 3 == 0).map(|m| m.0);
+                if let Some((o, Ok(list))) = output.map(|o| (o.clone(), mixer::read(&o))) {
                     post(move |s| {
+                        // Read from the output that was in use then.
+                        if s.windows.as_ref().and_then(|w| w.output.as_ref()) == Some(&o)
+                            && s.desk.mixer_set.is_none_or(|t| t.elapsed() > Duration::from_millis(1200))
+                        {
+                            s.on_levels(&o, &list);
+                        }
                         // Read before the slider moved.
                         if s.desk.mixer_set.is_none_or(|t| t.elapsed() > Duration::from_millis(1200)) {
                             s.desk.mixer = list;
@@ -126,29 +145,7 @@ impl State {
             return self.show();
         }
         for r in requests {
-            let (what, name) = r.split_once(' ').unwrap_or((&r, ""));
-            let find = |mut names: Box<dyn Iterator<Item = &String> + '_>| names.find(|n| n.to_lowercase() == name.to_lowercase()).cloned();
-            match what {
-                "scene" => match find(Box::new(self.s.desk.scenes.iter().map(|s| &s.name))) {
-                    Some(n) => self.choose_scene(&n),
-                    None => self.pop(format!("There is no scene “{name}”"), false),
-                },
-                "profile" => match find(Box::new(self.s.profiles.iter().map(|p| &p.name))) {
-                    Some(n) => {
-                        self.use_profile(&n);
-                        self.pop(n, false);
-                    }
-                    None => self.pop(format!("There is no profile “{name}”"), false),
-                },
-                "next-scene" => self.next_scene(),
-                "mute" if !engine::demo() => self.mute_microphone(),
-                "equalizer" => {
-                    let on = !self.eq().on;
-                    self.edit_eq(|e| e.on = on);
-                    self.pop(if on { "Equalizer on" } else { "Equalizer off" }, false);
-                }
-                _ => {}
-            }
+            self.run(&r);
         }
     }
 
@@ -185,7 +182,7 @@ impl State {
         let now = Instant::now();
         let looking = self.ui.window().is_visible() && self.ui().get_sheet() == "desk" && Desk::get(&self.ui).get_tab() == 2;
         if let Ok(mut m) = MIXER.try_lock() {
-            let output = looking.then(|| self.windows.as_ref()?.output.clone()).flatten();
+            let output = self.windows.as_ref().and_then(|w| w.output.clone()).map(|o| (o, looking));
             if *m != output {
                 *m = output;
             }
@@ -197,6 +194,8 @@ impl State {
             return;
         }
         self.follow_headset(now);
+        self.control_tick();
+        self.music_tick();
         let online = self.name.is_some() && self.status.online;
         self.desk.facts.minute = win::today().1;
         self.desk.facts.headset_on = online;
@@ -216,7 +215,7 @@ impl State {
     // ---------- Scenes ----------
 
     /// The desk as it is. `parts`: sound, devices, lights, mouse.
-    fn capture(&self, name: &str, parts: [bool; 4]) -> DeskScene {
+    pub(super) fn capture(&self, name: &str, parts: [bool; 4]) -> DeskScene {
         let mut p = self.s.snapshot(name, &self.key);
         p.eq = EqState { output: Output::System, ..self.eq() };
         p.sidetone = p.sidetone.or(self.current.sidetone);
@@ -239,12 +238,12 @@ impl State {
     }
 
     /// Returns the devices that are not there.
-    fn apply(&mut self, scene: &DeskScene) -> Vec<String> {
+    pub(super) fn apply(&mut self, scene: &DeskScene) -> Vec<String> {
         if let Some(p) = scene.light {
-            self.s.desk.color = match p {
+            self.choose_desk_colour(match p {
                 Paint::Own => None,
                 Paint::Color(c) => Some(c),
-            };
+            });
         }
         if let Some(p) = &scene.sound {
             match scene.profile.as_ref().filter(|n| self.s.profiles.iter().any(|p| p.name == **n)) {
@@ -276,7 +275,7 @@ impl State {
         d.eq = Some(EqState { output, ..p.eq });
         d.light = p.light.or(d.light);
         d.sidetone = p.sidetone.or(d.sidetone);
-        (self.s.voice.preset, self.s.voice.pitch) = (p.voice, p.pitch);
+        (self.s.voice.preset, self.s.voice.pitch, self.s.voice.custom) = (p.voice, p.pitch, p.custom);
         self.voice_changed();
         self.apo_due.get_or_insert(Instant::now());
         self.send();
@@ -401,7 +400,7 @@ impl State {
             return;
         }
         // At first there is nothing to follow yet.
-        if self.desk.headset.replace(online).is_none() || !self.s.desk.follow {
+        if self.desk.headset.replace(online).is_none() || !self.s.desk.follow || self.s.control.rank {
             return;
         }
         let Some(w) = &self.windows else { return };
@@ -427,38 +426,74 @@ impl State {
 
     // ---------- Lights ----------
 
-    fn colour_now(&self) -> Option<[u8; 3]> {
-        if self.s.desk.mute_light && self.desk.muted == Some(true) { Some(RED) } else { self.s.desk.color }
+    pub(super) fn muted_red(&self) -> bool {
+        self.s.desk.mute_light && self.desk.muted == Some(true)
+    }
+
+    fn colour_now(&self) -> Option<Light> {
+        let all = |c| extras::light_of(c, Light { brightness: 100, ..self.light() });
+        match self.board.beat {
+            _ if self.muted_red() => Some(all(RED)),
+            Some(color) => Some(Light { color, effect: Effect::Solid, ..all(RED) }),
+            None => self.s.desk.color.map(all),
+        }
+    }
+
+    /// The window keeps still while the lights follow the sound.
+    pub(super) fn steady_light(&self) -> Light {
+        match if self.muted_red() { Some(RED) } else { self.s.desk.color } {
+            Some(color) => extras::light_of(color, self.light()),
+            None => self.light(),
+        }
+    }
+
+    /// The light followed the sound and does no longer.
+    pub(super) fn repaint(&mut self) {
+        self.desk.lamps = Some([1; 3]);
+        self.desk.painted = true;
+        self.paint(true);
     }
 
     /// What the headset should show instead of its own light.
     pub(super) fn painted_light(&self) -> Option<Light> {
         match self.colour_now() {
-            Some(color) => Some(Light { color, effect: Effect::Solid, ..self.light() }),
+            Some(l) => Some(Light { brightness: self.light().brightness, ..l }),
             None => self.desk.painted.then(|| self.light()),
         }
     }
 
-    /// Give every light the colour of the desk. `again` after a device came or Windows took over.
+    /// Every light follows it, also one that got its own meanwhile.
+    fn choose_desk_colour(&mut self, colour: Option<[u8; 3]>) {
+        self.s.desk.color = colour;
+        if std::mem::take(&mut self.s.desk.own_lights) != [false; 2] {
+            self.desk.lamps = Some([1; 3]);
+        }
+    }
+
+    /// Give every light the colour of the desk. `again` after a device came.
     pub(super) fn paint(&mut self, again: bool) {
-        let colour = self.colour_now();
+        self.wish_music();
+        if self.music_plays() && !self.muted_red() {
+            // The next beat brings its colour.
+            self.desk.lamps = Some([1; 3]);
+            return;
+        }
+        let light = self.colour_now();
+        let colour = light.map(|l| if l.effect == Effect::Cycle { RAINBOW } else { l.color });
         let changed = self.desk.lamps != colour;
         if !changed && !(again && colour.is_some()) {
             return;
         }
         self.desk.lamps = colour;
-        let send = |kind: i32, op: &str, rgb| {
-            if let Some(t) = self.desk.lights.as_ref().filter(|_| !engine::demo()) {
-                let _ = t.send((kind, op.into(), 0, 100, 0, rgb));
-            }
-        };
-        for kind in [1, 2] {
-            send(kind, if colour.is_some() { extras::PAINT } else { extras::UNPAINT }, colour.unwrap_or_default());
+        // A muted microphone and the music are shown everywhere.
+        let all = self.muted_red() || self.board.beat.is_some();
+        for (kind, own) in [extras::MOUSE, extras::ORB].into_iter().zip(self.s.desk.own_lights) {
+            self.light_job(extras::Job::Paint(kind, light.filter(|_| all || !own)));
         }
         // The keyboard keeps its colour in its own memory, so it is written only when chosen.
         let own = self.s.desk.color.filter(|_| self.s.desk.keyboard_light);
-        if own.is_some() && own != self.desk.keyboard {
-            send(3, extras::PAINT, own.unwrap_or_default());
+        if let Some(c) = own.filter(|_| own != self.desk.keyboard) {
+            self.light_job(extras::Job::Paint(extras::KEYBOARD, Some(extras::light_of(c, Light::default()))));
         }
         self.desk.keyboard = own;
         self.desk.painted |= colour.is_some();
@@ -558,15 +593,14 @@ impl State {
         );
         put(
             &self.desk.dots,
-            COLOURS.map(|(name, [r, g, b])| Dot {
-                color: slint::Color::from_rgb_u8(r, g, b),
-                name: name.into(),
-                on: d.color == Some([r, g, b]),
-            }),
+            dots(|c| d.color == Some(c), d.color == Some(RAINBOW)),
         );
+        let [r, g, b] = d.color.filter(|c| *c != RAINBOW).unwrap_or(COLOURS[4].1);
+        ui.set_tint(slint::Color::from_rgb_u8(r, g, b));
+        self.sync_mixer();
         ui.set_painted(d.color.is_some());
         ui.set_scene(d.scene.as_deref().unwrap_or_default().into());
-        ui.set_options(ModelRc::from([d.popups, d.battery_alerts, d.follow, d.mute_light, d.keyboard_light, d.spectrum].as_slice()));
+        ui.set_options(ModelRc::from([d.popups, d.battery_alerts, d.follow, d.mute_light, d.keyboard_light, d.spectrum, d.music_light].as_slice()));
         ui.set_autopilot(d.autopilot);
         ui.set_comparing(self.desk.comparing);
         ui.set_has_mouse(self.mice().next().is_some());
@@ -580,8 +614,12 @@ impl State {
                 level: a.level as f32,
                 muted: a.muted,
                 playing: a.playing,
+                group: levels::GROUPS[levels::group(&self.s.control, &a.exe)].into(),
             }),
         );
+        let ui = Desk::get(&self.ui);
+        ui.set_groups(ModelRc::from(self.s.control.groups.map(f32::from).as_slice()));
+        ui.set_remember(self.s.control.remember);
     }
 
     fn save_scene(&mut self, name: &str, parts: [bool; 4]) {
@@ -639,7 +677,9 @@ impl State {
         let Some(app) = self.desk.mixer.get_mut(i as usize) else { return };
         app.level = level.unwrap_or(app.level);
         app.muted = muted.unwrap_or(app.muted);
-        let exe = app.exe.clone();
+        let (exe, now) = (app.exe.clone(), (app.level, app.muted));
+        self.control.levels.set(&mut self.s.control, &exe, now.0, now.1);
+        self.dirty();
         self.desk.mixer_set = Some(Instant::now());
         self.sync_mixer();
         let Some(output) = self.windows.as_ref().and_then(|w| w.output.clone()).filter(|_| !engine::demo()) else { return };
@@ -723,15 +763,24 @@ impl State {
         });
         on!(on_app_level(i, v) => |s| s.change_app(i, Some(v.round() as i32), None));
         on!(on_app_mute(i) => |s| { let m = s.desk.mixer.get(i as usize).is_some_and(|a| a.muted); s.change_app(i, None, Some(!m)) });
+        on!(on_group_level(i, v) => |s| { s.set_group((i as usize).min(2), v.round() as i32); s.sync_mixer() });
+        on!(on_next_group(i) => |s| if let Some(e) = s.desk.mixer.get(i as usize).map(|a| a.exe.clone()) { s.next_group(&e); s.sync_mixer() });
+        on!(on_set_remember(v) => |s| { s.s.control.remember = v; s.dirty(); s.sync_mixer() });
         on!(on_paint(i) => |s| {
-            s.s.desk.color = COLOURS.get(i as usize).filter(|_| i >= 0).map(|c| c.1);
+            s.choose_desk_colour((i >= 0).then(|| COLOURS.get(i as usize).map_or(RAINBOW, |c| c.1)));
+            s.paint(false);
+            s.dirty();
+            s.sync()
+        });
+        on!(on_pick(c) => |s| {
+            s.choose_desk_colour(Some([c.red().max(1), c.green(), c.blue()]));
             s.paint(false);
             s.dirty();
             s.sync()
         });
         on!(on_option(i) => |s| {
             let d = &mut s.s.desk;
-            let Some(o) = [&mut d.popups, &mut d.battery_alerts, &mut d.follow, &mut d.mute_light, &mut d.keyboard_light, &mut d.spectrum]
+            let Some(o) = [&mut d.popups, &mut d.battery_alerts, &mut d.follow, &mut d.mute_light, &mut d.keyboard_light, &mut d.spectrum, &mut d.music_light]
                 .into_iter().nth(i as usize) else { return };
             *o = !*o;
             let popups = i == 0 && *o;

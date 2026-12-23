@@ -15,7 +15,7 @@ fn main() {
 
 /// The voice changer for Equalizer APO becomes part of this program, which installs it.
 fn addon() {
-    for p in ["addon/src", "addon/Cargo.toml", "addon/Cargo.lock", "src/eq.rs", "src/model.rs", "src/resample.rs"] {
+    for p in ["addon/src", "addon/Cargo.toml", "addon/Cargo.lock", "src/eq.rs", "src/model.rs", "src/resample.rs", "src/ring.rs"] {
         println!("cargo:rerun-if-changed={p}");
     }
     let target = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("target/addon");

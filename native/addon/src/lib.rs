@@ -13,10 +13,14 @@ mod eq;
 mod model;
 #[path = "../../src/resample.rs"]
 mod resample;
+#[allow(dead_code)]
+#[path = "../../src/ring.rs"]
+mod ring;
 
 use dsp::{BLOCK, Chain, Params, RATE};
-use model::{VoicePreset, VoiceSettings};
+use model::{PARTS, VoicePreset, VoiceSettings};
 use resample::Resampler;
+use ring::{Reader, Ring};
 use std::{
     collections::VecDeque,
     ffi::c_void,
@@ -65,15 +69,22 @@ const INTERFACE_VERSION: i32 = 58;
 
 /// The names in the line the app writes for Equalizer APO, in this order.
 const NAMES: [&str; 4] = ["Preset", "Pitch", "Level", "Denoise"];
+/// After those the parts of a voice of one's own, and then whether the soundboard is heard.
+const BOARD: usize = NAMES.len() + PARTS.len();
+type Values = [f32; BOARD + 1];
+
+fn name(i: usize) -> &'static str {
+    NAMES.iter().chain(&PARTS).chain(&["Board"]).nth(i).copied().unwrap_or_default()
+}
 
 /// One microphone channel.
 struct Addon {
     rate: u32,
-    values: [f32; 4],
+    values: Values,
     run: Option<Run>,
 }
 
-fn params(values: &[f32; 4]) -> Params {
+fn params(values: &Values) -> Params {
     let v = VoiceSettings::default();
     let number = |i: usize, low: f32, high: f32| if values[i].is_finite() { values[i].round().clamp(low, high) } else { low };
     Params {
@@ -81,12 +92,14 @@ fn params(values: &[f32; 4]) -> Params {
         pitch: number(1, -12., 12.) as i8,
         level: number(2, 0., 200.) as u8,
         denoise: number(3, 0., 1.) == 1.,
+        parts: std::array::from_fn(|i| number(NAMES.len() + i, 0., 100.) as u8),
     }
 }
 
 /// Any number of samples in, the same number out, processed in whole blocks at 48 kHz.
 struct Run {
     chain: Chain,
+    board: Option<Reader>,
     to_48k: Resampler,
     back: Resampler,
     block: [f32; BLOCK],
@@ -95,13 +108,14 @@ struct Run {
 }
 
 impl Run {
-    fn new(rate: u32, p: Params) -> Run {
+    fn new(rate: u32, p: Params, board: Option<Reader>) -> Run {
         // Enough in reserve that a block is always finished before its sound is needed.
         let reserve = (BLOCK as u64 * rate as u64 / RATE as u64) as usize + if rate == RATE { 0 } else { 8 };
         let mut out = VecDeque::with_capacity(reserve * 4 + 4096);
         out.resize(reserve, 0.);
         Run {
             chain: Chain::new(p),
+            board,
             to_48k: Resampler::new(rate, RATE),
             back: Resampler::new(RATE, rate),
             block: [0.; BLOCK],
@@ -111,13 +125,17 @@ impl Run {
     }
 
     fn one(&mut self, x: f32) -> f32 {
-        let Run { chain, to_48k, back, block, filled, out } = self;
+        let Run { chain, board, to_48k, back, block, filled, out } = self;
         to_48k.push(x, |y| {
             block[*filled] = y;
             *filled += 1;
             if *filled == BLOCK {
                 *filled = 0;
                 chain.process(block);
+                if let Some(b) = board {
+                    b.mix(block);
+                    block.iter_mut().for_each(|y| *y = dsp::limit(*y));
+                }
                 block.iter().for_each(|&y| back.push(y, |z| out.push_back(z)));
             }
         });
@@ -127,8 +145,20 @@ impl Run {
 
 impl Addon {
     fn start(&mut self) {
-        self.run = Some(Run::new(self.rate, params(&self.values)));
+        // Opened here and not while sound is running, which must never wait for a disk.
+        let board = (self.values[BOARD] == 1.).then(|| Ring::open(&board_file())).flatten().map(Reader::new);
+        self.run = Some(Run::new(self.rate, params(&self.values), board));
     }
+}
+
+#[cfg(not(test))]
+fn board_file() -> std::path::PathBuf {
+    ring::path()
+}
+
+#[cfg(test)]
+fn board_file() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("op-addon-{}/board.bin", std::process::id()))
 }
 
 /// Copies text and the zero after it. Equalizer APO has room for 256 characters.
@@ -158,7 +188,7 @@ extern "C" fn dispatcher(e: *mut Effect, code: i32, index: i32, value: isize, to
             }
             1
         }
-        PARAMETER_NAME => write(to, NAMES.get(index as usize).copied().unwrap_or_default()),
+        PARAMETER_NAME => write(to, name(index as usize)),
         SAMPLE_RATE => {
             let a = unsafe { addon(e) };
             a.rate = if (8000. ..=768000.).contains(&number) { number as u32 } else { RATE };
@@ -223,7 +253,8 @@ extern "C" fn process_double(_: *mut Effect, _: *const *const f64, _: *const *mu
 #[unsafe(no_mangle)]
 pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
     let v = VoiceSettings::default();
-    let values = [0., v.pitch as f32, v.level as f32, v.denoise as u8 as f32];
+    let mut values = [0.; BOARD + 1];
+    values[1..4].copy_from_slice(&[v.pitch as f32, v.level as f32, v.denoise as u8 as f32]);
     Box::into_raw(Box::new(Effect {
         magic: MAGIC,
         dispatcher,
@@ -231,7 +262,7 @@ pub extern "C" fn VSTPluginMain(_host: *const c_void) -> *mut Effect {
         set_parameter,
         get_parameter,
         programs: 1,
-        parameters: NAMES.len() as i32,
+        parameters: BOARD as i32 + 1,
         // Equalizer APO makes one of these for each channel.
         inputs: 1,
         outputs: 1,
@@ -353,9 +384,29 @@ mod tests {
         y.chunks_mut(480).for_each(|c| h.play(c));
         let ups = y[9600..].windows(2).filter(|w| w[0] < 0. && w[1] >= 0.).count();
         assert!((440..520).contains(&ups), "{ups} instead of about 480");
-        let p = params(&[f32::NAN, 99., -5., 0.7]);
+        let with = |v: [f32; 4]| {
+            let mut all = [0.; BOARD + 1];
+            all[..4].copy_from_slice(&v);
+            all[4] = 400.;
+            params(&all)
+        };
+        let p = with([f32::NAN, 99., -5., 0.7]);
+        assert_eq!(p.parts, [100, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!((p.preset, p.pitch, p.level, p.denoise), (VoicePreset::ALL[0], 12, 0, true));
-        assert_eq!(params(&[200., 0., 0., 0.]).preset, VoicePreset::Normal);
+        assert_eq!(with([200., 0., 0., 0.]).preset, VoicePreset::Normal);
+    }
+
+    #[test]
+    fn the_soundboard_is_heard_only_where_it_is_wanted() {
+        let app = Ring::create(&board_file()).unwrap();
+        let board = Host::new(48000., &[PLAIN.as_slice(), &[("Board", 1.)]].concat());
+        let none = Host::new(48000., &PLAIN);
+        app.write(&vec![0.3; 4800]);
+        let (mut a, mut b) = (vec![0.; 9600], vec![0.; 9600]);
+        a.chunks_mut(480).for_each(|c| board.play(c));
+        b.chunks_mut(480).for_each(|c| none.play(c));
+        assert_eq!(a.iter().filter(|v| (**v - 0.3).abs() < 1e-4).count(), 4800);
+        assert!(b.iter().all(|&v| v == 0.));
     }
 
     #[test]

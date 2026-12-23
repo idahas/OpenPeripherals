@@ -69,8 +69,6 @@ export component AudioPanel inherits Rectangle {
     in property <bool> mic;
     in property <string> model;
     in property <string> device-id;
-    in property <bool> lighting;
-    callback lights();
     in-out property <bool> effects;
     property <bool> loaded: device-id != "" && device-id == Endpoint.id;
     VerticalLayout {
@@ -170,23 +168,6 @@ export component AudioPanel inherits Rectangle {
                 }
             }
             if Endpoint.error != "": Label { text: Endpoint.error; color: Theme.warn; wrap: word-wrap; }
-        }
-    }
-    Rectangle {
-        y: 616px; height: 46px; width: root.lighting ? 354px : 238px;
-        border-radius: 23px; background: Theme.panel;
-        Rectangle {
-            x: root.effects == root.mic ? 121px : 5px; width: 112px; height: 36px;
-            border-radius: 18px; background: Theme.led;
-            animate x { duration: Theme.slow / 2; easing: ease-out; }
-        }
-        HorizontalLayout {
-            padding: 5px; spacing: 4px;
-            for title[i] in [root.mic ? "Level" : "Equalizer", root.mic ? "Voice" : "Volume"]: Pill {
-                width: 112px; text: title; strong: root.effects == (root.mic == (i == 1));
-                clicked => { root.effects = root.mic == (i == 1); }
-            }
-            if root.lighting: Pill { width: 112px; text: "Lighting"; clicked => { root.lights(); } }
         }
     }
 }

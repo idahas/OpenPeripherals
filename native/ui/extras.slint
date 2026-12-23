@@ -1,106 +1,122 @@
-import { Label, Theme, Slide, Pill } from "widgets.slint";
+// The lights of a mouse, a microphone or the QK61 keyboard, and the keyboard's triggers.
+import { Label, Theme, Slide, Pill, LightMenu } from "widgets.slint";
 
 export global Extras {
     in property <bool> busy;
     in-out property <int> mode;
     in-out property <int> level: 75;
+    in-out property <int> speed: 60;
     in-out property <int> travel: 17;
     in-out property <int> sensitivity: 3;
     in-out property <int> pair;
     in-out property <color> tint: #52dada;
+    // Every colour instead of one, for the effects of the keyboard.
+    in-out property <bool> rainbow;
+    // The light was picked here. Otherwise the device does what it likes.
+    in property <bool> chosen;
     in property <string> status;
-    callback run(string, int, int, int, color);
-    callback link(bool);
+    // The page is opened. True: the triggers.
+    callback open(bool);
+    // Something about the light above has changed.
+    callback light();
+    callback release();
+    callback run(string, int, int, int);
+    callback link();
 }
 
 component Scale inherits HorizontalLayout {
     in property <string> title;
     in property <int> maximum;
     in-out property <int> amount;
-    in property <bool> mm;
-    spacing: 10px;
-    Label { width: 110px; text: root.title; }
+    spacing: 12px;
+    height: 26px;
+    Label { width: 84px; text: root.title; color: Theme.muted; }
     Slide {
         label: root.title; minimum: 1; maximum: root.maximum; value: root.amount;
         changed-to(v) => { root.amount = round(v); }
     }
-    Label { width: 68px; horizontal-alignment: right; text: root.mm ? (root.amount / 10) + " mm" : root.amount + "%"; }
+    Label { width: 58px; horizontal-alignment: right; text: (root.amount / 10) + " mm"; }
 }
 
-export component ExtrasPanel inherits VerticalLayout {
+export component DeviceLights inherits LightMenu {
     in property <bool> keyboard;
-    in property <bool> performance;
-    in property <string> model;
-    property <int> mode <=> Extras.mode;
-    property <int> level <=> Extras.level;
-    property <int> travel <=> Extras.travel;
-    property <int> sensitivity <=> Extras.sensitivity;
-    property <int> pair <=> Extras.pair;
-    property <color> tint <=> Extras.tint;
-    spacing: root.performance ? 8px : 14px;
-    Label { text: root.model; color: Theme.muted; overflow: elide; }
-    if !root.performance: VerticalLayout {
-        spacing: 14px;
-        HorizontalLayout {
-            spacing: 10px;
-            for swatch[i] in [#ff5252,#ffaf28,#ffe961,#70ee92,#52dada,#5c88ff,#b689ff,#ff83ca,#ffffff]: Rectangle {
-                height: 40px; width: 40px; border-radius: 20px;
-                background: swatch;
-                border-width: root.tint == swatch ? 4px : hit.has-hover ? 2px : 0px;
-                border-color: Theme.text;
-                accessible-role: button;
-                accessible-label: ["Red","Amber","Yellow","Green","Aqua","Blue","Purple","Pink","White"][i];
-                accessible-action-default => { root.tint = swatch; }
-                hit := TouchArea { mouse-cursor: pointer; clicked => { root.tint = swatch; } }
-            }
-        }
-        Scale { title: "Brightness"; maximum: 100; amount <=> root.level; }
-        if root.keyboard: HorizontalLayout {
-            spacing: 6px; alignment: start;
-            for effect[i] in ["Solid","Breathe","Wave","Ripple"]: Pill {
-                text: effect; on: root.mode == i; clicked => { root.mode = i; }
-            }
-        }
-        Label { wrap: word-wrap; color: Theme.muted;
-            text: root.keyboard ? "Saves to your keyboard. Brightness snaps to one of four steps."
-                : "Solid color across all zones while the app holds control. Release returns lighting to Windows."; }
-        HorizontalLayout {
-            spacing: 6px; alignment: start;
-            Pill { text: "Apply"; enabled: !Extras.busy && root.mode >= 0; strong: true; clicked => { Extras.run("light", root.mode, root.level, 0, root.tint); } }
-            Pill { text: "Lights off"; enabled: !Extras.busy; clicked => { Extras.run("off", 0, 0, 0, root.tint); } }
-            if !root.keyboard: Pill { text: "Release"; enabled: !Extras.busy; clicked => { Extras.run("release", 0, 0, 0, root.tint); } }
-        }
+    in property <bool> mouse;
+    property <int> off: keyboard ? 4 : 3;
+    tint: Extras.tint;
+    rainbow: root.keyboard ? Extras.rainbow : Extras.mode == 2;
+    dark: Extras.mode == off;
+    effects: root.keyboard ? [
+        { text: "Solid", on: Extras.mode == 0 }, { text: "Breathe", on: Extras.mode == 1 }, { text: "Wave", on: Extras.mode == 2 },
+        { text: "Ripple", on: Extras.mode == 3 }, { text: "Off", on: Extras.mode == 4 }
+    ] : [
+        { text: "Solid", on: Extras.mode == 0 }, { text: "Breathe", on: Extras.mode == 1 }, { text: "Rainbow", on: Extras.mode == 2 },
+        { text: "Off", on: Extras.mode == 3 }
+    ];
+    level: Extras.level;
+    least: root.keyboard ? 25 : 5;
+    level-step: root.keyboard ? 25 : 1;
+    has-speed: !root.keyboard && (Extras.mode == 1 || Extras.mode == 2);
+    speed: Extras.speed;
+    coloured(c) => {
+        Extras.tint = c;
+        Extras.rainbow = false;
+        if (Extras.mode < 0 || Extras.mode == root.off || (!root.keyboard && Extras.mode == 2)) { Extras.mode = 0; }
+        Extras.light();
     }
-    if root.performance: VerticalLayout {
-        spacing: 10px;
-        HorizontalLayout {
-            alignment: start; spacing: 6px;
-            for title[i] in ["Standard", "Rapid Trigger"]: Pill { text: title; on: root.mode == i; clicked => { root.mode = i; } }
+    rainbowed() => {
+        if (root.keyboard) {
+            Extras.rainbow = true;
+            // One still colour has no rainbow.
+            if (Extras.mode <= 0 || Extras.mode == root.off) { Extras.mode = 2; }
+        } else {
+            Extras.mode = 2;
         }
-        Scale { title: "Actuation"; mm: true; maximum: 33; amount <=> root.travel; }
-        if root.mode == 1: Scale { title: "Reset"; mm: true; maximum: 15; amount <=> root.sensitivity; }
-        Label { color: Theme.muted; wrap: word-wrap; text: "Applies the same trigger settings to W, A, S and D."; }
-        HorizontalLayout {
-            alignment: start;
-            Pill { text: "Apply to WASD"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("keys",root.mode,root.travel,root.sensitivity,root.tint); } }
-        }
-        Rectangle { height: 1px; background: Theme.track; }
-        Label { text: "SOCD  ·  A + D"; font-weight: 600; }
-        HorizontalLayout {
-            spacing: 4px; alignment: start;
-            for title[i] in ["Off","Last wins","Neutral","A wins","D wins"]: Pill {
-                text: title; on: root.pair == i; clicked => { root.pair = i; }
-            }
-        }
-        Label { color: Theme.muted; text: "Neutral cancels both keys. Check your game’s rules first."; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: start;
-            Pill { text: "Apply A + D"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("pair",root.pair,0,0,root.tint); } }
-        }
+        Extras.light();
     }
-    Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
+    chosen(i) => {
+        Extras.mode = i;
+        if (root.keyboard && i == 0) { Extras.rainbow = false; }
+        Extras.light();
+    }
+    leveled(v) => { Extras.level = round(v); Extras.light(); }
+    sped(v) => { Extras.speed = round(v); Extras.light(); }
+    note: root.keyboard ? "Stored in your keyboard." : Extras.chosen ? "" : "Pick a colour or an effect to take over these lights.";
+    if Extras.status != "": Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
     HorizontalLayout {
         alignment: start;
-        Pill { text: root.keyboard ? "QwertyKey Studio ↗" : "Windows Dynamic Lighting ↗"; clicked => { Extras.link(root.keyboard); } }
+        if root.mouse && Extras.chosen: Pill { text: "Use the mouse’s own lights"; clicked => { Extras.release(); } }
+        if root.keyboard: Pill { text: "QwertyKey Studio ↗"; clicked => { Extras.link(); } }
     }
+}
+
+export component TriggerPanel inherits VerticalLayout {
+    width: 455px;
+    spacing: 12px;
+    Label { text: "Triggers"; font-size: 28px; font-weight: 300; }
+    HorizontalLayout {
+        alignment: start; spacing: 6px;
+        for title[i] in ["Standard", "Rapid Trigger"]: Pill { text: title; on: Extras.mode == i; clicked => { Extras.mode = i; } }
+    }
+    Scale { title: "Actuation"; maximum: 33; amount <=> Extras.travel; }
+    if Extras.mode == 1: Scale { title: "Reset"; maximum: 15; amount <=> Extras.sensitivity; }
+    HorizontalLayout {
+        alignment: start; spacing: 12px;
+        Pill { text: "Apply to WASD"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("keys", Extras.mode, Extras.travel, Extras.sensitivity); } }
+        Label { color: Theme.muted; text: "The same for W, A, S and D."; }
+    }
+    Rectangle { height: 1px; background: Theme.track; }
+    Label { text: "SOCD  ·  A + D"; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 2px; alignment: start;
+        for title[i] in ["Off", "Last wins", "Neutral", "A wins", "D wins"]: Pill {
+            text: title; on: Extras.pair == i; clicked => { Extras.pair = i; }
+        }
+    }
+    Label { color: Theme.muted; text: "Neutral cancels both keys. Check your game’s rules first."; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: start;
+        Pill { text: "Apply A + D"; strong: true; enabled: !Extras.busy; clicked => { Extras.run("pair", Extras.pair, 0, 0); } }
+        Pill { text: "QwertyKey Studio ↗"; clicked => { Extras.link(); } }
+    }
+    Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
 }

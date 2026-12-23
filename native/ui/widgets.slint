@@ -293,6 +293,194 @@ export component Field inherits Rectangle {
 }
 
 // Line drawings on a 24 by 24 grid.
+// Every colour at once: the hue from left to right, paler towards the bottom.
+export component Spectrum inherits Rectangle {
+    in property <color> value;
+    callback picked(color);
+    property <float> hue: value.to-hsv().hue;
+    property <float> strength: value.to-hsv().saturation;
+    // White has no hue, so the mark stays where the pointer was.
+    property <float> held;
+    property <float> at: strength < 0.02 ? held : hue;
+    function pick(h: float, s: float) {
+        root.held = clamp(h, 0, 359);
+        root.picked(hsv(root.held, clamp(s, 0, 1), 1));
+    }
+    height: 150px;
+    accessible-role: slider;
+    accessible-label: "Colour spectrum";
+    accessible-value: round(at);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 359;
+    accessible-value-step: 5;
+    accessible-action-increment => { root.pick(root.at + 5, max(0.1, root.strength)); }
+    accessible-action-decrement => { root.pick(root.at - 5, max(0.1, root.strength)); }
+    accessible-action-set-value(v) => { if (v.is-float()) { root.pick(v.to-float(), max(0.1, root.strength)); } }
+    Rectangle {
+        border-radius: 20px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+    }
+    Rectangle {
+        border-radius: 20px;
+        background: @linear-gradient(180deg, #ffffff00 6%, #ffffff 96%);
+    }
+    mark := Rectangle {
+        x: root.at / 360 * root.width - 13px;
+        y: (1 - root.strength) * root.height - 13px;
+        width: 26px; height: 26px; border-radius: 13px;
+        background: root.value;
+        border-width: 3px; border-color: #ffffff;
+        drop-shadow-blur: 6px; drop-shadow-color: #00000090;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        function put() { root.pick(self.mouse-x / root.width * 360, 1 - self.mouse-y / root.height); }
+        pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.put(); } }
+        moved => { if (self.pressed) { self.put(); } }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.pick(root.at - 5, max(0.1, root.strength)); return accept; }
+            if (e.text == Key.RightArrow) { root.pick(root.at + 5, max(0.1, root.strength)); return accept; }
+            if (e.text == Key.UpArrow) { root.pick(root.at, root.strength + 0.05); return accept; }
+            if (e.text == Key.DownArrow) { root.pick(root.at, root.strength - 0.05); return accept; }
+            return reject;
+        }
+    }
+    Ring { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: 24px; shown: keys.has-focus; }
+}
+
+export component Swatch inherits Rectangle {
+    in property <color> colour;
+    in property <bool> rainbow;
+    in property <bool> on;
+    in property <string> name;
+    callback clicked();
+    width: 32px; height: 32px;
+    accessible-role: button;
+    accessible-label: name;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: 32px; height: 32px; border-radius: 16px;
+        border-width: keys.has-focus ? 4px : root.on ? 2px : 0px; border-color: Theme.text;
+    }
+    Rectangle {
+        property <length> size: root.on ? 24px : 30px;
+        width: size; height: size; border-radius: size / 2;
+        background: root.rainbow ? @linear-gradient(90deg, #ff3030 0%, #ffd020 22%, #30e050 42%, #20c8ff 60%, #5050ff 78%, #ff40d0 100%) : root.colour;
+        transform-scale: touch.has-hover ? 1.1 : 1;
+        animate transform-scale, size { duration: Theme.fast; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+}
+
+// The colour, effect, brightness and speed of one device.
+export component LightMenu inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    in property <color> tint;
+    // All colours in turn. The picked colour then has no meaning.
+    in property <bool> rainbow;
+    in property <bool> dark;
+    in property <[Choice]> effects;
+    in property <float> level;
+    in property <float> least: 5;
+    in property <float> level-step: 1;
+    in property <bool> has-speed;
+    in property <float> speed;
+    callback coloured(color);
+    callback rainbowed();
+    callback chosen(int);
+    callback leveled(float);
+    callback sped(float);
+    width: 440px;
+    spacing: 16px;
+    Label { text: root.title; font-size: 28px; font-weight: 300; overflow: elide; }
+    Spectrum {
+        value: root.tint;
+        opacity: root.rainbow || root.dark ? 0.55 : 1;
+        animate opacity { duration: Theme.fast; }
+        picked(c) => { root.coloured(c); }
+    }
+    HorizontalLayout {
+        height: 32px; spacing: 8px; alignment: start;
+        for c[i] in [#ff2020, #ff7a00, #ffb02e, #ffe000, #20ff40, #35dbe0, #2060ff, #8a3cff, #ff4da6, #ffffff]: Swatch {
+            colour: c; name: ["Red", "Orange", "Amber", "Yellow", "Green", "Cyan", "Blue", "Violet", "Pink", "White"][i];
+            on: root.tint == c && !root.rainbow && !root.dark;
+            clicked => { root.coloured(c); }
+        }
+        Swatch { rainbow: true; name: "Rainbow"; on: root.rainbow && !root.dark; clicked => { root.rainbowed(); } }
+    }
+    Pills { height: 36px; model: root.effects; chosen(i) => { root.chosen(i); } }
+    HorizontalLayout {
+        height: 26px; spacing: 12px;
+        Label { width: 84px; text: "Brightness"; color: Theme.muted; }
+        Slide { label: "Brightness"; minimum: root.least; step: root.level-step; value: root.level; changed-to(v) => { root.leveled(v); } }
+        Label { width: 48px; horizontal-alignment: right; text: round(root.level) + "%"; }
+    }
+    if root.has-speed: HorizontalLayout {
+        height: 26px; spacing: 12px;
+        Label { width: 84px; text: "Speed"; color: Theme.muted; }
+        Slide { label: "Speed"; minimum: 1; value: root.speed; changed-to(v) => { root.sped(v); } }
+        Label { width: 48px; horizontal-alignment: right; text: round(root.speed) + "%"; }
+    }
+    if root.note != "": Label { text: root.note; color: Theme.muted; wrap: word-wrap; }
+    @children
+}
+
+// The menus of one device. The mark slides to the one that is open.
+export component MenuDock inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    callback picked(int);
+    width: items.length * 112px + 10px;
+    height: 46px;
+    border-radius: 23px;
+    background: Theme.panel;
+    animate width { duration: Theme.slow / 2; easing: ease-out; }
+    Rectangle {
+        x: 5px + root.current * 112px; y: 5px; width: 112px; height: 36px; border-radius: 18px;
+        background: Theme.led;
+        animate x { duration: Theme.slow * 0.56; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+    }
+    for t[i] in root.items: Rectangle {
+        x: 5px + i * 112px; y: 5px; width: 112px; height: 36px;
+        accessible-role: tab;
+        accessible-label: t;
+        accessible-item-selected: root.current == i;
+        accessible-action-default => { root.picked(i); }
+        Label {
+            width: 100%; height: 100%; horizontal-alignment: center; text: t;
+            color: root.current == i ? Theme.bg : Theme.text;
+            font-weight: root.current == i ? 600 : 400;
+            animate color { duration: Theme.fast; }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == " " || e.text == Key.Return) { root.picked(i); return accept; }
+                return reject;
+            }
+        }
+        Rectangle {
+            width: 104px; height: 32px; border-radius: 16px;
+            border-width: keys.has-focus ? 2px : 0px;
+            border-color: root.current == i ? Theme.bg : Theme.text;
+        }
+    }
+}
+
 export component Icon inherits Path {
     in property <string> kind;
     in property <color> color: Theme.text;

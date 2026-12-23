@@ -25,7 +25,9 @@ impl Headset for Pretend {
         Caps { battery: true, sidetone, auto_off: !l, eq: l, light: l }
     }
     fn poll(&mut self) -> Result<Status> {
-        Ok(Status { online: true, battery: Some(72), charging: false })
+        // A file named "off" beside the settings switches it off.
+        let off = std::env::var_os("OPENPERIPHERALS_DIR").is_some_and(|d| std::path::Path::new(&d).join("off").exists());
+        Ok(Status { online: !off, battery: Some(72), charging: false })
     }
     fn read_current(&mut self) -> DeviceSettings {
         let eq = EqState { output: Output::Headset, ..EqState::default() };

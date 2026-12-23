@@ -41,6 +41,7 @@ fn render(voice: &[f32], fx: &EndpointFx) -> Vec<f32> {
     }
     let mut chain = dsp::Chain::new(dsp::Params {
         preset: VoicePreset::Normal,
+        parts: Default::default(),
         pitch: 0,
         denoise: fx.denoise,
         level: fx.voice_level.unwrap_or(100),

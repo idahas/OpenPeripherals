@@ -187,6 +187,26 @@ export component PeripheralShape inherits Rectangle {
     if kind == "Mouse": Mouse { part: root.part; interactive: root.interactive; selected: root.selected; }
     if kind == "Keyboard": Keyboard { part: root.part; }
     if kind == "Microphone": Orb { part: root.part; customize(v) => { root.customize(v); } }
+    if kind == "Screen": Rectangle {
+        width: 398px; height: 296px;
+        Rectangle { y: 207px; width: 50px; height: 70px; background: #376472; }
+        Rectangle { y: 265px; width: 180px; height: 19px; border-radius: 10px; background: #4a7c8a; }
+        Rectangle {
+            y: 0px; height: 235px; border-radius: 24px; background: #1b414d;
+            Rectangle {
+                y: 13px; width: 372px; height: 198px; border-radius: 14px;
+                background: @linear-gradient(145deg, #376472, #173945);
+                HorizontalLayout {
+                    width: 188px; height: 110px; spacing: 9px;
+                    for size in [30,58,87,42,110,66,34,52,22]: Rectangle {
+                        y: (110 - size) * 0.5px; height: size * 1px; border-radius: 7px; background: Theme.daylight ? #92e8d3 : Theme.led;
+                    }
+                }
+            }
+            Rectangle { x: 352px; y: 219px; width: 18px; height: 5px; border-radius: 3px; background: Theme.led; }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.customize(true); } }
+    }
     if kind == "Speakers": HorizontalLayout {
         width: 590px; height: 278px; spacing: 54px;
         Pebble { lit: root.part == 1; customize(v) => { root.customize(v); } }

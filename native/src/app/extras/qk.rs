@@ -164,6 +164,8 @@ pub(super) struct Settings {
     pub reset: i32,
     pub pair: i32,
     pub rgb: [u8; 3],
+    /// All colours instead of one.
+    pub rainbow: bool,
     pub status: String,
 }
 impl Default for Settings {
@@ -175,6 +177,7 @@ impl Default for Settings {
             reset: 3,
             pair: 0,
             rgb: [82, 218, 218],
+            rainbow: false,
             status: String::new(),
         }
     }
@@ -183,7 +186,7 @@ impl Settings {
     /// Keep what was just applied.
     pub fn applied(&mut self, op: &str, a: i32, b: i32, c: i32, rgb: [u8; 3]) {
         match op {
-            "light" => (self.mode, self.level, self.rgb) = (a, b, rgb),
+            "light" => (self.mode, self.level, self.rainbow, self.rgb) = (a, b, c == 1, rgb),
             "keys" => (self.mode, self.travel, self.reset) = (a, b, c),
             "pair" => self.pair = a,
             _ => {}
@@ -211,6 +214,10 @@ pub(super) fn inspect(performance: bool) -> Result<Settings> {
         };
         s.level = i32::from(p[6].clamp(1, 4)) * 25;
         s.rgb.copy_from_slice(&p[8..11]);
+        s.rainbow = p[15] == 1;
+        if p[16] != 0 {
+            s.mode = 4;
+        }
         s.status = if p[16] != 0 {
             "Lights are off."
         } else if s.mode < 0 {
@@ -280,11 +287,11 @@ pub(super) fn run(op: &str, a: i32, b: i32, c: i32, rgb: [u8; 3]) -> Result<Stri
                 p[5] = *[0, 1, 2, 8].get(a as usize).ok_or(UNKNOWN)?;
                 p[6] = ((b.clamp(1, 100) + 12) / 25).max(1) as u8;
                 p[8..11].copy_from_slice(&rgb);
-                p[15] = 0;
+                p[15] = u8::from(c == 1);
             }
             h.send(&p)?;
             let q = h.read(&[7, 1], 0)?;
-            if q[16] != p[16] || (op == "light" && (q[5..7] != p[5..7] || q[8..11] != p[8..11])) {
+            if q[16] != p[16] || (op == "light" && (q[5..7] != p[5..7] || q[8..11] != p[8..11] || q[15] != p[15])) {
                 return Err(VERIFY);
             }
         }

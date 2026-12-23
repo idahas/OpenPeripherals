@@ -1,10 +1,13 @@
 //! Connects the window, the tray, the headset worker, the voice changer and the settings file.
 use crate::{App, Choice, Dot, FoundEq, MainWindow, Node, SoundDevice, Theme};
 use crate::{Endpoint, endpoint};
+mod board;
 mod calibration;
+mod control;
 mod desk;
 mod extras;
 mod shortcuts;
+mod input;
 use openperipherals::{
     apo::{self, ApoError},
     autoeq::{self, Entry},
@@ -49,8 +52,14 @@ const COLOURS: [(&str, [u8; 3]); 8] = [
     ("Green", [0x53, 0xdd, 0x86]),
     ("White", [0xf4, 0xf7, 0xf8]),
 ];
+
+/// The colours to choose from, with the rainbow at the end.
+fn dots(on: impl Fn([u8; 3]) -> bool, rainbow: bool) -> impl Iterator<Item = Dot> {
+    let one = COLOURS.map(|(name, [r, g, b])| Dot { color: slint::Color::from_rgb_u8(r, g, b), name: name.into(), on: on([r, g, b]), rainbow: false });
+    one.into_iter().chain([Dot { name: "Rainbow".into(), on: rainbow, rainbow: true, ..Default::default() }])
+}
 const EFFECTS: [(&str, Effect); 4] =
-    [("Solid", Effect::Solid), ("Breathing", Effect::Breathing), ("Colour cycle", Effect::Cycle), ("Off", Effect::Off)];
+    [("Solid", Effect::Solid), ("Breathing", Effect::Breathing), ("Rainbow", Effect::Cycle), ("Off", Effect::Off)];
 const AUTO_OFF: [(&str, u16); 4] = [("10 min", 10), ("20 min", 20), ("30 min", 30), ("Never", 0)];
 const HEAR_RETRY: Duration = Duration::from_secs(3);
 /// Enough to see that a search needs another word.
@@ -92,7 +101,6 @@ struct Lists {
     kinds: Rc<VecModel<Choice>>,
     voices: Rc<VecModel<Choice>>,
     found: Rc<VecModel<FoundEq>>,
-    dots: Rc<VecModel<Dot>>,
     effects: Rc<VecModel<Choice>>,
     auto_off: Rc<VecModel<Choice>>,
     profiles: Rc<VecModel<Choice>>,
@@ -179,6 +187,8 @@ impl Finder {
 struct State {
     gear: shortcuts::Manager,
     desk: desk::Runtime,
+    board: board::Runtime,
+    control: control::Runtime,
     ui: MainWindow,
     lists: Lists,
     tray: Option<Tray>,
@@ -268,6 +278,8 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
     let mut state = State {
         gear: Default::default(),
         desk: Default::default(),
+        board: Default::default(),
+        control: Default::default(),
         lists: Lists::default(),
         tray: None,
         store,
@@ -391,6 +403,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
     }, |id, data| post(move |s| s.hotkey_pressed(id, data)));
     with(|s| s.start_hotkeys(window));
     with(State::start_desk);
+    with(State::start_control);
     if asked {
         with(State::called);
     }
@@ -414,8 +427,10 @@ impl State {
         self.calibration = None;
         self.save_now();
         self.leaving = true;
+        self.stop_sounds();
+        self.rest_lights();
         // Nobody should talk with a changed voice and not see why.
-        if std::mem::take(&mut self.voice_on) || !self.s.endpoint_fx.is_empty() {
+        if std::mem::take(&mut self.voice_on) || self.s.board.mic || !self.s.endpoint_fx.is_empty() {
             for _ in 0..10 {
                 self.write_apo(true);
                 if !self.voice_stuck {
@@ -456,7 +471,6 @@ impl State {
             self.set_timer(FRAME);
         }
         State::present(100);
-        // Windows lets the app in front use the lights.
         self.paint(true);
         self.apo_retry = Instant::now();
         self.offer_setup();
@@ -725,20 +739,27 @@ impl State {
         let chosen = self.device().eq.is_some() || self.s.devices.get(NO_HEADSET).is_some_and(|d| d.eq.is_some());
         let installed = self.installed.unwrap_or_default();
         let custom = installed.equalizer && self.s.endpoint_fx.values().any(|fx| !fx.shared);
-        if !exists && !(system && chosen) && !voice && !custom {
+        let sounds = self.board_in_mic();
+        if !exists && !(system && chosen) && !voice && !custom && !sounds {
             self.apo_error = None;
             self.voice_stuck = false;
             return;
         }
         let e = if self.desk.comparing { desk::plain(&e) } else { e };
         let shared_eq = apo::to_text(&if system { e } else { EqState { on: false, ..e } });
+        // Without the voice changer the soundboard brings nothing but itself.
+        let plain = VoiceSettings { denoise: false, ..VoiceSettings::default() };
+        let plugin = (installed.voice && !self.leaving).then_some(apo::Plugin { current: installed.current, board: sounds });
         let text = openperipherals::endpoint_fx::config(
-            &self.s.endpoint_fx, &shared_eq, voice.then_some(&self.s.voice), installed.voice && !self.leaving,
+            &self.s.endpoint_fx, &shared_eq, voice.then_some(&self.s.voice).or(sounds.then_some(&plain)), plugin,
         );
         if !again && self.apo_text.as_ref() == Some(&text) {
             return;
         }
-        let used = system || voice || custom;
+        if sounds {
+            self.prepare_board();
+        }
+        let used = system || voice || custom || sounds;
         let written = apo::write(&dir, &text);
         self.voice_stuck = !text.contains("VSTPlugin:") && written.is_err() && apo::changes_voice(&dir);
         self.other_filters = voice && apo::others_on_microphone(&dir);
@@ -1216,7 +1237,7 @@ impl State {
                 if !engine::demo() {
                     s.on_sound(now);
                 } else if !s.setup_failed {
-                    s.installed = Some(Installed { equalizer: true, voice: true });
+                    s.installed = Some(Installed { equalizer: true, voice: true, current: true });
                     let all = s.windows.iter_mut().flat_map(|w| w.outputs.iter_mut().chain(&mut w.inputs));
                     all.for_each(|d| d.equalizer = true);
                 }
@@ -1248,7 +1269,7 @@ impl State {
     }
 
     fn refresh_picker(&self) {
-        crate::picker::update(&self.ui, &discovery::inventory(&self.usb, self.windows.as_ref()));
+        crate::picker::update(&self.ui, &discovery::inventory(&self.awake(), self.windows.as_ref()));
     }
 
     fn selected_audio(&self) -> Option<&Device> {
@@ -1475,6 +1496,7 @@ impl State {
             return self.system_fix();
         }
         match self.voice_gap() {
+            None if self.needs_update() => self.update_addon(),
             // What is missing is installed right away: that is what starting it means.
             Some(Gap::Setup) => {
                 let voice = self.microphone().cloned();
@@ -1565,6 +1587,7 @@ impl State {
             None if self.store.locked() => {
                 "Your settings could not be read, so nothing is changed. Start OpenPeripherals again.".into()
             }
+            None if self.needs_update() => "The voice add-on needs an update for voices of your own.".into(),
             None => match (&self.apo_error, &self.voice_error) {
                 (Some(ApoError::Denied | ApoError::Other(_) | ApoError::NotInstalled), _) => {
                     self.apo_error.as_ref().map(ToString::to_string).unwrap_or_default()
@@ -1589,6 +1612,7 @@ impl State {
             Some(Gap::Setup) => "Set it up",
             Some(Gap::Cable) => "Choose microphone",
             Some(Gap::Own) => "Use this voice",
+            None if self.needs_update() => "Update",
             None if matches!(self.apo_error, Some(ApoError::Denied)) => "Allow",
             None if self.other_for_calls().is_some() => "Use yours for calls",
             _ => "",
@@ -1816,7 +1840,7 @@ impl State {
         let level = self.voice_level(page == "voice");
         let voice = (page == "voice").then_some((self.s.voice.preset, level));
         let busy = self.show_spectrum(page == "eq" && !speaker);
-        let light = self.painted_light().unwrap_or_else(|| self.light());
+        let light = self.steady_light();
         let t = Target { eq: &e, light: self.caps.light.then_some(light), voice, still: self.s.prefs.reduce_motion };
         let pace = self.scene.step_trimmed(frames, &t, trim);
         let [r, g, b] = self.scene.colour();
@@ -1991,7 +2015,7 @@ impl State {
         );
 
         // Until it is known, nothing is offered.
-        let there = self.installed.unwrap_or(Installed { equalizer: true, voice: true });
+        let there = self.installed.unwrap_or(Installed { equalizer: true, voice: true, current: true });
         ui.set_has_apo(there.equalizer);
         ui.set_want_apo(self.wants_apo());
         ui.set_want_voice(self.wants_voice());
@@ -2012,7 +2036,9 @@ impl State {
         ui.set_setup_note(self.setup_note.as_str().into());
 
         let v = &self.s.voice;
-        put(&l.voices, VoicePreset::ALL.map(|p| choice(p.label(), p == v.preset)));
+        let own = v.custom.as_ref();
+        let presets = VoicePreset::ALL.iter().map(|p| choice(p.label(), *p == v.preset && own.is_none()));
+        put(&l.voices, presets.chain(self.s.voices.iter().map(|c| choice(c.name.as_str(), own.is_some_and(|o| o.name == c.name)))));
         ui.set_voice_running(self.voice_on);
         ui.set_voice_note(self.voice_note().into());
         ui.set_voice_action(self.voice_action().into());
@@ -2022,16 +2048,9 @@ impl State {
         ui.set_denoise(v.denoise);
         ui.set_voice_autostart(v.autostart);
 
-        put(
-            &l.dots,
-            COLOURS.map(|(name, [r, g, b])| Dot {
-                color: slint::Color::from_rgb_u8(r, g, b),
-                name: name.into(),
-                on: light.color == [r, g, b],
-            }),
-        );
         put(&l.effects, EFFECTS.map(|(n, f)| choice(n, f == light.effect)));
-        ui.set_hue(hue_of(light.color));
+        let [r, g, b] = light.color;
+        ui.set_light_color(slint::Color::from_rgb_u8(r, g, b));
         ui.set_brightness(light.brightness as f32);
         ui.set_has_speed(matches!(light.effect, Effect::Breathing | Effect::Cycle));
         ui.set_speed(speed_of(light.period_ms));
@@ -2049,6 +2068,8 @@ impl State {
         Theme::get(&self.ui).set_daylight(self.s.prefs.daylight);
 
         self.sync_desk();
+        self.sync_board();
+        self.sync_tools();
         let headset = match &self.name {
             Some(n) if state.is_empty() => n.clone(),
             Some(n) => format!("{n}: {state}"),
@@ -2071,8 +2092,11 @@ impl State {
     /// Wire up every control once.
     fn connect(&mut self) {
         self.connect_gear();
+        input::connect(&self.ui);
         self.desk.lights = Some(self.connect_extras());
         self.connect_desk();
+        self.connect_board();
+        self.connect_tools();
         let l = &self.lists;
         let ui = self.ui();
         ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -2086,7 +2110,6 @@ impl State {
         ui.set_band_kinds(ModelRc::from(l.kinds.clone()));
         ui.set_voices(ModelRc::from(l.voices.clone()));
         ui.set_found(ModelRc::from(l.found.clone()));
-        ui.set_dots(ModelRc::from(l.dots.clone()));
         ui.set_effects(ModelRc::from(l.effects.clone()));
         ui.set_auto_off(ModelRc::from(l.auto_off.clone()));
         ui.set_profiles(ModelRc::from(l.profiles.clone()));
@@ -2218,10 +2241,7 @@ impl State {
         on!(on_choose_device() => |s| s.run_setup(setup::choose_device));
         on!(on_open_link(page) => |_s| win::open(page.as_str()));
 
-        on!(on_choose_voice(i) => |s| s.edit_voice(|v| {
-            v.preset = VoicePreset::ALL[i as usize];
-            v.pitch = v.preset.pitch();
-        }));
+        on!(on_choose_voice(i) => |s| s.choose_voice(i as usize));
         on!(on_toggle_voice() => |s| s.set_voice(!s.voice_on));
         on!(on_fix_voice() => |s| s.fix_voice());
         on!(on_set_pitch(v) => |s| s.edit_voice(|p| p.pitch = v.round() as i8));
@@ -2230,13 +2250,9 @@ impl State {
         on!(on_set_denoise(v) => |s| s.edit_voice(|p| p.denoise = v));
         on!(on_set_voice_autostart(v) => |s| s.edit_voice(|p| p.autostart = v));
 
-        on!(on_choose_dot(i) => |s| s.edit_light(|l| {
-            l.color = COLOURS[i as usize].1;
-            if matches!(l.effect, Effect::Off | Effect::Cycle) { l.effect = Effect::Solid; }
-        }));
         on!(on_choose_effect(i) => |s| s.edit_light(|l| l.effect = EFFECTS[i as usize].1));
-        on!(on_set_hue(h) => |s| s.edit_light(|l| {
-            l.color = colour_of(h);
+        on!(on_set_light_color(c) => |s| s.edit_light(|l| {
+            l.color = [c.red(), c.green(), c.blue()];
             if matches!(l.effect, Effect::Off | Effect::Cycle) { l.effect = Effect::Solid; }
         }));
         on!(on_set_brightness(v) => |s| s.edit_light(|l| l.brightness = v.round() as u8));
@@ -2378,42 +2394,9 @@ fn speed_of(period: u16) -> f32 {
     ((10000. - period as f32) / 95.96 + 1.).round().clamp(1., 100.)
 }
 
-fn hue_of([r, g, b]: [u8; 3]) -> f32 {
-    let (r, g, b) = (r as f32, g as f32, b as f32);
-    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-    let d = max - min;
-    if d < 1. {
-        return 0.;
-    }
-    let h = if max == r {
-        (g - b) / d
-    } else if max == g {
-        (b - r) / d + 2.
-    } else {
-        (r - g) / d + 4.
-    };
-    (h * 60.).rem_euclid(360.).round()
-}
-
-/// A strong colour of this hue.
-fn colour_of(hue: f32) -> [u8; 3] {
-    [5f32, 3., 1.].map(|n| {
-        let k = (n + hue / 60.) % 6.;
-        (255. * (1. - 0.85 * k.min(4. - k).clamp(0., 1.))).round() as u8
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hue_survives_the_round_trip() {
-        for h in [0., 37., 120., 200., 359.] {
-            assert!((hue_of(colour_of(h)) - h).abs() <= 1., "{h}: {:?}", colour_of(h));
-        }
-        assert_eq!(colour_of(0.), [255, 38, 38]);
-    }
 
     #[test]
     fn speed_survives_the_round_trip() {

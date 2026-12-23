@@ -271,6 +271,13 @@ pub fn audition(samples: Arc<[f32]>, stop: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
+/// Play sound at 48 kHz on the normal output until dropped.
+pub(crate) fn play_mixed(next: impl FnMut() -> f32 + Send + 'static) -> Result<Stream, String> {
+    let d = cpal::default_host().default_output_device().ok_or("No speakers or headphones found.")?;
+    let rate = d.default_output_config().map_err(|e| explain("output", &e))?.sample_rate();
+    play(&d, "output", crate::board::converted(rate, next), |_| {})
+}
+
 /// Quiet pink noise on the normal speakers, to hear what the equalizer does. Plays until dropped.
 pub fn pink_noise() -> Result<Stream, String> {
     let d = cpal::default_host().default_output_device().ok_or("No speakers or headphones found.")?;

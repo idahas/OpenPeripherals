@@ -16,7 +16,7 @@ pub fn selected<'a>(ui: &MainWindow, sound: &'a Sound) -> Option<&'a Device> {
         .outputs
         .iter()
         .chain(&sound.inputs)
-        .find(|d| matches!(d.kind, Kind::Microphone | Kind::Speakers) && d.id == id.as_str())
+        .find(|d| matches!(d.kind, Kind::Microphone | Kind::Speakers | Kind::Headphones | Kind::Screen) && d.id == id.as_str())
 }
 
 pub struct Controls {

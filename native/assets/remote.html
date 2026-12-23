@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0f2c36">
+<title>OpenPeripherals</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;padding:16px 16px 32px;background:#0f2c36;color:#f3f7fa;font:16px system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+main{max-width:640px;margin:auto}
+h2{font-size:14px;font-weight:600;color:#a1c2c6;margin:22px 4px 8px}
+.g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{min-height:64px;padding:8px;border:0;border-radius:20px;background:#1a3e4a;color:inherit;font:600 15px system-ui,sans-serif;overflow-wrap:anywhere}
+button:active{background:#2b525e}button.on{background:#ffb02e;color:#0f2c36}
+button:focus-visible,input:focus-visible{outline:2px solid #f3f7fa;outline-offset:2px}
+label{display:grid;grid-template-columns:92px 1fr 44px;align-items:center;gap:10px;min-height:48px}
+label span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+label span:last-child{text-align:right;color:#a1c2c6}
+input{width:100%;height:32px;accent-color:#ffb02e}
+#off{display:none;margin-bottom:12px;padding:12px 16px;border-radius:16px;background:#1a3e4a;color:#ffcf8a}
+</style></head><body><main>
+<div id="off" role="status">No answer. Is your PC on and on the same Wi-Fi?</div>
+<div class="g" id="top"></div>
+<h2>Volume</h2><div id="levels"></div>
+<div id="lists"></div>
+</main><script>
+const $=i=>document.getElementById(i);let last="",held=0;
+async function say(c){try{const r=await fetch("do",{method:"POST",body:c});$("off").style.display=r.ok?"none":"block"}catch{$("off").style.display="block"}setTimeout(look,250)}
+function button(t,c,on){const b=document.createElement("button");b.textContent=t;if(on)b.className="on";b.setAttribute("aria-pressed",!!on);b.onclick=()=>say(c);return b}
+function draw(s){
+ $("top").replaceChildren(button(s.muted?"Mic is muted":"Mute mic","mute",s.muted),button("Play / pause","play"),button("Next track","next"),button("Next output","next-output"),button("Voice changer","voice",s.voice),button("Equalizer","equalizer",s.equalizer));
+ $("levels").replaceChildren(...s.levels.map(l=>{const w=document.createElement("label"),n=document.createElement("span"),i=document.createElement("input"),v=document.createElement("span");
+  n.textContent=l.name;v.textContent=l.level+"%";i.type="range";i.max=100;i.value=l.level;let due=0;
+  i.oninput=()=>{held=Date.now();v.textContent=i.value+"%";clearTimeout(due);due=setTimeout(()=>say(l.command+" "+i.value),80)};w.append(n,i,v);return w}));
+ $("lists").replaceChildren(...s.lists.filter(l=>l.items.length).flatMap(l=>{const h=document.createElement("h2"),g=document.createElement("div");h.textContent=l.name;g.className="g";
+  g.append(...l.items.map(x=>button(x.name,x.command,x.on)));return[h,g]}));
+}
+async function look(){if(Date.now()-held<1500)return;try{const r=await fetch("state");if(!r.ok)throw 0;const t=await r.text();$("off").style.display="none";if(t!==last){last=t;draw(JSON.parse(t))}}catch{$("off").style.display="block"}}
+look();setInterval(()=>{if(!document.hidden)look()},2000);document.onvisibilitychange=look;
+</script></body></html>

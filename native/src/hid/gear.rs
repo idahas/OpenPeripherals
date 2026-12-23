@@ -29,7 +29,7 @@ impl Link {
             slot,
             stop,
             closing: false,
-            tag: 8,
+            tag: 0,
             features: HashMap::new(),
             notify: None,
             held: 0,
@@ -41,7 +41,8 @@ impl Link {
         if stopped(self) {
             return Err("Stopped".into());
         }
-        self.tag = self.tag % 15 + 1;
+        // The lights of the same device count from 8 on.
+        self.tag = self.tag % 7 + 1;
         let tag = function << 4 | self.tag;
         let mut msg = [0u8; 20];
         msg[..4].copy_from_slice(&[0x11, self.slot, index, tag]);
@@ -457,6 +458,7 @@ pub enum Event {
     Update(Reading),
     Offline(String),
     Pressed(u8),
+    Released(u8),
     Error(String),
     Listening(bool),
 }
@@ -474,6 +476,34 @@ impl Worker {
         emit: impl Fn(Event) + Send + 'static,
     ) -> Self {
         Self::spawn(before, move |rx, stop| run(&key, on, rx, stop, emit))
+    }
+    /// A device for trying the window without a real one.
+    #[cfg(debug_assertions)]
+    pub fn pretend(headset: bool, emit: impl Fn(Event) + Send + 'static) -> Self {
+        Self::spawn(None, move |rx, _| {
+            let state = if headset {
+                Reading { name: "G733".into(), count: 2, ..Default::default() }
+            } else {
+                Reading {
+                    name: "G502 LIGHTSPEED Wireless Gaming Mouse".into(),
+                    dpi: 800,
+                    steps: (1..=32).map(|i| i * 100).collect(),
+                    hz: 1000,
+                    rates: vec![125, 250, 500, 1000],
+                    battery: "72%  ·  Battery".into(),
+                    percent: Some(72),
+                    count: 11,
+                }
+            };
+            loop {
+                emit(Event::Update(state.clone()));
+                match rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Ok(Command::Listen(on)) => emit(Event::Listening(on)),
+                    _ => {}
+                }
+            }
+        })
     }
     fn spawn(
         before: Option<thread::JoinHandle<()>>,
@@ -535,6 +565,7 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
             let mut next = Instant::now() + Duration::from_secs(5);
             let mut last = Instant::now();
             let mut active = false;
+            let mut down = 0u16;
             let mut armed = Instant::now();
             loop {
                 if active != on {
@@ -569,6 +600,11 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
                 for bit in 0..11 {
                     if Instant::now() >= armed && link.pressed & (1 << bit) != 0 {
                         emit(Event::Pressed(bit + 1));
+                        down |= 1 << bit;
+                    }
+                    if down & (1 << bit) != 0 && link.held & (1 << bit) == 0 {
+                        emit(Event::Released(bit + 1));
+                        down &= !(1 << bit);
                     }
                 }
                 link.pressed = 0;

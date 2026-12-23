@@ -1,37 +1,44 @@
-mod keys;
-use super::{State, post, with};
+pub(super) mod keys;
+use super::{State, control::{Source, has_buttons}, post, with};
 /// The first after the keys of one's own.
 const NEXT_SCENE: u8 = 11;
+/// Three places of the soundboard, and silence.
+const SOUNDS: std::ops::RangeInclusive<u8> = 12..=14;
+const STOP_SOUNDS: u8 = 15;
 use crate::{Gear, mouse};
 use keys::{CUSTOM, Hotkeys, KEYBOARD};
 use openperipherals::model::Chord;
 use openperipherals::{
-    engine,
+    discovery, engine,
     hid::gear::{self, Command, Event, HEADSET, Reading, Worker},
     sound::{self, Volume},
 };
 use slint::{ComponentHandle, Global, ModelRc};
-use std::collections::{BTreeMap, HashMap};
+use std::{collections::{BTreeMap, HashMap}, time::{Duration, Instant}};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
-struct Device {
-    worker: Worker,
+pub(super) struct Device {
+    pub(super) worker: Worker,
     generation: u64,
     reading: Reading,
+    /// When it last answered.
+    seen: Option<Instant>,
     status: String,
-    listening: bool,
+    pub(super) listening: bool,
     requested: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Manager {
-    devices: HashMap<String, Device>,
+    pub(super) devices: HashMap<String, Device>,
     /// Workers of devices that went away, until they end.
     retired: HashMap<String, std::thread::JoinHandle<()>>,
     generation: u64,
     shown: String,
+    /// The devices the window offered last.
+    listed: Vec<String>,
     mapping: String,
-    hotkeys: Hotkeys,
+    pub(super) hotkeys: Hotkeys,
 }
 
 impl Manager {
@@ -116,16 +123,21 @@ impl State {
         self.told_mute(&msg);
         self.say(msg);
     }
+    /// Only devices with a shortcut are listened to.
+    pub(super) fn listen_again(&mut self) {
+        for (id, d) in &mut self.gear.devices {
+            d.requested = enabled(self.s.button_maps.get(id), id == HEADSET) || has_buttons(&self.s, id);
+            d.worker.send(Command::Listen(d.requested));
+        }
+    }
     /// After other settings were loaded.
     pub(super) fn restart_hotkeys(&mut self) {
         for slot in 1..=6 {
             let _ = self.gear.hotkeys.replace(slot, None);
         }
-        for (id, d) in &mut self.gear.devices {
-            d.requested = enabled(self.s.button_maps.get(id), id == HEADSET);
-            d.worker.send(Command::Listen(d.requested));
-        }
+        self.listen_again();
         self.start_hotkeys(self.gear.hotkeys.window);
+        self.restart_control();
     }
     pub(super) fn refresh_batteries(&mut self) {
         self.battery_alerts();
@@ -180,7 +192,7 @@ impl State {
         }
         for slot in 1..=6 {
             let action = mapped(self.s.button_maps.get(KEYBOARD), false, slot);
-            if !(1..=NEXT_SCENE).contains(&action) {
+            if !(1..=STOP_SOUNDS).contains(&action) {
                 continue;
             }
             if let Some(&c) = self.s.hotkeys.get(&slot)
@@ -192,8 +204,14 @@ impl State {
     }
 
     pub(super) fn hotkey_pressed(&mut self, id: i32, data: u32) {
-        if let Some(slot) = self.gear.hotkeys.pressed(id, data) {
-            self.fire(KEYBOARD, slot);
+        match self.gear.hotkeys.pressed(id, data) {
+            Some(slot @ 1..=6) => {
+                if !self.setting_keys() {
+                    self.fire(KEYBOARD, slot);
+                }
+            }
+            Some(slot) => self.control_hotkey(slot),
+            None => {}
         }
     }
 
@@ -234,6 +252,10 @@ impl State {
             }
         } else if action == NEXT_SCENE {
             self.next_scene();
+        } else if SOUNDS.contains(&action) {
+            self.play_clip((action - SOUNDS.start()) as usize);
+        } else if action == STOP_SOUNDS {
+            self.stop_sounds();
         } else {
             let msg = run_action(action).unwrap_or_else(|e| e);
             self.told_mute(&msg);
@@ -278,7 +300,7 @@ impl State {
     ) -> Result<(), &'static str> {
         let key = self.gear.mapping.clone();
         let keyboard = key == KEYBOARD;
-        if self.ui().get_sheet() != "buttons" || action > NEXT_SCENE {
+        if !self.ui.get_mapping_open() || action > STOP_SOUNDS {
             return Err("Reopen shortcuts.");
         }
         let min = if keyboard || key == HEADSET { 1 } else { 3 };
@@ -398,8 +420,12 @@ impl State {
     }
 
     pub(super) fn refresh_gear(&mut self) {
-        if engine::demo() || self.leaving {
+        if self.leaving {
             return;
+        }
+        #[cfg(debug_assertions)]
+        if engine::demo() {
+            return self.pretend_gear();
         }
         let mut ids: Vec<_> = self
             .usb
@@ -427,7 +453,7 @@ impl State {
             }
             self.gear.generation += 1;
             let generation = self.gear.generation;
-            let requested = enabled(self.s.button_maps.get(&id), id == HEADSET);
+            let requested = enabled(self.s.button_maps.get(&id), id == HEADSET) || has_buttons(&self.s, &id);
             let name = id.clone();
             let before = self.gear.retired.remove(&id);
             let worker = Worker::start(id.clone(), requested, before, move |event| {
@@ -441,11 +467,43 @@ impl State {
                     generation,
                     requested,
                     reading: Reading::default(),
+                    seen: None,
                     status: "Connecting…".into(),
                     listening: false,
                 },
             );
         }
+    }
+
+    #[cfg(debug_assertions)]
+    fn pretend_gear(&mut self) {
+        let headset = self.key.contains("g733");
+        Gear::get(&self.ui).set_g733(headset);
+        if !self.usb.is_empty() {
+            return;
+        }
+        let usb = |id: &str, kind, name: &str| discovery::Device { id: id.into(), kind, name: name.into(), receiver: false };
+        self.usb = vec![usb("demo-mouse", "Mouse", "G502 LIGHTSPEED"), usb("demo-keyboard", "Keyboard", "QK61HE-AL")];
+        for id in ["demo-mouse", HEADSET].into_iter().filter(|id| headset || *id != HEADSET) {
+            let name = id.to_string();
+            let worker = Worker::pretend(id == HEADSET, move |event| {
+                let key = name.clone();
+                post(move |s| s.on_gear(key, 0, event));
+            });
+            let d = Device { worker, generation: 0, requested: true, reading: Reading::default(), seen: None, status: String::new(), listening: false };
+            self.gear.devices.insert(id.into(), d);
+        }
+    }
+
+    /// What is switched on. A mouse that sleeps stays for a moment, so that it does not flicker.
+    pub(super) fn awake(&self) -> Vec<discovery::Device> {
+        const STAY: Duration = Duration::from_secs(15);
+        let here = |d: &&discovery::Device| {
+            d.kind != "Mouse"
+                || !d.name.to_ascii_uppercase().contains("G502")
+                || self.gear.devices.get(&d.id).and_then(|g| g.seen).is_some_and(|t| t.elapsed() < STAY)
+        };
+        self.usb.iter().filter(here).cloned().collect()
     }
 
     fn on_gear(&mut self, key: String, generation: u64, event: Event) {
@@ -463,9 +521,12 @@ impl State {
         match event {
             Event::Update(r) => {
                 let before = std::mem::replace(&mut d.reading, r).dpi;
+                d.seen = Some(Instant::now());
                 d.status.clear();
                 let dpi = d.reading.dpi;
-                if before > 0 && dpi > 0 && before != dpi {
+                if before == 0 && dpi > 0 {
+                    self.light_job(super::extras::Job::Again(super::extras::MOUSE));
+                } else if before > 0 && dpi > 0 && before != dpi {
                     self.pop(format!("{dpi} DPI"), false);
                 }
             }
@@ -479,8 +540,16 @@ impl State {
                 self.say(e);
                 return;
             }
+            Event::Released(b) => return self.button_released(&key, b),
             Event::Pressed(b) => {
-                if !d.requested || b > d.reading.count {
+                let (requested, count) = (d.requested, d.reading.count);
+                let learning = self.gear.mapping == key && panel.get_learning();
+                // Left and right click stay what they are.
+                let own = b <= count && (key == HEADSET || b > 2);
+                if own && !learning && self.pressed(Source::Button(key.clone(), b)) {
+                    return;
+                }
+                if !requested || b > count {
                     return;
                 }
                 if self.gear.mapping == key && panel.get_learning() {
@@ -567,7 +636,7 @@ impl State {
         let panel = Gear::get(&self.ui);
         panel.set_learning(learn);
         if let Some(device) = self.gear.devices.get_mut(key) {
-            let on = learn || enabled(self.s.button_maps.get(key), key == HEADSET);
+            let on = learn || enabled(self.s.button_maps.get(key), key == HEADSET) || has_buttons(&self.s, key);
             if device.requested != on {
                 device.requested = on;
                 device.worker.send(Command::Listen(on));
@@ -576,6 +645,19 @@ impl State {
     }
 
     pub(super) fn gear_tick(&mut self) {
+        // What is switched off is not offered, and appears by itself when it is back.
+        let listed: Vec<_> = self.awake().into_iter().map(|d| d.id).collect();
+        if self.gear.listed != listed {
+            self.gear.listed = listed;
+            self.refresh_picker();
+        }
+        let app = self.ui();
+        let audio = self.name.is_none() && !app.get_audio_headset().is_empty();
+        let here = self.status.online || audio || self.name.is_some() && self.desk.headset == Some(true);
+        app.set_headset_here(here);
+        if !here && ["device", "light", "keys"].contains(&app.get_page().as_str()) {
+            app.set_page("eq".into());
+        }
         let id = self.ui.get_selected_id();
         if self.gear.shown != id.as_str() {
             self.gear.shown = id.to_string();
@@ -586,16 +668,14 @@ impl State {
             }
         }
         if !self.gear.mapping.is_empty() {
-            if self.ui().get_sheet() != "buttons"
+            if !self.ui.get_mapping_open()
                 || (self.gear.mapping != KEYBOARD
                     && (!self.gear.devices.contains_key(&self.gear.mapping)
                         || (self.gear.mapping != HEADSET && self.gear.mapping != id.as_str())))
             {
                 self.learn(false);
                 self.gear.mapping.clear();
-                if self.ui().get_sheet() == "buttons" {
-                    self.ui().set_sheet("".into());
-                }
+                self.ui.invoke_leave_buttons();
             }
         }
     }
@@ -639,7 +719,7 @@ impl State {
                 panel.set_last("".into());
                 panel.set_learning(false);
                 s.sync_buttons();
-                s.ui().set_sheet("buttons".into());
+                s.ui.invoke_show_buttons(headset);
             });
         });
         panel.on_learn(|learn| {
@@ -680,7 +760,7 @@ impl State {
                     }
                 }
                 s.sync_buttons();
-                s.ui().set_sheet("buttons".into());
+                s.ui.invoke_show_buttons(false);
             });
         });
         panel.on_assign(|button, action| {

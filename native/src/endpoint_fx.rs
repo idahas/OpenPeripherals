@@ -257,8 +257,10 @@ pub fn config(
     settings: &BTreeMap<String, EndpointFx>,
     shared_eq: &str,
     shared_voice: Option<&VoiceSettings>,
-    mic_plugin: bool,
+    mic_plugin: Option<apo::Plugin>,
 ) -> String {
+    let plugin = mic_plugin.unwrap_or_default();
+    let plain = VoiceSettings { denoise: false, ..VoiceSettings::default() };
     let mut text = String::new();
     for capture in [false, true] {
         let mut branched = false;
@@ -273,7 +275,10 @@ pub fn config(
             branched = true;
             text +=
                 &format!("{keyword}: sizeof(regexSearch(\"{guid}\", tolower(deviceGuid))) > 0\r\n");
-            if fx.bypass || (capture && !mic_plugin) {
+            if fx.bypass && capture && plugin.board {
+                // No effects, but the soundboard still comes through.
+                text += &apo::for_microphones(&plain, plugin);
+            } else if fx.bypass || (capture && mic_plugin.is_none()) {
                 text += "# Bypass this endpoint\r\n";
             } else if capture {
                 if fx.tone != [0; 3] {
@@ -291,7 +296,7 @@ pub fn config(
                     level: fx.voice_level.unwrap_or(100).clamp(60, 150),
                     denoise: fx.denoise,
                     ..VoiceSettings::default()
-                });
+                }, plugin);
             } else {
                 text += &apo::for_playback(&speaker(fx));
             }
@@ -302,7 +307,7 @@ pub fn config(
         if !capture {
             text += &apo::for_playback(shared_eq);
         } else if let Some(v) = shared_voice {
-            text += &apo::for_microphones(v);
+            text += &apo::for_microphones(v, plugin);
         } else if branched {
             text += "# No shared microphone effect\r\n";
         }
@@ -349,7 +354,7 @@ mod tests {
                 let all = BTreeMap::from([(id.to_string(), EndpointFx { shared, bypass, ..Default::default() })]);
                 assert_eq!(overrides(&all, id), !shared);
                 // What is said must be what is written.
-                let text = config(&all, "SHARED\r\n", Some(&voice), true);
+                let text = config(&all, "SHARED\r\n", Some(&voice), Some(apo::Plugin::default()));
                 let own = guid(id, id == MIC).unwrap();
                 assert_eq!(text.contains(&own), overrides(&all, id));
             }
@@ -401,12 +406,12 @@ mod tests {
         };
         let mic = import(true, &export(true, mic).unwrap(), false).unwrap();
         let settings = BTreeMap::from([(OUT.into(), speaker_fx), (MIC.into(), mic)]);
-        let text = config(&settings, "", None, true);
+        let text = config(&settings, "", None, Some(apo::Plugin::default()));
         assert!(text.contains(&original));
         assert!(text.contains("1000 3.0"));
         assert!(text.contains("Preset 3 Pitch -2"));
         assert_eq!(text.matches("VSTPlugin:").count(), 1);
-        assert!(!config(&settings, "", None, false).contains("VSTPlugin:"));
+        assert!(!config(&settings, "", None, None).contains("VSTPlugin:"));
     }
 
     #[test]
@@ -431,7 +436,7 @@ mod tests {
             &profiles,
             "shared\r\n",
             Some(&VoiceSettings::default()),
-            true,
+            Some(apo::Plugin::default()),
         );
         let (speaker, rest) = config.split_once("Else:\r\n").unwrap();
         assert!(
@@ -462,7 +467,7 @@ mod tests {
         );
         profiles.insert(MIC.into(), EndpointFx::default());
         profiles.insert("bad\r\nInclude: external.txt".into(), EndpointFx::default());
-        let text = config(&profiles, "flat\r\n", None, false);
+        let text = config(&profiles, "flat\r\n", None, None);
         assert!(text.contains("Bypass") && text.contains("flat"));
         assert!(
             !text.contains("VSTPlugin")

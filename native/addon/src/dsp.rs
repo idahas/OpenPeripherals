@@ -1,7 +1,7 @@
 //! The sound processing of the voice changer: mono, 48 kHz, in blocks of 10 ms.
 use crate::{
     eq,
-    model::{Band, BandKind, VoicePreset, VoiceSettings},
+    model::{Band, BandKind, Parts, VoicePreset, VoiceSettings},
 };
 use nnnoiseless::DenoiseState;
 use std::f32::consts::TAU;
@@ -12,6 +12,8 @@ pub const BLOCK: usize = DenoiseState::FRAME_SIZE;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
     pub preset: VoicePreset,
+    /// A voice of one's own, on top of the preset.
+    pub parts: Parts,
     pub pitch: i8,
     pub level: u8,
     pub denoise: bool,
@@ -19,7 +21,7 @@ pub struct Params {
 
 impl From<&VoiceSettings> for Params {
     fn from(v: &VoiceSettings) -> Self {
-        Params { preset: v.preset, pitch: v.pitch, level: v.level, denoise: v.denoise }
+        Params { preset: v.preset, parts: v.custom.as_ref().map(|c| c.parts).unwrap_or_default(), pitch: v.pitch, level: v.level, denoise: v.denoise }
     }
 }
 
@@ -30,7 +32,11 @@ struct Filter {
 
 impl Filter {
     fn new(kind: BandKind, freq: f32) -> Self {
-        Filter { k: eq::coefficients(&Band { on: true, kind, freq, gain: 0., q: 1.1 }), z: [0.; 2] }
+        Self::with_gain(kind, freq, 0.)
+    }
+    fn with_gain(kind: BandKind, freq: f32, gain: f32) -> Self {
+        let q = if kind.has_gain() { 0.71 } else { 1.1 };
+        Filter { k: eq::coefficients(&Band { on: true, kind, freq, gain, q }), z: [0.; 2] }
     }
     fn run(&mut self, x: f32) -> f32 {
         let [b0, b1, b2, a1, a2] = self.k;
@@ -143,7 +149,7 @@ fn distort(x: f32, k: f32) -> f32 {
 }
 
 /// Leaves normal levels alone and rounds off peaks instead of cutting them.
-fn limit(x: f32) -> f32 {
+pub fn limit(x: f32) -> f32 {
     let a = x.abs();
     if a <= 0.8 { x } else { (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh()).copysign(x) }
 }
@@ -182,8 +188,114 @@ impl Effect {
     }
 }
 
+/// The pieces of a voice of one's own. Each is left out while it is at zero.
+struct Mix {
+    /// 0 to 1, in the order of `model::PARTS`.
+    a: [f32; crate::model::PARTS.len()],
+    hum: f32,
+    band: (Filter, Filter),
+    sway: f32,
+    line: Delay,
+    echo: Delay,
+    cave: Box<Reverb>,
+    warm: Filter,
+    clear: Filter,
+    /// How loud the voice is, how open the gate is, and for how long it stays so.
+    heard: f32,
+    open: f32,
+    hold: u32,
+    /// For evening out: the level, slowly followed.
+    level: f32,
+}
+
+const SWAY: usize = 480;
+
+impl Mix {
+    fn new(parts: Parts) -> Mix {
+        let a = parts.map(|p| p.min(100) as f32 / 100.);
+        Mix {
+            a,
+            hum: 0.,
+            band: (Filter::new(BandKind::HighPass, 500.), Filter::new(BandKind::LowPass, 3200.)),
+            sway: 0.,
+            line: Delay::new(SWAY),
+            echo: Delay::new((RATE as f32 * 0.28) as usize),
+            cave: Box::new(Reverb::new()),
+            warm: Filter::with_gain(BandKind::LowShelf, 220., a[6] * 9.),
+            clear: Filter::with_gain(BandKind::HighShelf, 4000., a[7] * 9.),
+            heard: 0.,
+            open: 0.,
+            hold: 0,
+            level: 0.,
+        }
+    }
+
+    /// Before anything else: silence between the words, and an even level.
+    fn clean(&mut self, mut x: f32) -> f32 {
+        let loud = x.abs();
+        self.heard += (loud - self.heard) * if loud > self.heard { 0.01 } else { 0.0005 };
+        if self.a[8] > 0. {
+            if self.heard > 10f32.powf((-62. + self.a[8] * 32.) / 20.) {
+                self.hold = RATE / 5;
+            }
+            self.hold = self.hold.saturating_sub(1);
+            let to = if self.hold > 0 { 1. } else { 0. };
+            self.open += (to - self.open) * if to > self.open { 0.01 } else { 0.0008 };
+            x *= self.open;
+        }
+        if self.a[9] > 0. {
+            self.level += (loud - self.level) * if loud > self.level { 0.004 } else { 0.0001 };
+            let db = 20. * self.level.max(1e-4).log10();
+            // Above -30 dB louder is held back, and all of it is raised to make up for that.
+            let gain = self.a[9] * (12. - (db + 30.).max(0.) * 0.7);
+            x *= 10f32.powf(gain / 20.);
+        }
+        x
+    }
+
+    fn colour(&mut self, mut x: f32) -> f32 {
+        let blend = |dry: f32, wet: f32, a: f32| dry + (wet - dry) * a;
+        let [robot, radio, grit, wobble, echo, cave, warm, clear, ..] = self.a;
+        if warm > 0. {
+            x = self.warm.run(x);
+        }
+        if clear > 0. {
+            x = self.clear.run(x);
+        }
+        if wobble > 0. {
+            self.sway = (self.sway + 5.5 / RATE as f32).fract();
+            let back = 2. + (SWAY as f32 - 6.) * 0.5 * wobble * (1. - (TAU * self.sway).cos());
+            self.line.push(x);
+            let (whole, part) = (back as usize, back.fract());
+            let read = |n: usize| self.line.buf[(self.line.at + SWAY - n) % SWAY];
+            x = blend(read(whole), read(whole + 1), part);
+        }
+        if robot > 0. {
+            self.hum = (self.hum + 55. / RATE as f32).fract();
+            x = blend(x, x * (TAU * self.hum).sin() * 1.4, robot);
+        }
+        if radio > 0. {
+            let narrow = self.band.1.run(self.band.0.run(x));
+            x = blend(x, distort(narrow, 8.) * 0.7, radio);
+        }
+        if grit > 0. {
+            x = blend(x, distort(x, 25.) * 0.5, grit);
+        }
+        if echo > 0. {
+            let back = self.echo.out();
+            self.echo.push(x + back * 0.45);
+            x += back * echo;
+        }
+        if cave > 0. {
+            x += self.cave.run(x) * cave;
+        }
+        x
+    }
+}
+
 pub struct Chain {
     p: Params,
+    mix: Option<Mix>,
     denoise: Box<DenoiseState<'static>>,
     shift: Shifter,
     effect: Effect,
@@ -191,10 +303,17 @@ pub struct Chain {
 
 impl Chain {
     pub fn new(p: Params) -> Self {
-        Chain { p, denoise: DenoiseState::new(), shift: Shifter::new(), effect: Effect::new(p.preset) }
+        Chain { p, mix: Self::mix(p.parts), denoise: DenoiseState::new(), shift: Shifter::new(), effect: Effect::new(p.preset) }
+    }
+
+    fn mix(parts: Parts) -> Option<Mix> {
+        parts.iter().any(|p| *p > 0).then(|| Mix::new(parts))
     }
 
     pub fn set(&mut self, p: Params) {
+        if p.parts != self.p.parts {
+            self.mix = Self::mix(p.parts);
+        }
         if p.preset != self.p.preset {
             self.effect = Effect::new(p.preset);
         }
@@ -214,11 +333,12 @@ impl Chain {
         let gain = self.p.level as f32 / 100.;
         let ratio = 2f32.powf(self.p.pitch as f32 / 12.);
         for x in block.iter_mut() {
-            let mut y = *x * gain;
+            let mut y = self.mix.as_mut().map_or(*x, |m| m.clean(*x)) * gain;
             if self.p.pitch != 0 {
                 y = self.shift.run(y, ratio);
             }
-            *x = limit(self.effect.run(y));
+            y = self.effect.run(y);
+            *x = limit(self.mix.as_mut().map_or(y, |m| m.colour(y)));
         }
     }
 }
@@ -239,7 +359,7 @@ mod tests {
     }
 
     fn plain(preset: VoicePreset, pitch: i8) -> Params {
-        Params { preset, pitch, level: 100, denoise: false }
+        Params { preset, pitch, level: 100, denoise: false, parts: Default::default() }
     }
 
     /// How strongly a frequency is present.
@@ -294,6 +414,52 @@ mod tests {
             let tail = out[out.len() - 4800..].iter().fold(0f32, |m, x| m.max(x.abs()));
             assert!(tail < 0.01, "{preset:?} still at {tail}");
         }
+    }
+
+    fn only(part: usize, amount: u8) -> Params {
+        let mut p = plain(VoicePreset::Normal, 0);
+        p.parts[part] = amount;
+        p
+    }
+
+    fn loudness(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn every_part_does_something_and_stays_in_range() {
+        let dry = run(plain(VoicePreset::Normal, 0), 1., sine(300.));
+        for part in 0..crate::model::PARTS.len() {
+            let out = run(only(part, 100), 1., sine(300.));
+            assert!(out.iter().all(|x| x.is_finite() && x.abs() <= 1.), "{part}");
+            let voice = out.iter().zip(&dry).any(|(a, b)| (a - b).abs() > 0.02);
+            assert!(voice, "{part} changes nothing");
+        }
+        let all = Params { parts: [100; 10], level: 200, denoise: true, ..plain(VoicePreset::Cave, 5) };
+        let loud = |t: f32| if t < 1. { (TAU * 180. * t).sin().signum() } else { 0. };
+        let out = run(all, 9., loud);
+        assert!(out.iter().all(|x| x.is_finite() && x.abs() <= 1.));
+        assert!(loudness(&out[out.len() - 4800..]) < 0.01);
+    }
+
+    #[test]
+    fn the_gate_closes_on_a_quiet_room_only() {
+        let quiet = |t: f32| 0.003 * (TAU * 200. * t).sin();
+        let out = run(only(8, 60), 2., quiet);
+        assert!(loudness(&out[48000..]) < 0.0001);
+        let out = run(only(8, 60), 2., sine(200.));
+        assert!(loudness(&out[48000..]) > 0.27);
+    }
+
+    #[test]
+    fn even_brings_whispers_and_shouts_together() {
+        let at = |level: f32| {
+            let out = run(only(9, 100), 2., move |t| level * (TAU * 200. * t).sin());
+            loudness(&out[48000..])
+        };
+        let (whisper, shout) = (at(0.03), at(0.8));
+        assert!(shout / whisper < 8., "{} instead of 27", shout / whisper);
+        assert!(whisper > 0.04, "{whisper}");
     }
 
     #[test]

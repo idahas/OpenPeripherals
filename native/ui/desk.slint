@@ -1,10 +1,10 @@
 // Scenes and what chooses them, the volume of each app, and one colour for every light.
-import { Theme, Label, Pill, Slide, Toggle, Field, Scroller } from "widgets.slint";
+import { Theme, Label, Pill, Spectrum, Swatch, Slide, Toggle, Field, Scroller } from "widgets.slint";
 
 export struct SceneRow { name: string, about: string, on: bool }
 export struct RuleRow { text: string, scene: string, on: bool, active: bool }
-export struct MixerRow { name: string, level: float, muted: bool, playing: bool }
-export struct Dot { color: color, name: string, on: bool }
+export struct MixerRow { name: string, level: float, muted: bool, playing: bool, group: string }
+export struct Dot { color: color, name: string, on: bool, rainbow: bool }
 
 export global Desk {
     in-out property <int> tab;
@@ -18,7 +18,7 @@ export global Desk {
     in property <bool> autopilot;
     in property <[string]> apps;
     in property <[string]> games;
-    // Pop-ups, battery alerts, follow the headset, red when muted, keyboard, spectrum.
+    // Pop-ups, battery alerts, follow the headset, red when muted, keyboard, spectrum, music.
     in property <[bool]> options;
     in property <string> bars;
     in property <bool> comparing;
@@ -34,7 +34,15 @@ export global Desk {
     callback look-apps();
     callback app-level(int, float);
     callback app-mute(int);
+    // Games, chat and music.
+    in property <[float]> groups;
+    in property <bool> remember;
+    callback group-level(int, float);
+    callback next-group(int);
+    callback set-remember(bool);
     callback paint(int);
+    in property <color> tint;
+    callback pick(color);
     callback option(int);
     callback compare(bool);
     callback copy-code();
@@ -170,38 +178,49 @@ component Autopilot inherits VerticalLayout {
 
 component Mixer inherits VerticalLayout {
     spacing: 12px;
+    HorizontalLayout {
+        spacing: 20px; height: 46px;
+        for name[i] in ["Games", "Chat", "Music"]: VerticalLayout {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                height: 20px;
+                Label { text: name; font-weight: 600; horizontal-stretch: 1; }
+                Label { text: round(Desk.groups[i]) + "%"; font-size: 13px; color: Theme.muted; }
+            }
+            Slide { label: name + " volume"; value: Desk.groups[i]; changed-to(v) => { Desk.group-level(i, v); } }
+        }
+    }
     if Desk.mixer.length == 0: Note { text: "Apps appear here once they play sound on your current output."; }
     if Desk.mixer.length > 0: Scroller {
-        height: min(6, Desk.mixer.length) * 54px;
+        height: min(5, Desk.mixer.length) * 54px;
         content-height: Desk.mixer.length * 54px;
         for a[i] in Desk.mixer: Line {
             x: 0; y: i * 54px; height: 48px; width: parent.width - 12px;
             Rectangle { x: 16px; width: 8px; height: 8px; border-radius: 4px; background: a.playing ? Theme.led : Theme.track; }
-            Label { x: 36px; width: 180px; height: 100%; text: a.name; overflow: elide; }
-            Slide { x: 226px; width: parent.width - 400px; label: a.name + " volume"; value: a.level; changed-to(v) => { Desk.app-level(i, v); } }
+            Label { x: 36px; width: 150px; height: 100%; text: a.name; overflow: elide; }
+            Pill { x: 190px; y: 6px; width: 76px; text: a.group; clicked => { Desk.next-group(i); } }
+            Slide { x: 276px; width: parent.width - 450px; label: a.name + " volume"; value: a.level; changed-to(v) => { Desk.app-level(i, v); } }
             Label { x: parent.width - 162px; width: 46px; height: 100%; horizontal-alignment: right; text: round(a.level) + "%"; }
             Pill { x: parent.width - 104px; width: 92px; text: a.muted ? "Muted" : "Mute"; on: a.muted; clicked => { Desk.app-mute(i); } }
         }
     }
-    Note { text: "The same volumes as in Windows' own mixer. Windows remembers them."; font-size: 13px; }
+    Toggle { text: "Remember the volume of each app"; on: Desk.remember; toggled(v) => { Desk.set-remember(v); } }
+    Note { text: "Press Game, Chat, Music or Other to move an app to another group."; font-size: 13px; }
 }
 
 component LightsAndAlerts inherits VerticalLayout {
-    spacing: 12px;
+    spacing: 7px;
     Label { text: "One colour for every light"; font-weight: 600; }
     HorizontalLayout {
         spacing: 10px; height: 38px; alignment: start;
         for d[i] in Desk.dots: Rectangle {
-            width: 36px; height: 36px; border-radius: 18px;
-            border-width: d.on ? 3px : 0px; border-color: Theme.text;
-            background: d.color;
-            accessible-role: button; accessible-label: d.name; accessible-checkable: true; accessible-checked: d.on;
-            accessible-action-default => { Desk.paint(i); }
-            TouchArea { mouse-cursor: pointer; clicked => { Desk.paint(i); } }
+            width: 32px; height: 38px;
+            Swatch { colour: d.color; rainbow: d.rainbow; name: d.name; on: d.on; clicked => { Desk.paint(i); } }
         }
         Pill { text: "Each its own"; on: !Desk.painted; clicked => { Desk.paint(-1); } }
     }
-    Note { text: "Works with your headset, and with a G502 or Yeti Orb while Windows lets this app use Dynamic Lighting."; }
+    Spectrum { height: 60px; value: Desk.tint; picked(c) => { Desk.pick(c); } }
+    Note { text: "Works with your headset, a G502 and a Yeti Orb. Their own lights come back with “Each its own”."; }
     for text[i] in [
         "Show pop-ups over games: scene, mute, DPI",
         "Tell me when a battery runs low",
@@ -209,6 +228,7 @@ component LightsAndAlerts inherits VerticalLayout {
         "All lights red while my microphone is muted",
         "Colour the QK61 keyboard too (stored in the keyboard)",
         "Show what is playing behind the equalizer",
+        "Lights follow the music",
     ]: Toggle { text: text; on: Desk.options[i]; toggled(v) => { Desk.option(i); } }
 }
 
@@ -254,7 +274,7 @@ component Backup inherits VerticalLayout {
     }
     Label { text: "Control it from a Stream Deck or a script"; font-weight: 600; }
     Note { text: "Start OpenPeripherals.exe with one of these. The copy that is already open does it."; }
-    for c in ["--scene \"Late night\"", "--next-scene", "--profile Gaming", "--mute", "--equalizer"]: Label { text: c; font-family: "Consolas"; color: Theme.led; }
+    for c in ["--scene \"Late night\"", "--next-scene", "--profile Gaming", "--sound \"Airhorn\"", "--mute", "--do \"volume +5\""]: Label { text: c; font-family: "Consolas"; color: Theme.led; }
 }
 
 export component DeskPanel inherits VerticalLayout {

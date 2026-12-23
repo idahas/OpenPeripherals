@@ -91,6 +91,23 @@ pub fn set(output: &str, exe: &str, level: Option<i32>, muted: Option<bool>) -> 
     Ok(())
 }
 
+/// Several programs at once: file name, level and whether it is muted.
+pub fn set_all(output: &str, all: &[(String, i32, bool)]) -> Result<()> {
+    if all.is_empty() {
+        return Ok(());
+    }
+    let _com = sound::Com::new();
+    for (exe, _, v) in sessions(output)? {
+        if let Some((_, level, muted)) = all.iter().find(|a| a.0 == exe) {
+            unsafe {
+                v.SetMasterVolume((*level).clamp(0, 100) as f32 / 100., std::ptr::null())?;
+                v.SetMute(*muted, std::ptr::null())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

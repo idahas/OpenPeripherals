@@ -64,7 +64,7 @@ pub fn describe(when: &When) -> String {
 pub fn undo(before: &DeskScene, scene: &DeskScene, now: &DeskScene) -> DeskScene {
     let same_sound = match (&scene.profile, &scene.sound, &now.sound) {
         (Some(p), ..) => now.profile.as_ref() == Some(p),
-        (None, Some(a), Some(b)) => now.profile.is_none() && a.eq == b.eq && (a.voice, a.pitch) == (b.voice, b.pitch),
+        (None, Some(a), Some(b)) => now.profile.is_none() && a.eq == b.eq && (a.voice, a.pitch, &a.custom) == (b.voice, b.pitch, &b.custom),
         _ => false,
     };
     let sound = scene.sound.is_some() && same_sound;

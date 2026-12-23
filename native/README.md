@@ -7,15 +7,23 @@ Start `OpenPeripherals.exe`. Closing the window keeps it running next to the clo
 icon's menu or from Settings. It starts with Windows, in the background, unless you switch that off
 in Settings.
 
+## Controls across brands
+
+Open **Pointer** on a mouse or **Typing** on a keyboard. Both are also in **Settings**, including on laptops or receivers that do not identify their individual devices. The app groups HID collections under USB or Bluetooth devices. Windows may expose only the receiver, so power detection depends on the device.
+
+Pointer speed, scroll amount, key repeat rate and delay are [Windows user preferences](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow) shared by all corresponding devices. Use **Apply** on the individual control, or **Undo** before leaving the panel. Changes persist after exit. Hardware DPI, actuation and onboard profiles stay unchanged. Games reading raw input may ignore Windows pointer speed.
+
+Headphone and display audio endpoints have separate **Equalizer** and **Volume** tabs. Volume, mute and metering depend on the Windows audio driver. Install Equalizer APO on the selected output for custom EQ. Virtual cables stay out of the device picker.
+
 ## Keyboard hardware
 
 On the [QK61HE-AL Vector](https://qwertykey.eu/products/qk61-he-al-vector-hall-effect-rapid-trigger-rgb-snap-tap-magnetic-switches), open **Triggers** to read W and the A+D rule. The sliders round to 0.1 mm. **Apply to WASD** replaces the trigger settings for all four movement keys, including any differences between them. Rapid Trigger uses the same reset distance in both directions. Use [QwertyKey Studio](https://he.qwertykey.eu/) for finer or per-key changes. Close Studio before using OpenPeripherals.
 
 **Apply A + D** changes how the keyboard handles simultaneous presses. Last wins favors the most recent press, Neutral cancels both and A wins or D wins gives one key priority. Off removes the pair. Check game rules before enabling SOCD. The app declines changes that would activate unrelated rules or conflict with another pair.
 
-**Lighting** offers solid, breathe, wave and ripple effects. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
+**Lighting** offers any colour or a rainbow with solid, breathe, wave and ripple effects. The app sends changes directly to keyboard firmware and checks the response. No settings are sent just by opening the panels. The driver requires one matching USB interface and firmware layout QK61USQMJDLHEARGB. Trigger changes also require the tested 3.40 mm range and 0.01 mm hardware unit. Run `cargo run --example check_devices` for a read-only check.
 
-The G502 and Yeti Orb use [Windows Dynamic Lighting](https://learn.microsoft.com/en-us/uwp/api/windows.devices.lights.lamparray.isavailable?view=winrt-26100). Color applies across all zones while Windows grants control. **Release** drops the app's lighting handle. Windows may change priority when another app comes to the foreground.
+The app sets the lights of the G502 LIGHTSPEED and the Yeti Orb directly over HID++, without G HUB or Windows Dynamic Lighting: solid, breathing, rainbow or off, in any colour, across all zones. The chosen light is saved and set again when the app starts, when the device comes back, and when another program changes it. **Use the mouse’s own lights** hands the G502 back to its onboard profile. The QK61 stores its light in the keyboard, including the rainbow.
 
 ## What it does
 
@@ -82,7 +90,7 @@ Use Ctrl or Alt with a key, or a function key. F12 and plain F13 are reserved. I
 program owns a combination, choose a different one. The app registers only the chosen
 combinations and leaves keyboard firmware unchanged.
 
-The same action picker appears under **Mouse → Buttons** and **Headset → Button mapping**.
+The same action picker appears under **Mouse → Buttons** and **Headset → G keys**.
 Choose volume, media controls, microphone or speaker mute, or **Custom keys**. To send
 Ctrl + Shift + M to the foreground app, select **Ctrl**, **Shift**, **M**, then
 **Save shortcut**. Release physical modifiers promptly so Windows can send the selected
@@ -98,7 +106,7 @@ step at a time. **Apply** requests live changes and reads the settings back. The
 does not edit onboard flash or switch profiles. Changing profiles or using the mouse's
 DPI buttons may override the live settings. A firmware refusal is reported in the app.
 
-Choose **Mouse → Buttons** or **Headset → Button mapping** on a connected G733.
+Choose **Mouse → Buttons** or **Headset → G keys** on a connected G733.
 Choose a button or select **Identify button** and press it, then choose its action.
 The app remembers shortcuts and listens while running in the tray. G733 G1 starts
 with **Mute active mic**. It follows the Windows default recording device, even when

@@ -21,6 +21,7 @@ use windows_sys::Win32::{
         LRESULT, LocalFree, RECT, WAIT_OBJECT_0, WPARAM,
     },
     Graphics::Dwm::DwmSetWindowAttribute,
+    UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SE_FILE_OBJECT, SetSecurityInfo},
         DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, UNPROTECTED_DACL_SECURITY_INFORMATION,
@@ -43,7 +44,8 @@ use windows_sys::Win32::{
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
         SystemInformation::{GetLocalTime, GetSystemDirectoryW},
         Threading::{
-            CreateEventW, CreateMutexW, GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_TERMINATE, SetEvent,
+            CreateEventW, CreateMutexW, GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            QueryFullProcessImageNameW, SetEvent,
             TerminateProcess, WaitForSingleObject,
         },
     },
@@ -54,8 +56,8 @@ use windows_sys::Win32::{
             ShellExecuteW,
         },
         WindowsAndMessaging::{
-            AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, EnumWindows, GetForegroundWindow,
-            GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW, SPI_GETWORKAREA,
+            AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, EnumWindows, GetForegroundWindow, GWL_EXSTYLE, GetWindowLongW,
+            SetWindowLongW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW, SPI_GETWORKAREA,
             SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, SystemParametersInfoW, WM_ENDSESSION,
             WNDCLASSW,
         },
@@ -292,6 +294,72 @@ pub fn open_programs() -> Vec<String> {
         }
     }
     found
+}
+
+/// The program in front, with its folder. Asks Windows only for the name.
+pub fn front_program() -> Option<String> {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut id);
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if h.is_null() {
+            return None;
+        }
+        let mut name = vec![0u16; 1024];
+        let mut len = name.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, name.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(h);
+        ok.then(|| String::from_utf16_lossy(&name[..len as usize]))
+    }
+}
+
+/// Like `to_front`, also when the user pressed something Windows does not count, such as a mouse
+/// button that this app reads itself.
+pub fn insist(w: &impl HasWindowHandle) {
+    to_front(w);
+    if in_front() {
+        return;
+    }
+    // A key that does not exist: whoever sent the last one may come to the front.
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0xe8, dwFlags: flags, ..Default::default() } },
+    };
+    let events = [key(0), key(KEYEVENTF_KEYUP)];
+    unsafe { SendInput(2, events.as_ptr(), size_of::<INPUT>() as i32) };
+    to_front(w);
+}
+
+/// The window that has the keyboard, to give it back later.
+pub fn front_window() -> usize {
+    unsafe { GetForegroundWindow() as usize }
+}
+
+pub fn give_back(window: usize) {
+    unsafe { SetForegroundWindow(window as HWND) };
+}
+
+/// Without a button in the taskbar.
+pub fn no_taskbar(w: &impl HasWindowHandle) -> bool {
+    let Some(h) = hwnd(w) else { return false };
+    unsafe {
+        let style = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        SetWindowLongW(h, GWL_EXSTYLE, ((style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW) as i32);
+        // Rounded corners, on Windows 11.
+        let round = 2u32;
+        DwmSetWindowAttribute(h, 33, (&raw const round).cast(), 4);
+    }
+    true
+}
+
+/// Windows' sound service is running.
+pub fn audio_runs() -> bool {
+    let name = wide("Audiosrv");
+    unsafe {
+        let m = Service(OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT));
+        let s = Service(OpenServiceW(m.0, name.as_ptr(), SERVICE_QUERY_STATUS));
+        !s.0.is_null() && s.state() == SERVICE_RUNNING
+    }
 }
 
 /// One of this program's windows has the keyboard.

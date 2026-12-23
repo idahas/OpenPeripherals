@@ -1,7 +1,7 @@
 //! Equalizer APO: the free system-wide equalizer the app can drive.
 use crate::{
     eq,
-    model::{Band, BandKind, EqState, FREQS, VoicePreset, VoiceSettings},
+    model::{Band, BandKind, EqState, FREQS, PARTS, VoicePreset, VoiceSettings},
 };
 use std::{
     fs, io,
@@ -13,7 +13,18 @@ const FILE: &str = "openperipherals.txt";
 const LEGACY_FILE: &str = "openheadset.txt";
 /// The voice changer for Equalizer APO. The number goes up whenever the add-on changes, so that a
 /// new version is installed beside one that Windows still has open.
-pub const ADDON: &str = "openperipherals-voice-1.dll";
+pub const ADDON: &str = "openperipherals-voice-2.dll";
+/// Still good for the voices it knows, until the user lets the new one be installed.
+const OLD_ADDON: &str = "openperipherals-voice-1.dll";
+
+/// How the add-on is to be used for the microphones.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Plugin {
+    /// Voices of one's own and the soundboard need the current one.
+    pub current: bool,
+    /// Whether the soundboard is heard.
+    pub board: bool,
+}
 
 #[derive(Debug, PartialEq)]
 pub enum ApoError {
@@ -66,6 +77,10 @@ pub fn install_dir() -> Option<PathBuf> {
     let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey("SOFTWARE\\EqualizerAPO").ok()?;
     let dir = PathBuf::from(key.get_value::<String, _>("InstallPath").ok()?);
     dir.join("EqualizerAPO.dll").is_file().then_some(dir)
+}
+
+pub fn old_addon() -> bool {
+    install_dir().is_some_and(|d| d.join("VSTPlugins").join(OLD_ADDON).is_file())
 }
 
 /// Where the voice add-on belongs, whether it is there or not.
@@ -124,10 +139,20 @@ pub fn for_playback(text: &str) -> String {
 /// The voice changer for every microphone Equalizer APO is switched on for. The names are those
 /// the add-on tells; a name without a folder means Equalizer APO's own one for add-ons. The stage
 /// is named in case the lines before our file chose another one.
-pub fn for_microphones(v: &VoiceSettings) -> String {
+pub fn for_microphones(v: &VoiceSettings, plugin: Plugin) -> String {
+    let mut more = String::new();
+    if let Some(c) = v.custom.as_ref().filter(|_| plugin.current) {
+        for (name, amount) in PARTS.iter().zip(c.parts).filter(|(_, a)| *a > 0) {
+            more += &format!(" {name} {amount}");
+        }
+    }
+    if plugin.current && plugin.board {
+        more += " Board 1";
+    }
+    let library = if plugin.current { ADDON } else { OLD_ADDON };
     let preset = VoicePreset::ALL.iter().position(|p| *p == v.preset).unwrap_or(0);
     format!(
-        "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library {ADDON} Preset {preset} Pitch {} Level {} Denoise {}\r\nEndIf:\r\n",
+        "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library {library} Preset {preset} Pitch {} Level {} Denoise {}{more}\r\nEndIf:\r\n",
         v.pitch, v.level, v.denoise as u8
     )
 }
@@ -409,9 +434,14 @@ mod tests {
     fn the_voice_is_only_for_microphones() {
         let v = VoiceSettings { preset: VoicePreset::ALL[2], pitch: -4, level: 150, denoise: true, ..VoiceSettings::default() };
         assert_eq!(
-            for_microphones(&v),
+            for_microphones(&v, Plugin::default()),
             "Stage: capture\r\nIf: stage == \"capture\"\r\nVSTPlugin: Library openperipherals-voice-1.dll Preset 2 Pitch -4 Level 150 Denoise 1\r\nEndIf:\r\n"
         );
+        let mine = crate::model::CustomVoice { parts: [0, 40, 0, 0, 0, 9, 0, 0, 0, 0], ..Default::default() };
+        let v = VoiceSettings { custom: Some(mine), ..v };
+        assert!(for_microphones(&v, Plugin { current: true, board: true }).contains("voice-2.dll Preset 2 Pitch -4 Level 150 Denoise 1 Radio 40 Cave 9 Board 1\r\n"));
+        // The old one would not know these.
+        assert!(for_microphones(&v, Plugin { current: false, board: true }).contains("Denoise 1\r\n"));
     }
 
     #[test]
@@ -429,7 +459,7 @@ mod tests {
         assert!(others("Device: Speakers\r\nDevice: all\r\nInclude: example.txt"));
         assert!(others("Filter 1: ON PK Fc 100 Hz Gain 3 dB Q 1"));
         assert!(!changes_voice(&d));
-        fs::write(our_file(&d), for_microphones(&VoiceSettings::default())).unwrap();
+        fs::write(our_file(&d), for_microphones(&VoiceSettings::default(), Plugin::default())).unwrap();
         assert!(changes_voice(&d));
         let _ = fs::remove_dir_all(d);
     }

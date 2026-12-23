@@ -1,0 +1,396 @@
+//! The soundboard, voices of one's own, and light that follows the sound.
+use super::{Gap, State, choice, engine, extras, file_name, post, put, with};
+use crate::{Board as Panel, Choice, MixerRow};
+use openperipherals::{
+    board::{self, Player, Sound},
+    model::*,
+    pulse::{self, Pulse},
+    ring,
+    setup::Wanted,
+    spectrum::Spectrum,
+};
+use slint::{Global, ModelRc, VecModel};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const MOST: usize = 24;
+/// A headset gets its colour by radio, so less often than the others.
+const HEADSET_EVERY: Duration = Duration::from_millis(160);
+
+#[derive(Default)]
+pub(super) struct Runtime {
+    player: Option<Player>,
+    /// By file name.
+    sounds: HashMap<String, Sound>,
+    clips: Rc<VecModel<Choice>>,
+    parts: Rc<VecModel<MixerRow>>,
+    music: Option<Music>,
+    music_retry: Option<Instant>,
+    /// What the headset shows in this moment.
+    pub(super) beat: Option<[u8; 3]>,
+}
+
+/// The chosen colour, and whether something more important shows now.
+type Wish = Arc<Mutex<(Option<[u8; 3]>, bool)>>;
+
+/// Runs until dropped.
+struct Music {
+    stop: Arc<AtomicBool>,
+    ended: Arc<AtomicBool>,
+    wish: Wish,
+    output: Option<String>,
+}
+
+impl Drop for Music {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl State {
+    // ---------- Voices of one's own ----------
+
+    /// Whether what the user chose needs the newest add-on, which is not there yet.
+    pub(super) fn needs_update(&self) -> bool {
+        let there = self.installed.unwrap_or_default();
+        there.voice && !there.current && ((self.voice_on && self.s.voice.custom.is_some()) || self.s.board.mic)
+    }
+
+    pub(super) fn update_addon(&mut self) {
+        let voice = self.microphone().cloned();
+        if voice.is_none() {
+            return self.say("Choose your microphone first.");
+        }
+        self.install(Wanted { on: None, voice });
+    }
+
+    pub(super) fn choose_voice(&mut self, i: usize) {
+        let custom = i.checked_sub(VoicePreset::ALL.len()).and_then(|i| self.s.voices.get(i)).cloned();
+        self.edit_voice(|v| {
+            v.preset = VoicePreset::ALL.get(i).copied().unwrap_or_default();
+            v.pitch = custom.as_ref().map_or(v.preset.pitch(), |c| c.pitch);
+            v.custom = custom;
+        });
+    }
+
+    /// The voice being made. It starts as a copy of nothing.
+    fn edit_custom(&mut self, f: impl FnOnce(&mut CustomVoice)) {
+        self.edit_voice(|v| {
+            let mut c = v.custom.take().unwrap_or_else(|| CustomVoice { pitch: v.pitch, ..CustomVoice::default() });
+            f(&mut c);
+            v.preset = VoicePreset::Normal;
+            v.pitch = c.pitch;
+            v.custom = Some(c);
+        });
+    }
+
+    fn save_custom(&mut self, name: &str) {
+        let name = name.trim().to_string();
+        if name.is_empty() || VoicePreset::ALL.iter().any(|p| p.label().eq_ignore_ascii_case(&name)) {
+            return self.say("Give your voice a name of its own.");
+        }
+        self.edit_custom(|c| c.name = name.clone());
+        let mut new = self.s.voice.custom.clone().unwrap_or_default();
+        new.pitch = self.s.voice.pitch;
+        match self.s.voices.iter_mut().find(|v| v.name == name) {
+            Some(v) => *v = new,
+            None => self.s.voices.push(new),
+        }
+        self.say(format!("Voice “{name}” saved"));
+        self.dirty();
+        self.sync();
+    }
+
+    fn delete_custom(&mut self) {
+        let Some(name) = self.s.voice.custom.as_ref().map(|c| c.name.clone()) else { return };
+        self.s.voices.retain(|v| v.name != name);
+        self.edit_voice(|v| (v.custom, v.pitch) = (None, 0));
+    }
+
+    // ---------- Soundboard ----------
+
+    /// The soundboard should be heard in the microphone, and can be.
+    pub(super) fn board_in_mic(&self) -> bool {
+        self.s.board.mic
+            && !self.leaving
+            && self.installed.is_some_and(|i| i.current)
+            && matches!(self.voice_gap(), None | Some(Gap::Own))
+    }
+
+    fn sounds_dir(&self) -> PathBuf {
+        self.store.dir().join("sounds")
+    }
+
+    fn ring_file(&self) -> PathBuf {
+        // A copy with its own settings keeps to its own folder.
+        if std::env::var_os("OPENPERIPHERALS_DIR").is_some() { self.store.dir().join("soundboard.bin") } else { ring::path() }
+    }
+
+    /// The add-on looks for the file only when it starts.
+    pub(super) fn prepare_board(&self) {
+        if let Err(e) = ring::Ring::create(&self.ring_file()) {
+            eprintln!("{e}");
+        }
+    }
+
+    fn add_clip(&mut self, from: PathBuf) {
+        if self.s.board.clips.len() >= MOST {
+            return self.say("The soundboard is full. Remove a sound first.");
+        }
+        let dir = self.sounds_dir();
+        let name = from.file_stem().map(|n| n.to_string_lossy().chars().take(40).collect::<String>()).unwrap_or_default();
+        let kind = from.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        thread::spawn(move || {
+            let done = board::decode(&from).and_then(|sound| {
+                let copy = || {
+                    std::fs::create_dir_all(&dir)?;
+                    let stem = file_name(&name);
+                    let file = (1..).map(|i| if i == 1 { format!("{stem}.{kind}") } else { format!("{stem} {i}.{kind}") });
+                    let file = file.into_iter().find(|f| !dir.join(f).exists()).unwrap_or_default();
+                    std::fs::copy(&from, dir.join(&file))?;
+                    Ok::<_, std::io::Error>(file)
+                };
+                Ok((copy().map_err(|e| format!("The sound could not be copied: {e}"))?, sound))
+            });
+            post(move |s| {
+                match done {
+                    Ok((file, sound)) => {
+                        s.board.sounds.insert(file.clone(), sound);
+                        s.s.board.clips.push(Clip { name, file });
+                        s.dirty();
+                        s.sync();
+                    }
+                    Err(e) => s.say(e),
+                }
+            });
+        });
+    }
+
+    fn remove_clip(&mut self, i: usize) {
+        if i >= self.s.board.clips.len() {
+            return;
+        }
+        let c = self.s.board.clips.remove(i);
+        self.board.sounds.remove(&c.file);
+        // Only the app's own copy.
+        let _ = std::fs::remove_file(self.sounds_dir().join(&c.file));
+        self.dirty();
+        self.sync();
+    }
+
+    pub(super) fn play_clip(&mut self, i: usize) {
+        let Some(c) = self.s.board.clips.get(i).cloned() else {
+            self.pop("No sound in that place", false);
+            return self.say("There is no sound in that place yet.");
+        };
+        if let Some(sound) = self.board.sounds.get(&c.file).cloned() {
+            return self.play_sound(sound);
+        }
+        let path = self.sounds_dir().join(&c.file);
+        thread::spawn(move || {
+            let sound = board::decode(&path);
+            post(move |s| match sound {
+                Ok(sound) => {
+                    s.board.sounds.insert(c.file, sound.clone());
+                    s.play_sound(sound);
+                }
+                Err(e) => s.say(format!("{}: {e}", c.name)),
+            });
+        });
+    }
+
+    fn play_sound(&mut self, sound: Sound) {
+        let (file, mic) = (self.ring_file(), self.board_in_mic());
+        let player = self.board.player.get_or_insert_with(|| Player::new(file, |e| post(move |s| s.say(e))));
+        player.play(sound, self.s.board.volume, mic, self.s.board.ear);
+    }
+
+    pub(super) fn stop_sounds(&self) {
+        if let Some(p) = &self.board.player {
+            p.stop();
+        }
+    }
+
+    pub(super) fn clip_named(&self, name: &str) -> Option<usize> {
+        self.s.board.clips.iter().position(|c| c.name.eq_ignore_ascii_case(name))
+    }
+
+    fn board_note(&self) -> (String, &'static str) {
+        if !self.s.board.mic {
+            return ("Only you hear the sounds.".into(), "");
+        }
+        let there = self.installed.unwrap_or_default();
+        match self.voice_gap() {
+            _ if self.setup_busy => ("Setting up…".into(), ""),
+            Some(Gap::Unknown) => ("Checking your microphone…".into(), ""),
+            Some(Gap::NoMicrophone) => ("Windows shows no microphone. Plug one in.".into(), ""),
+            Some(Gap::Cable) => ("Windows listens to the virtual cable, not to a microphone.".into(), ""),
+            Some(Gap::Setup) => ("Your microphone needs the voice add-on first.".into(), "Set it up"),
+            _ if !there.current => ("The voice add-on needs an update to carry sounds.".into(), "Update"),
+            _ => match self.microphone() {
+                Some(m) => (format!("Everyone hears them through {}, except while it is muted.", m.label()), ""),
+                None => Default::default(),
+            },
+        }
+    }
+
+    // ---------- Light with the sound ----------
+
+    pub(super) fn music_tick(&mut self) {
+        let want = self.s.desk.music_light && !self.leaving;
+        let output = self.windows.as_ref().and_then(|w| w.output.clone());
+        let over = self.board.music.as_ref().is_some_and(|m| m.output != output || m.ended.load(Ordering::Relaxed));
+        if self.board.music.is_some() && (!want || over) {
+            self.board.music = None;
+            if !want {
+                self.board.beat = None;
+                self.repaint();
+            }
+        }
+        if !want || self.board.music.is_some() || self.board.music_retry.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.board.music_retry = Some(Instant::now());
+        let m = Music { stop: Default::default(), ended: Default::default(), wish: Default::default(), output };
+        let (stop, ended, wish) = (m.stop.clone(), m.ended.clone(), m.wish.clone());
+        let lights = self.desk.lights.clone().filter(|_| !engine::demo());
+        self.board.music = Some(m);
+        self.wish_music();
+        thread::spawn(move || {
+            let (mut pulse, mut last, mut sent) = (Pulse::default(), [0; 3], [0; 3]);
+            let (mut headset, mut looked) = (Instant::now(), None::<Instant>);
+            let mut listen = Spectrum::start();
+            while !stop.load(Ordering::Relaxed)
+                && let Some(bars) = listen.as_mut().and_then(|s| s.look())
+            {
+                let (colour, wait) = wish.lock().map_or((None, true), |w| *w);
+                let now = pulse.step(bars, colour);
+                if !wait {
+                    // Now and then also for a device that was plugged in meanwhile.
+                    let find = looked.is_none_or(|t| t.elapsed() > Duration::from_secs(10));
+                    if let Some(t) = lights.as_ref().filter(|_| (now != last || find) && !extras::PULSING.swap(true, Ordering::Relaxed)) {
+                        last = now;
+                        if find {
+                            looked = Some(Instant::now());
+                        }
+                        let _ = t.send(extras::Job::Pulse(find, now));
+                    }
+                    let c = pulse::coarse(now);
+                    if c != sent && headset.elapsed() >= HEADSET_EVERY {
+                        (sent, headset) = (c, Instant::now());
+                        let stop = stop.clone();
+                        post(move |s| {
+                            if !stop.load(Ordering::Relaxed) && s.s.desk.music_light {
+                                s.board.beat = Some(c);
+                                if s.caps.light && s.status.online {
+                                    s.send();
+                                }
+                            }
+                        });
+                    }
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            ended.store(true, Ordering::Relaxed);
+        });
+    }
+
+    /// Before the app ends: a headset would otherwise keep the colour of the last beat.
+    pub(super) fn rest_lights(&mut self) {
+        let music = self.board.music.take().is_some();
+        self.board.beat = None;
+        if music || self.muted_red() {
+            self.desk.muted = None;
+            self.repaint();
+            // The Yeti Orb takes half a second.
+            thread::sleep(Duration::from_millis(700));
+        }
+    }
+
+    /// Tell the light which colour it has, and to wait while a muted microphone shows red.
+    pub(super) fn wish_music(&self) {
+        if let Some(m) = &self.board.music
+            && let Ok(mut w) = m.wish.lock()
+        {
+            *w = (self.s.desk.color.filter(|c| *c != RAINBOW), self.muted_red());
+        }
+    }
+
+    pub(super) fn music_plays(&self) -> bool {
+        self.board.music.is_some()
+    }
+
+    // ---------- The window ----------
+
+    pub(super) fn sync_board(&self) {
+        let (ui, b, v) = (Panel::get(&self.ui), &self.s.board, &self.s.voice);
+        put(&self.board.clips, b.clips.iter().map(|c| choice(c.name.as_str(), false)));
+        let parts = v.custom.as_ref().map(|c| c.parts).unwrap_or_default();
+        put(
+            &self.board.parts,
+            PARTS.iter().zip(parts).map(|(n, a)| MixerRow { name: (*n).into(), level: a as f32, muted: false, playing: a > 0, group: "".into() }),
+        );
+        ui.set_mic(b.mic);
+        ui.set_ear(b.ear);
+        ui.set_volume(b.volume as f32);
+        let (note, action) = self.board_note();
+        ui.set_note(note.into());
+        ui.set_action(action.into());
+        ui.set_voice(v.custom.as_ref().map(|c| c.name.as_str()).unwrap_or_default().into());
+        ui.set_saved(v.custom.as_ref().is_some_and(|c| self.s.voices.iter().any(|s| s.name == c.name)));
+        ui.set_changed(v.custom.is_some());
+    }
+
+    pub(super) fn connect_board(&self) {
+        let ui = Panel::get(&self.ui);
+        ui.set_clips(ModelRc::from(self.board.clips.clone()));
+        ui.set_parts(ModelRc::from(self.board.parts.clone()));
+        macro_rules! on {
+            ($name:ident($($arg:ident),*) => |$s:ident| $body:expr) => {
+                ui.$name(move |$($arg),*| {
+                    with(|$s| { $body; });
+                });
+            };
+        }
+        on!(on_play(i) => |s| s.play_clip(i as usize));
+        on!(on_stop() => |s| s.stop_sounds());
+        on!(on_remove(i) => |s| s.remove_clip(i as usize));
+        on!(on_first(i) => |s| if (i as usize) < s.s.board.clips.len() {
+            s.s.board.clips[..=i as usize].rotate_right(1);
+            s.dirty();
+            s.sync()
+        });
+        on!(on_add() => |_s| State::pick_sound());
+        on!(on_set_mic(v) => |s| {
+            s.s.board.mic = v;
+            s.apo_due = Some(Instant::now());
+            s.dirty();
+            s.sync()
+        });
+        on!(on_set_ear(v) => |s| { s.s.board.ear = v; s.dirty(); s.sync() });
+        on!(on_set_volume(v) => |s| { s.s.board.volume = v.round() as u8; s.dirty(); s.sync() });
+        on!(on_fix() => |s| s.update_addon());
+        on!(on_set_part(i, v) => |s| s.edit_custom(|c| if let Some(p) = c.parts.get_mut(i as usize) { *p = v.round() as u8 }));
+        on!(on_set_pitch(v) => |s| s.edit_custom(|c| c.pitch = v.round() as i8));
+        on!(on_save_voice(name) => |s| s.save_custom(&name));
+        on!(on_delete_voice() => |s| s.delete_custom());
+    }
+
+    fn pick_sound() {
+        let d = rfd::FileDialog::new().set_title("Add a sound").add_filter("Sounds", &board::KINDS);
+        thread::spawn(move || {
+            if let Some(p) = d.pick_file() {
+                post(move |s| s.add_clip(p));
+            }
+        });
+    }
+}

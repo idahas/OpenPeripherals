@@ -19,6 +19,10 @@ fn main() {
     let request = match args.first().map(String::as_str) {
         Some("--scene") => args.get(1).map(|name| format!("scene {name}")),
         Some("--profile") => args.get(1).map(|name| format!("profile {name}")),
+        Some("--sound") => args.get(1).map(|name| format!("sound {name}")),
+        // Anything the app knows, such as --do "volume +5".
+        Some("--do") => args.get(1).cloned(),
+        Some("--stop-sounds") => Some("stop-sounds".into()),
         Some("--next-scene") => Some("next-scene".into()),
         Some("--mute") => Some("mute".into()),
         Some("--equalizer") => Some("equalizer".into()),

@@ -12,14 +12,17 @@ The device picker sorts by category and model, with the headset first. Speakers 
 
 | Device | Available controls |
 | --- | --- |
+| Mice, any brand | **Pointer** adjusts Windows pointer speed and wheel scrolling. |
+| Keyboards, any brand | **Typing** adjusts Windows repeat speed and delay. |
+| Headphones and HDMI or DisplayPort audio | **Equalizer** and **Volume** offer endpoint EQ, mute, metering and default playback selection. EQ requires Equalizer APO on that output. |
 | Logitech G733 | Headset controls and G-key shortcuts. G1 toggles the Windows default microphone while the app runs, including when a standalone mic is selected. |
 | Logitech G502 LIGHTSPEED | Battery estimate, DPI, polling rate and additional shortcuts on secondary buttons. Original mouse actions still run. |
 | Creative Pebble V3 | Animated ten-band EQ, six listening presets including Gaming and Footsteps, and a separate measured EQ through Equalizer APO. |
 | Logitech Yeti Orb | Eight voice choices, pitch, noise reduction and **Find My Voice**. Compare your original recording with a processed preview. Closing the panel discards the recording. |
-| Keyboards | Six Windows-wide shortcuts, available from the detected keyboard or Settings. |
+| Keyboard shortcuts | Six Windows-wide shortcuts, available from the detected keyboard or Settings. |
 | QwertyKey QK61HE-AL | WASD actuation and Rapid Trigger, A+D SOCD rules, RGB color, brightness and four effects. |
 
-**Lighting** on the G502 and Yeti Orb uses Windows Dynamic Lighting. If Windows reports unavailable, enable Dynamic Lighting and check the priority of other RGB software. **Release** gives control back to Windows.
+**Lighting** works directly on the headset, the G502, the Yeti Orb and the QK61, without G HUB or Windows Dynamic Lighting. Pick any colour from the spectrum, a rainbow, or an effect. Every menu of a device opens in the same screen. Devices that are switched off are not listed and appear by themselves when they are back.
 
 Keyboard controls are experimental. Hardware reads have been checked on a QK61HE-AL. Writes still need hands-on verification. [See the keyboard guide](native/README.md#keyboard-hardware) before changing settings.
 
@@ -34,13 +37,37 @@ G502 LIGHTSPEED readouts have been checked on hardware. G502 X support, mouse se
 - **Scenes** keep the sound, playback and microphone devices with their volume, lights and, if you choose it, mouse DPI. Switch from the window, the tray, a shortcut button or a script.
 - **Autopilot** chooses a scene while an app runs, at a time of day, when the headset turns on or off, or when its battery is low. Afterwards it puts back only what the scene changed and you left alone. It looks at the names of running programs, never inside them.
 - **App volume** is the Windows volume of each app on the current output.
-- **Lights & alerts** sets one colour for every light, red lights while muted, pop-ups over games, low battery alerts, and sound that follows the headset. Windows decides whether an app in the background may use Dynamic Lighting for a G502 or Yeti Orb.
+- **Lights & alerts** sets one colour for every light, lights that follow the music, red lights while muted, pop-ups over games, low battery alerts, and sound that follows the headset.
 - **Aim** converts mouse sensitivity between games.
-- **Backup** saves and restores everything. A copy is also kept each day, for seven days.
+- **Backup** saves and restores every setting. Soundboard files stay in the settings folder and are not part of it. A copy is also kept each day, for seven days.
 
 On **Equalizer**, **Compare** takes the curve out at a matched level (system-wide equalizer only for the level), the bars show what is playing, and **More** copies or pastes an equalizer as a short code.
 
-For a Stream Deck or a script, start the program with `--scene "Late night"`, `--next-scene`, `--profile Gaming`, `--mute` or `--equalizer`. The copy that is already open does the work.
+## Voices and soundboard
+
+Both are on the **Voice** page.
+
+- **Make a voice** mixes pitch with ten parts, such as robot, echo, warmth, a noise gate and even loudness, and saves the result beside the ready-made voices.
+- **Soundboard** plays WAV, MP3, M4A, AAC, WMA and FLAC files, up to a minute each, to you, into your microphone, or both. Everyone hears them in any app that uses that microphone. The first three sounds can have a shortcut button.
+
+Coming from an earlier version, both ask once to update the voice add-on in Equalizer APO, which needs the Windows permission prompt.
+
+## Control
+
+Under **Control**, in the bar at the top:
+
+- **Quick panel** opens over anything with Ctrl + Alt + Space. Type what you want ("mute", "bass", "discord") and press Enter, or turn volumes with the left and right arrow.
+- **Shortcuts** gives a key, a mouse button or a headset button up to three jobs: tap, double tap and hold. Each can do several things in a row: anything the app can do, press keys, type a text, open an app or wait. A shortcut can work everywhere or only in one game. Those used twice or taken by another app are marked. Several keys from one press stay off in games unless you allow them, because some games ban players for it. Texts are saved readable in the settings file, so do not use them for passwords.
+- **Sound devices** keeps your order. If you turn it on, the best one that is connected is chosen whenever a device comes or goes.
+- **Games** lists the games you have played, and can offer a new one its own sound, mouse DPI and shortcuts. Each becomes a scene that Autopilot chooses.
+- **Phone** shows a code for your phone's camera. The page it opens has big buttons for scenes, sounds, mute and volume. It is off until you turn it on, works only in your own network and cannot type, open apps or change settings. The connection is not encrypted, so use it only in a network you trust. **New address** locks out every phone that had the old one.
+- **Fix my sound** looks for what is muted, silent or wrongly chosen and repairs it.
+
+Under **Desk → App volume** there are volumes for games, chat and music, and every app gets its volume back when it starts again.
+
+## Scripts
+
+For a Stream Deck or a script, start the program with `--scene "Late night"`, `--next-scene`, `--profile Gaming`, `--sound "Airhorn"`, `--stop-sounds`, `--mute` or `--equalizer`. `--do` takes anything a shortcut can do, such as `--do "volume +5"`, `--do "music 40"`, `--do next-output` or `--do panel`. The copy that is already open does the work.
 
 ## Run the native app
 

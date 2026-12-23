@@ -72,6 +72,29 @@ pub fn valid_trigger(c: Chord) -> bool {
         && !(c.key == VK_F13 && c.modifiers == 0)
 }
 
+/// "Ctrl + Shift + K", as `label` writes it.
+pub fn parse(text: &str) -> Option<Chord> {
+    let mut parts: Vec<&str> = text.split(" + ").map(str::trim).collect();
+    let name = parts.pop()?;
+    let key = choices().into_iter().find(|(_, n)| n.eq_ignore_ascii_case(name))?.0;
+    let mut modifiers = 0;
+    for p in parts {
+        modifiers |= MODS.iter().find(|m| m.2.eq_ignore_ascii_case(p))?.0;
+    }
+    Some(Chord { key, modifiers })
+}
+
+pub fn down(key: u16) -> bool {
+    unsafe { GetAsyncKeyState(key as i32) < 0 }
+}
+
+/// What is held down right now, once it is more than Ctrl and the like.
+pub fn now() -> Option<Chord> {
+    let key = choices().into_iter().map(|c| c.0).find(|k| down(*k))?;
+    let modifiers = MODS.iter().filter(|m| down(m.1) || (m.1 == VK_LWIN && down(VK_RWIN))).map(|m| m.0).sum();
+    Some(Chord { key, modifiers })
+}
+
 #[derive(Default)]
 pub struct Hotkeys {
     pub window: HWND,
@@ -90,7 +113,7 @@ impl Hotkeys {
     }
 
     pub fn replace(&mut self, slot: u8, next: Option<Chord>) -> Result<(), &'static str> {
-        if !(1..=6).contains(&slot) {
+        if !(1..=250).contains(&slot) {
             return Err("Invalid shortcut slot.");
         }
         if next.is_some_and(|c| !valid_trigger(c)) {
@@ -168,6 +191,20 @@ fn extended(key: u16) -> bool {
     )
 }
 
+/// Type a text, in whatever language the keyboard is.
+pub fn text(t: &str) -> Result<(), String> {
+    for unit in t.encode_utf16() {
+        let events = [0, KEYEVENTF_KEYUP].map(|up| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: unit, dwFlags: KEYEVENTF_UNICODE | up, ..Default::default() } },
+        });
+        if unsafe { SendInput(2, events.as_ptr(), size_of::<INPUT>() as i32) } != 2 {
+            return Err("Windows blocked this shortcut.".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn send(c: Chord) -> Result<(), String> {
     let events: Vec<_> = sequence(c)
         .into_iter()
@@ -231,6 +268,17 @@ mod tests {
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(window);
         }
+    }
+
+    #[test]
+    fn names_are_read_back() {
+        for (key, _) in choices() {
+            for modifiers in [0, MOD_CONTROL, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN] {
+                let c = Chord { key, modifiers };
+                assert_eq!(parse(&label(c).unwrap()), Some(c));
+            }
+        }
+        assert_eq!((parse("Ctrl + Nothing"), parse(""), parse("Hyper + K")), (None, None, None));
     }
 
     #[test]

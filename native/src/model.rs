@@ -128,6 +128,9 @@ pub enum Effect {
     Off,
 }
 
+/// The colour of the desk that stands for all of them. A light that is black is just off.
+pub const RAINBOW: [u8; 3] = [0; 3];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Light {
@@ -225,9 +228,55 @@ impl VoicePreset {
     }
 }
 
+/// What a voice of one's own is mixed from, each 0 to 100. The names are also the add-on's.
+pub const PARTS: [&str; 10] = ["Robot", "Radio", "Grit", "Wobble", "Echo", "Cave", "Warmth", "Clarity", "Gate", "Even"];
+pub type Parts = [u8; PARTS.len()];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CustomVoice {
+    pub name: String,
+    pub pitch: i8,
+    pub parts: Parts,
+}
+
+impl CustomVoice {
+    fn sanitize(&mut self) {
+        self.pitch = self.pitch.clamp(-12, 12);
+        self.parts = self.parts.map(|p| p.min(100));
+    }
+}
+
+/// A sound of the soundboard. The file is the app's own copy.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Clip {
+    pub name: String,
+    pub file: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board {
+    pub clips: Vec<Clip>,
+    /// Others hear it through the microphone.
+    pub mic: bool,
+    /// The user hears it.
+    pub ear: bool,
+    pub volume: u8,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Board { clips: vec![], mic: false, ear: true, volume: 70 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceSettings {
+    /// Takes the place of the preset's effect.
+    pub custom: Option<CustomVoice>,
     pub preset: VoicePreset,
     pub pitch: i8,
     /// Microphone level in percent, 0 to 200.
@@ -242,6 +291,7 @@ pub struct VoiceSettings {
 impl Default for VoiceSettings {
     fn default() -> Self {
         VoiceSettings {
+            custom: None,
             preset: VoicePreset::Normal,
             pitch: 0,
             level: 100,
@@ -260,6 +310,7 @@ pub struct Profile {
     pub light: Option<Light>,
     pub sidetone: Option<u8>,
     pub voice: VoicePreset,
+    pub custom: Option<CustomVoice>,
     pub pitch: i8,
 }
 
@@ -336,6 +387,8 @@ pub struct Desk {
     pub active: Option<u32>,
     pub before: Option<Box<DeskScene>>,
     pub color: Option<[u8; 3]>,
+    /// The mouse and the microphone, if they got a light of their own after that.
+    pub own_lights: [bool; 2],
     pub popups: bool,
     pub battery_alerts: bool,
     /// Sound goes to the headset when it is switched on, and back when it is off.
@@ -343,6 +396,7 @@ pub struct Desk {
     /// Where it goes back to.
     pub speakers: Option<String>,
     pub mute_light: bool,
+    pub music_light: bool,
     pub spectrum: bool,
     pub keyboard_light: bool,
 }
@@ -357,11 +411,13 @@ impl Default for Desk {
             active: None,
             before: None,
             color: None,
+            own_lights: [false; 2],
             popups: true,
             battery_alerts: true,
             follow: false,
             speakers: None,
             mute_light: false,
+            music_light: false,
             spectrum: true,
             keyboard_light: false,
         }
@@ -393,6 +449,7 @@ impl Desk {
             if let Some(p) = &mut s.sound {
                 p.eq.sanitize();
                 p.pitch = p.pitch.clamp(-12, 12);
+                p.custom.iter_mut().for_each(CustomVoice::sanitize);
                 p.sidetone = p.sidetone.map(|v| v.min(100));
             }
             for d in s.output.iter_mut().chain(&mut s.input) {
@@ -433,6 +490,102 @@ pub struct Chord {
     pub modifiers: u32,
 }
 
+/// One button and what it does. The steps are the texts of `command.rs`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Shortcut {
+    pub id: u32,
+    pub chord: Option<Chord>,
+    /// Or a button of the mouse or headset with this id.
+    pub button: Option<(String, u8)>,
+    /// Only while this program is in front. Empty for everywhere.
+    pub app: String,
+    pub tap: Vec<String>,
+    pub double: Vec<String>,
+    pub hold: Vec<String>,
+}
+
+/// A sound device in the user's order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Ranked {
+    pub id: String,
+    pub name: String,
+    /// Never chosen by itself.
+    pub skip: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppLevel {
+    /// Its own volume, before that of its group.
+    pub level: Option<u8>,
+    pub muted: bool,
+    /// Game, chat, music or other. Guessed while there is none.
+    pub group: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Control {
+    pub shortcuts: Vec<Shortcut>,
+    pub panel_key: Option<Chord>,
+    /// Several keys from one press, also in games.
+    pub macros_in_games: bool,
+    /// The best connected device is chosen whenever one comes or goes.
+    pub rank: bool,
+    pub outputs: Vec<Ranked>,
+    pub inputs: Vec<Ranked>,
+    pub remember: bool,
+    /// By file name.
+    pub levels: BTreeMap<String, AppLevel>,
+    pub groups: [u8; 3],
+    pub offer_games: bool,
+    /// Seen once, in small letters.
+    pub known_games: Vec<String>,
+    pub remote: bool,
+    pub remote_key: String,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Control {
+            shortcuts: vec![],
+            // Ctrl + Alt + Space.
+            panel_key: Some(Chord { key: 0x20, modifiers: 3 }),
+            macros_in_games: false,
+            rank: false,
+            outputs: vec![],
+            inputs: vec![],
+            remember: true,
+            levels: BTreeMap::new(),
+            groups: [100; 3],
+            offer_games: true,
+            known_games: vec![],
+            remote: false,
+            remote_key: String::new(),
+        }
+    }
+}
+
+impl Control {
+    fn sanitize(&mut self) {
+        self.groups = self.groups.map(|g| g.min(100));
+        for l in self.levels.values_mut() {
+            l.level = l.level.map(|v| v.min(100));
+            l.group = l.group.filter(|g| *g < 4);
+        }
+        self.shortcuts.truncate(100);
+        for (i, s) in self.shortcuts.iter_mut().enumerate() {
+            s.id = i as u32 + 1;
+            for steps in [&mut s.tap, &mut s.double, &mut s.hold] {
+                steps.retain(|x| !x.trim().is_empty());
+                steps.truncate(12);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -443,12 +596,18 @@ pub struct Settings {
     pub endpoint_fx: BTreeMap<String, EndpointFx>,
     pub prefs: Prefs,
     pub desk: Desk,
+    pub control: Control,
     pub voice: VoiceSettings,
+    /// The user's own voices.
+    pub voices: Vec<CustomVoice>,
+    pub board: Board,
     pub profiles: Vec<Profile>,
     pub profile: Option<String>,
     pub presets: Vec<UserPreset>,
     /// Keyed by headset model. "none" holds what is set while no headset is connected.
     pub devices: BTreeMap<String, DeviceSettings>,
+    /// The lights of a mouse and a microphone. No entry leaves them alone.
+    pub lamps: BTreeMap<String, Light>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -490,6 +649,7 @@ impl Default for Settings {
             light: Some(Light { color, effect, ..Light::default() }),
             sidetone: Some(sidetone),
             voice: VoicePreset::Normal,
+            custom: None,
             pitch: 0,
         };
         Settings {
@@ -499,7 +659,10 @@ impl Default for Settings {
             endpoint_fx: BTreeMap::new(),
             prefs: Prefs::default(),
             desk: Desk::default(),
+            control: Control::default(),
             voice: VoiceSettings::default(),
+            voices: vec![],
+            board: Board::default(),
             profiles: vec![
                 p("Gaming", 2, [0xff, 0xb0, 0x2e], Effect::Breathing, 35),
                 p("Music", 4, [0xa8, 0x8b, 0xff], Effect::Solid, 0),
@@ -508,6 +671,7 @@ impl Default for Settings {
             profile: None,
             presets: vec![],
             devices: BTreeMap::new(),
+            lamps: BTreeMap::new(),
         }
     }
 }
@@ -516,11 +680,18 @@ impl Settings {
     pub fn sanitize(&mut self) {
         self.endpoint_fx.values_mut().for_each(EndpointFx::sanitize);
         self.desk.sanitize();
+        self.control.sanitize();
         for p in &mut self.profiles {
             p.eq.sanitize();
             p.pitch = p.pitch.clamp(-12, 12);
+            p.custom.iter_mut().for_each(CustomVoice::sanitize);
             p.sidetone = p.sidetone.map(|s| s.min(100));
         }
+        self.voices.iter_mut().chain(&mut self.voice.custom).for_each(CustomVoice::sanitize);
+        self.voices.retain(|v| !v.name.trim().is_empty());
+        self.board.volume = self.board.volume.min(100);
+        // Only names in the app's own folder.
+        self.board.clips.retain(|c| !c.file.is_empty() && !c.file.contains(['/', '\\', ':']) && !c.file.starts_with('.'));
         self.presets.iter_mut().for_each(|p| p.eq.sanitize());
         for d in self.devices.values_mut() {
             if let Some(eq) = &mut d.eq {
@@ -548,6 +719,7 @@ impl Settings {
         d.sidetone = p.sidetone.or(d.sidetone);
         d.profile = Some(name.into());
         self.voice.preset = p.voice;
+        self.voice.custom = p.custom;
         self.voice.pitch = p.pitch;
         self.profile = Some(name.into());
         true
@@ -593,7 +765,7 @@ impl Settings {
         if now.sidetone != before.sidetone {
             p.sidetone = now.sidetone.or(p.sidetone);
         }
-        (p.voice, p.pitch) = (self.voice.preset, self.voice.pitch);
+        (p.voice, p.pitch, p.custom) = (self.voice.preset, self.voice.pitch, self.voice.custom.clone());
     }
 
     /// The current state as a profile.
@@ -605,6 +777,7 @@ impl Settings {
             light: d.light,
             sidetone: d.sidetone,
             voice: self.voice.preset,
+            custom: self.voice.custom.clone(),
             pitch: self.voice.pitch,
         }
     }
@@ -712,6 +885,22 @@ mod tests {
         // Settings from before there was a desk.
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(old.desk.popups && !old.desk.follow);
+    }
+
+    #[test]
+    fn a_profile_brings_its_own_voice() {
+        let mut s = Settings::default();
+        let mine = CustomVoice { name: "Ghost".into(), pitch: -3, parts: [0, 0, 0, 40, 0, 200, 0, 0, 0, 0] };
+        s.voice.custom = Some(mine.clone());
+        let p = s.snapshot("Spooky", "a");
+        s.put_profile(p);
+        s.apply_profile("Gaming", "a", Output::System);
+        assert_eq!(s.voice.custom, None);
+        s.apply_profile("Spooky", "a", Output::System);
+        assert_eq!(s.voice.custom, Some(mine));
+        s.board.clips = ["ok.wav", "..\\x.wav", "C:x"].map(|f| Clip { name: "n".into(), file: f.into() }).into();
+        s.sanitize();
+        assert_eq!((s.voice.custom.unwrap().parts[5], s.board.clips.len()), (100, 1));
     }
 
     #[test]
