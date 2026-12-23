@@ -1,5 +1,8 @@
 # Credits
 
+OpenPeripherals itself is under the [GNU General Public License, version 3](../LICENSE). The work
+listed here keeps its own licence.
+
 ## Headset protocols
 
 The commands for these headsets follow the work of these projects, all under the MIT licence below:
@@ -29,7 +32,7 @@ VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## Libraries
 
-- [Slint](https://slint.dev), used under the Slint Royalty-free Licence 2.0. Made with Slint.
+- [Slint](https://slint.dev), used under the GNU General Public License, version 3. Made with Slint.
 - [nnnoiseless](https://github.com/jneem/nnnoiseless) and RNNoise, BSD licence, in full below
 - [cpal](https://github.com/RustAudio/cpal), Apache licence 2.0
 - hidapi, rfd, winreg, MIT; tray-icon, ureq, serde, windows, MIT or Apache 2.0

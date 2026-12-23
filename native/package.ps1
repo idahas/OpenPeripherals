@@ -13,7 +13,7 @@ try {
     cargo build --release --locked --bin OpenPeripherals
     if ($LASTEXITCODE -ne 0) { throw 'OpenPeripherals build failed.' }
     $zip = 'target/release/OpenPeripherals-Windows-x64.zip'
-    Compress-Archive -Path 'target/release/OpenPeripherals.exe', $source, "$vendor/License.txt", 'THIRD_PARTY.md' -DestinationPath $zip -Force
+    Compress-Archive -Path 'target/release/OpenPeripherals.exe', $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -DestinationPath $zip -Force
     Get-Item $zip
 } finally {
     Pop-Location

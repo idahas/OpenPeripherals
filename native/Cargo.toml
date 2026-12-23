@@ -3,7 +3,7 @@ name = "openperipherals"
 version = "1.2.0"
 edition = "2024"
 description = "Windows controls for headsets, speakers, microphones, mice and keyboards"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [lib]
 name = "openperipherals"
