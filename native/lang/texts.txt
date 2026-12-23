@@ -1,0 +1,397 @@
+# English|German|Spanish|French|Portuguese|Romanian. A text that is missing here stays English.
+Actuation|Auslösung|Actuación|Activation|Atuação|Acționare
+Add|Hinzufügen|Añadir|Ajouter|Adicionar|Adaugă
+Add a sound|Sound hinzufügen|Añadir un sonido|Ajouter un son|Adicionar um som|Adaugă un sunet
+Aim|Zielen|Puntería|Visée|Mira|Țintire
+Alerts|Hinweise|Avisos|Alertes|Alertas|Alerte
+All|Alle|Todo|Tout|Tudo|Toate
+Any colour|Beliebige Farbe|Cualquier color|N’importe quelle couleur|Qualquer cor|Orice culoare
+App volume|App-Lautstärke|Volumen de apps|Volume des applis|Volume dos apps|Volum aplicații
+Apply|Anwenden|Aplicar|Appliquer|Aplicar|Aplică
+As Windows|Wie Windows|Como Windows|Comme Windows|Como o Windows|Ca Windows
+Auto|Auto|Auto|Auto|Auto|Auto
+Autopilot|Autopilot|Piloto automático|Pilote auto|Piloto automático|Pilot automat
+Back|Zurück|Atrás|Retour|Voltar|Înapoi
+Back to Settings|Zurück zu den Einstellungen|Volver a Ajustes|Retour aux réglages|Voltar às configurações|Înapoi la setări
+Back to normal|Zurück auf normal|Volver a lo normal|Revenir à la normale|Voltar ao normal|Înapoi la normal
+Back up everything|Alles sichern|Guardar copia de todo|Tout sauvegarder|Fazer backup de tudo|Salvează totul
+Backup|Sicherung|Copia|Sauvegarde|Backup|Copie
+Balanced|Ausgewogen|Equilibrado|Équilibré|Equilibrado|Echilibrat
+Bars|Balken|Barras|Barres|Barras|Bare
+Bass|Bass|Graves|Basses|Graves|Bas
+Battery icons|Akku-Symbole|Iconos de batería|Icônes de batterie|Ícones de bateria|Pictograme baterie
+Behaviour|Verhalten|Comportamiento|Comportement|Comportamento|Comportament
+Below|Darunter|Debajo|Dessous|Abaixo|Dedesubt
+Bluetooth devices ↗|Bluetooth-Geräte ↗|Dispositivos Bluetooth ↗|Appareils Bluetooth ↗|Dispositivos Bluetooth ↗|Dispozitive Bluetooth ↗
+Breathe|Atmen|Respirar|Respiration|Respirar|Respirație
+Brightness|Helligkeit|Brillo|Luminosité|Brilho|Luminozitate
+Buttons|Tasten|Botones|Boutons|Botões|Butoane
+By depth|Nach Tiefe|Por profundidad|Par profondeur|Por profundidade|După adâncime
+Calibrate|Kalibrieren|Calibrar|Calibrer|Calibrar|Calibrează
+Camera|Kamera|Cámara|Caméra|Câmera|Cameră
+Cancel|Abbrechen|Cancelar|Annuler|Cancelar|Anulează
+Change keys and Fn|Tasten und Fn ändern|Cambiar teclas y Fn|Changer les touches et Fn|Mudar teclas e Fn|Schimbă tastele și Fn
+Choose a device|Gerät wählen|Elige un dispositivo|Choisir un appareil|Escolha um dispositivo|Alege un dispozitiv
+Choose keys|Tasten wählen|Elegir teclas|Choisir les touches|Escolher teclas|Alege tastele
+Clear the keys|Tasten leeren|Borrar las teclas|Effacer les touches|Limpar as teclas|Golește tastele
+Click the key you want to change.|Klicke auf die Taste, die du ändern willst.|Haz clic en la tecla que quieres cambiar.|Clique sur la touche à changer.|Clique na tecla que quer mudar.|Apasă pe tasta pe care vrei să o schimbi.
+Close|Schließen|Cerrar|Fermer|Fechar|Închide
+Colours|Farben|Colores|Couleurs|Cores|Culori
+Connecting…|Verbinde…|Conectando…|Connexion…|Conectando…|Se conectează…
+Control|Steuerung|Control|Contrôle|Controle|Control
+Copy|Kopieren|Copiar|Copier|Copiar|Copiază
+Copy as code|Als Code kopieren|Copiar como código|Copier en code|Copiar como código|Copiază ca un cod
+Copy code|Code kopieren|Copiar código|Copier le code|Copiar código|Copiază codul
+DPI shift, while held|DPI-Umschaltung, solange gehalten|Cambio de DPI, al mantener|DPI réduit, tant que maintenu|DPI temporário, ao segurar|DPI temporar, cât ții apăsat
+Dark|Dunkel|Oscuro|Sombre|Escuro|Întunecat
+Delay before repeat|Verzögerung vor Wiederholung|Retardo antes de repetir|Délai avant répétition|Atraso antes de repetir|Pauză înainte de repetare
+Delete|Löschen|Eliminar|Supprimer|Excluir|Șterge
+Desk is on|Desk ist an|Desk está activado|Desk est activé|Desk está ligado|Desk este pornit
+Device order|Reihenfolge|Orden|Ordre|Ordem|Ordine
+Display|Anzeige|Pantalla|Affichage|Tela|Afișaj
+Done|Fertig|Listo|Terminé|Pronto|Gata
+Double tap|Doppeltipp|Doble toque|Double appui|Toque duplo|Apăsare dublă
+Each its own|Jedes für sich|Cada uno el suyo|Chacun la sienne|Cada um o seu|Fiecare cu a lui
+Echo|Echo|Eco|Écho|Eco|Ecou
+Edit|Bearbeiten|Editar|Modifier|Editar|Editează
+Edit frequency, width and type of each band|Frequenz, Breite und Art jedes Bands ändern|Editar frecuencia, ancho y tipo de cada banda|Modifier fréquence, largeur et type de chaque bande|Editar frequência, largura e tipo de cada banda|Editează frecvența, lățimea și tipul fiecărei benzi
+Equalizer|Equalizer|Ecualizador|Égaliseur|Equalizador|Egalizator
+Equalizer options|Equalizer-Optionen|Opciones del ecualizador|Options de l’égaliseur|Opções do equalizador|Opțiuni egalizator
+Erase|Radieren|Borrar|Effacer|Apagar|Șterge
+Even out|Ausgleichen|Nivelar|Équilibrer|Nivelar|Echilibrează
+Everyday|Alltag|A diario|Quotidien|Dia a dia|Zilnic
+Export|Exportieren|Exportar|Exporter|Exportar|Exportă
+Export file|Datei exportieren|Exportar archivo|Exporter un fichier|Exportar arquivo|Exportă fișier
+Fade|Verlauf|Degradado|Dégradé|Gradiente|Tranziție
+Finish|Fertigstellen|Finalizar|Terminer|Concluir|Finalizează
+First|Zuerst|Primero|En premier|Primeiro|Primul
+Fix everything|Alles beheben|Arreglar todo|Tout réparer|Corrigir tudo|Repară totul
+Fix my sound|Ton reparieren|Arreglar sonido|Réparer le son|Consertar som|Repară sunetul
+From another app|Aus anderer App|De otra app|D’une autre appli|De outro app|Din altă aplicație
+From the theme|Vom Design|Del tema|Du thème|Do tema|Din temă
+G keys|G-Tasten|Teclas G|Touches G|Teclas G|Taste G
+Game Mode  ·  These keys rest while a game is in front|Spielmodus  ·  Diese Tasten ruhen, solange ein Spiel vorn ist|Modo juego  ·  Estas teclas descansan con un juego delante|Mode jeu  ·  Ces touches se reposent pendant un jeu|Modo jogo  ·  Estas teclas descansam durante o jogo|Mod joc  ·  Aceste taste sunt oprite cât joci
+Games|Spiele|Juegos|Jeux|Jogos|Jocuri
+Get updates ↗|Updates holen ↗|Actualizaciones ↗|Mises à jour ↗|Atualizações ↗|Actualizări ↗
+Go back afterwards|Danach zurück|Volver después|Revenir ensuite|Voltar depois|Revino după aceea
+Headset|Headset|Auriculares|Casque|Headset|Căști
+Headset is off|Headset ist aus|Los auriculares están apagados|Le casque est éteint|O headset está desligado|Căștile sunt oprite
+Hear yourself|Dich selbst hören|Oírte|S’entendre|Ouvir-se|Auzi-te pe tine
+Hide screens|Bildschirme ausblenden|Ocultar pantallas|Masquer les écrans|Ocultar telas|Ascunde ecranele
+High|Hoch|Alto|Haut|Alto|Înalt
+Hold|Halten|Mantener|Maintien|Segurar|Ține apăsat
+Hold after|Halten nach|Mantener tras|Maintien après|Segurar após|Ținut după
+Import|Importieren|Importar|Importer|Importar|Importă
+Import file|Datei importieren|Importar archivo|Importer un fichier|Importar arquivo|Importă fișier
+In headset|Im Headset|En los auriculares|Dans le casque|No headset|În căști
+Keyboard|Tastatur|Teclado|Clavier|Teclado|Tastatură
+Language|Sprache|Idioma|Langue|Idioma|Limbă
+Notes and messages stay in English.|Hinweise und Meldungen bleiben englisch.|Las notas y los mensajes siguen en inglés.|Les notes et messages restent en anglais.|As notas e mensagens continuam em inglês.|Notele și mesajele rămân în engleză.
+Last wins|Letzte gewinnt|Gana la última|La dernière gagne|A última vence|Ultima câștigă
+Left|Links|Izquierda|Gauche|Esquerda|Stânga
+Letters|Buchstaben|Letras|Lettres|Letras|Litere
+Level|Pegel|Nivel|Niveau|Nível|Nivel
+Lift-off height|Abhebehöhe|Altura de despegue|Hauteur de décollage|Altura de elevação|Înălțime de ridicare
+Light|Hell|Claro|Clair|Claro|Luminos
+Lighting|Beleuchtung|Iluminación|Éclairage|Iluminação|Iluminare
+Lights|Lichter|Luces|Lumières|Luzes|Lumini
+Lights follow|Lichter folgen|Luces siguen|Suivent|Luzes seguem|Urmează
+Listen with|Hören mit|Escuchar con|Écouter avec|Ouvir com|Ascultă cu
+Low|Tief|Bajo|Bas|Baixo|Jos
+Macros|Makros|Macros|Macros|Macros|Macro
+Make a voice|Stimme bauen|Crear una voz|Créer une voix|Criar uma voz|Creează o voce
+Match my old mouse|An meine alte Maus anpassen|Igualar mi ratón anterior|Comme mon ancienne souris|Igualar ao mouse antigo|Ca mouse-ul meu vechi
+Medium|Mittel|Medio|Moyen|Médio|Mediu
+Microphone|Mikrofon|Micrófono|Microphone|Microfone|Microfon
+Microphone sound|Mikrofonklang|Sonido del micrófono|Son du micro|Som do microfone|Sunetul microfonului
+Middle|Mitte|Medios|Médiums|Médios|Mijloc
+More|Mehr|Más|Plus|Mais|Mai mult
+Mouse|Maus|Ratón|Souris|Mouse|Mouse
+Music|Musik|Música|Musique|Música|Muzică
+Mute|Stumm|Silenciar|Muet|Mudo|Fără sunet
+Muted|Stummgeschaltet|Silenciado|Muet|Silenciado|Fără sunet
+Name for a new macro|Name für ein neues Makro|Nombre para la macro|Nom de la nouvelle macro|Nome da nova macro|Nume pentru macro
+Name for a new preset|Name für ein neues Preset|Nombre para el preajuste|Nom du nouveau préréglage|Nome da nova predefinição|Nume pentru presetare
+Name for a new profile|Name für ein neues Profil|Nombre para el perfil|Nom du nouveau profil|Nome do novo perfil|Nume pentru profil
+Name for these settings|Name für diese Einstellungen|Nombre para estos ajustes|Nom de ces réglages|Nome para estes ajustes|Nume pentru aceste setări
+Name for this voice|Name für diese Stimme|Nombre para esta voz|Nom de cette voix|Nome desta voz|Nume pentru voce
+Natural|Natürlich|Natural|Naturel|Natural|Natural
+Neutral|Neutral|Neutro|Neutre|Neutro|Neutru
+New shortcut|Neues Kürzel|Nuevo atajo|Nouveau raccourci|Novo atalho|Scurtătură nouă
+Next|Weiter|Siguiente|Suivant|Próximo|Înainte
+Next track|Nächster Titel|Pista siguiente|Piste suivante|Próxima faixa|Piesa următoare
+No headset found|Kein Headset gefunden|No se encontraron auriculares|Aucun casque trouvé|Nenhum headset encontrado|Nu s-au găsit căști
+None|Keine|Ninguna|Aucune|Nenhuma|Niciuna
+Normal|Normal|Normal|Normal|Normal|Normal
+Not now|Nicht jetzt|Ahora no|Pas maintenant|Agora não|Nu acum
+Not on the keyboard yet.|Noch nicht auf der Tastatur.|Aún no está en el teclado.|Pas encore sur le clavier.|Ainda não está no teclado.|Încă nu e pe tastatură.
+Nothing has that name.|Nichts heißt so.|Nada se llama así.|Rien ne porte ce nom.|Nada tem esse nome.|Nimic nu se numește așa.
+Numbers|Zahlen|Números|Chiffres|Números|Cifre
+Off|Aus|Apagado|Désactivé|Desligado|Oprit
+On|An|Activado|Activé|Ligado|Pornit
+On / off|An / aus|Sí / no|Marche / arrêt|Liga / desliga|Pornit / oprit
+On press|Beim Drücken|Al pulsar|À l’appui|Ao pressionar|La apăsare
+One action|Eine Aktion|Una acción|Une action|Uma ação|O acțiune
+One colour|Eine Farbe|Un color|Une couleur|Uma cor|O culoare
+Only while the app is in front|Nur solange die App vorn ist|Solo con la app delante|Seulement si l’appli est devant|Só com o app em primeiro plano|Doar cât aplicația e în față
+Open an app|App öffnen|Abrir una app|Ouvrir une appli|Abrir um app|Deschide o aplicație
+Paint each key|Jede Taste färben|Pintar cada tecla|Peindre chaque touche|Pintar cada tecla|Colorează fiecare tastă
+Pair|Koppeln|Vincular|Associer|Parear|Asociază
+Pair a wireless device|Funkgerät koppeln|Vincular un dispositivo inalámbrico|Associer un appareil sans fil|Parear um dispositivo sem fio|Asociază un dispozitiv wireless
+Pairing and updates|Koppeln und Updates|Vincular y actualizar|Association et mises à jour|Parear e atualizar|Asociere și actualizări
+Paste code|Code einfügen|Pegar código|Coller le code|Colar código|Lipește codul
+Pause all shortcuts|Alle Kürzel pausieren|Pausar todos los atajos|Suspendre les raccourcis|Pausar todos os atalhos|Oprește scurtăturile
+Pick a colour, then click keys.|Wähle eine Farbe, dann klicke auf Tasten.|Elige un color y haz clic en teclas.|Choisis une couleur, puis clique sur des touches.|Escolha uma cor e clique nas teclas.|Alege o culoare, apoi apasă pe taste.
+Pitch|Tonhöhe|Tono|Hauteur|Tom|Ton
+Play / pause|Wiedergabe / Pause|Reproducir / pausa|Lecture / pause|Reproduzir / pausar|Redare / pauză
+Pointer|Zeiger|Puntero|Pointeur|Ponteiro|Cursor
+Pointer speed|Zeigergeschwindigkeit|Velocidad del puntero|Vitesse du pointeur|Velocidade do ponteiro|Viteza cursorului
+Polling rate|Abfragerate|Tasa de sondeo|Taux d’interrogation|Taxa de atualização|Rată de interogare
+Power off|Ausschalten|Apagar|Extinction|Desligar|Oprire
+Press a button…|Drücke eine Taste…|Pulsa un botón…|Appuie sur un bouton…|Pressione um botão…|Apasă un buton…
+Prevent distortion automatically|Verzerrung automatisch verhindern|Evitar distorsión automáticamente|Éviter la distorsion automatiquement|Evitar distorção automaticamente|Previne distorsiunea automat
+Previous track|Vorheriger Titel|Pista anterior|Piste précédente|Faixa anterior|Piesa anterioară
+Profiles|Profile|Perfiles|Profils|Perfis|Profiluri
+Put the old one back|Altes zurückholen|Restaurar el anterior|Remettre l’ancien|Restaurar o antigo|Pune-l la loc pe cel vechi
+Quit Perimate|Perimate beenden|Salir de Perimate|Quitter Perimate|Sair do Perimate|Închide Perimate
+Radio|Funk|Radio|Radio|Rádio|Radio
+Rainbow|Regenbogen|Arcoíris|Arc-en-ciel|Arco-íris|Curcubeu
+Record|Aufnehmen|Grabar|Enregistrer|Gravar|Înregistrează
+Record again|Nochmal aufnehmen|Grabar de nuevo|Réenregistrer|Gravar de novo|Înregistrează din nou
+Red while my microphone is muted|Rot, solange mein Mikrofon stumm ist|Rojo con el micrófono silenciado|Rouge quand mon micro est muet|Vermelho com o microfone mudo|Roșu cât microfonul e oprit
+Reduce motion|Weniger Bewegung|Reducir movimiento|Réduire les animations|Reduzir movimento|Mai puține animații
+Refresh|Neu laden|Actualizar|Actualiser|Atualizar|Reîncarcă
+Remember the volume of each app|Lautstärke jeder App merken|Recordar el volumen de cada app|Retenir le volume de chaque appli|Lembrar o volume de cada app|Ține minte volumul fiecărei aplicații
+Remove|Entfernen|Quitar|Retirer|Remover|Elimină
+Remove noise|Rauschen entfernen|Quitar ruido|Supprimer le bruit|Remover ruído|Elimină zgomotul
+Repeat speed|Wiederholrate|Velocidad de repetición|Vitesse de répétition|Velocidade de repetição|Viteza de repetare
+Reset|Zurücksetzen|Restablecer|Réinitialiser|Redefinir|Resetare
+Restore a backup|Sicherung zurückholen|Restaurar una copia|Restaurer une sauvegarde|Restaurar um backup|Restaurează o copie
+Right|Rechts|Derecha|Droite|Direita|Dreapta
+Rings|Ringe|Anillos|Anneaux|Anéis|Inele
+Ripple|Wellenring|Onda|Ondulation|Ondulação|Undă
+Robot|Roboter|Robot|Robot|Robô|Robot
+Room off|Raum aus|Sala apagada|Pièce désactivée|Sala desligada|Cameră oprită
+Save|Speichern|Guardar|Enregistrer|Salvar|Salvează
+Save as new|Als neu speichern|Guardar como nuevo|Enregistrer sous|Salvar como novo|Salvează ca nou
+Save in the mouse|In der Maus speichern|Guardar en el ratón|Enregistrer dans la souris|Salvar no mouse|Salvează în mouse
+Save preset|Preset speichern|Guardar preajuste|Enregistrer le préréglage|Salvar predefinição|Salvează presetarea
+Save voice|Stimme speichern|Guardar voz|Enregistrer la voix|Salvar voz|Salvează vocea
+Saved|Gespeichert|Guardado|Enregistré|Salvo|Salvat
+Scenes|Szenen|Escenas|Scènes|Cenas|Scene
+Screen|Bildschirm|Pantalla|Écran|Tela|Ecran
+Search|Suchen|Buscar|Rechercher|Buscar|Caută
+Second layer|Zweite Ebene|Segunda capa|Deuxième couche|Segunda camada|Al doilea strat
+Sensitivity|Empfindlichkeit|Sensibilidad|Sensibilité|Sensibilidade|Sensibilitate
+Set up|Einrichten|Configurar|Configurer|Configurar|Configurează
+Settings|Einstellungen|Ajustes|Réglages|Configurações|Setări
+Settings folder|Einstellungsordner|Carpeta de ajustes|Dossier des réglages|Pasta de configurações|Dosarul setărilor
+Several actions|Mehrere Aktionen|Varias acciones|Plusieurs actions|Várias ações|Mai multe acțiuni
+Shorten pauses|Pausen kürzen|Acortar pausas|Raccourcir les pauses|Encurtar pausas|Scurtează pauzele
+Shortcuts|Kürzel|Atajos|Raccourcis|Atalhos|Scurtături
+Show on the keyboard|Auf der Tastatur zeigen|Mostrar en el teclado|Afficher sur le clavier|Mostrar no teclado|Arată pe tastatură
+Show pop-ups over games: scene, mute, DPI|Einblendungen über Spielen: Szene, stumm, DPI|Avisos sobre los juegos: escena, silencio, DPI|Bulles par-dessus les jeux : scène, muet, DPI|Avisos sobre os jogos: cena, mudo, DPI|Mesaje peste jocuri: scenă, microfon, DPI
+Sidetone|Eigene Stimme|Tono lateral|Retour de voix|Retorno de voz|Vocea proprie
+Single keys|Einzelne Tasten|Teclas individuales|Touches une à une|Teclas individuais|Taste individuale
+Softer S|Weicheres S|S más suave|S plus doux|S mais suave|S mai moale
+Solid|Einfarbig|Fijo|Fixe|Fixo|Uniform
+Sound devices|Audiogeräte|Dispositivos de sonido|Appareils audio|Dispositivos de som|Dispozitive de sunet
+Sound setup|Ton einrichten|Configurar sonido|Configuration du son|Configurar som|Configurare sunet
+Soundboard|Soundboard|Panel de sonidos|Table de sons|Painel de sons|Panou de sunete
+Speakers|Lautsprecher|Altavoces|Enceintes|Alto-falantes|Boxe
+Speed|Tempo|Velocidad|Vitesse|Velocidade|Viteză
+Standard|Standard|Estándar|Standard|Padrão|Standard
+Start over|Von vorn|Empezar de nuevo|Recommencer|Recomeçar|Ia-o de la capăt
+Start the voice changer with the app|Stimmverzerrer mit der App starten|Iniciar el cambiador de voz con la app|Lancer le modificateur de voix avec l’appli|Iniciar o modificador de voz com o app|Pornește schimbătorul de voce cu aplicația
+Start voice changer|Stimmverzerrer starten|Iniciar cambiador de voz|Lancer le modificateur de voix|Iniciar modificador de voz|Pornește schimbătorul de voce
+Start with Windows, in the background|Mit Windows im Hintergrund starten|Iniciar con Windows, en segundo plano|Démarrer avec Windows, en arrière-plan|Iniciar com o Windows, em segundo plano|Pornește cu Windows, în fundal
+Steps|Stufen|Pasos|Paliers|Etapas|Trepte
+Stop|Stopp|Parar|Arrêter|Parar|Oprește
+Stop recording|Aufnahme beenden|Parar grabación|Arrêter l’enregistrement|Parar gravação|Oprește înregistrarea
+Stop sounds|Sounds stoppen|Parar sonidos|Arrêter les sons|Parar sons|Oprește sunetele
+System-wide|Systemweit|En todo el sistema|Tout le système|Em todo o sistema|În tot sistemul
+Tap|Tippen|Toque|Appui|Toque|Apăsare
+Tap or hold|Tippen oder halten|Tocar o mantener|Appui ou maintien|Tocar ou segurar|Apăsat sau ținut
+Tell me when a battery runs low|Bei schwachem Akku Bescheid geben|Avisar si queda poca batería|Prévenir si une batterie faiblit|Avisar quando a bateria estiver fraca|Anunță-mă când bateria e slabă
+Test|Test|Prueba|Test|Teste|Test
+Test and calibrate|Testen und kalibrieren|Probar y calibrar|Tester et calibrer|Testar e calibrar|Testează și calibrează
+The game I know|Das Spiel, das ich kenne|El juego que conozco|Le jeu que je connais|O jogo que conheço|Jocul pe care îl știu
+The new game|Das neue Spiel|El juego nuevo|Le nouveau jeu|O jogo novo|Jocul nou
+The same in every profile|In jedem Profil gleich|Igual en todos los perfiles|Identique dans chaque profil|Igual em todos os perfis|La fel în fiecare profil
+Theme|Design|Tema|Thème|Tema|Temă
+Tilt left|Links kippen|Inclinar a la izquierda|Incliner à gauche|Inclinar à esquerda|Înclină la stânga
+Tilt right|Rechts kippen|Inclinar a la derecha|Incliner à droite|Inclinar à direita|Înclină la dreapta
+Treble|Höhen|Agudos|Aigus|Agudos|Înalte
+Triggers|Auslöser|Gatillos|Déclencheurs|Gatilhos|Triggere
+Try it|Ausprobieren|Probar|Essayer|Testar|Încearcă
+Turn off|Ausschalten|Apagar|Désactiver|Desligar|Oprește
+Turn off its own action|Eigene Funktion abschalten|Quitar su propia acción|Couper sa propre action|Desativar a ação própria|Oprește acțiunea proprie
+Type your sensitivity above|Gib oben deine Empfindlichkeit ein|Escribe arriba tu sensibilidad|Saisis ta sensibilité ci-dessus|Digite sua sensibilidade acima|Scrie sensibilitatea mai sus
+Typing|Tippen|Escritura|Frappe|Digitação|Tastare
+Undo|Rückgängig|Deshacer|Annuler|Desfazer|Anulează
+Up and down|Hoch und runter|Arriba y abajo|Haut et bas|Para cima e para baixo|Sus și jos
+Uses Desk|Mit Desk|Con Desk|Avec Desk|Com Desk|Cu Desk
+Versions and updates|Versionen und Updates|Versiones y actualizaciones|Versions et mises à jour|Versões e atualizações|Versiuni și actualizări
+Voice|Stimme|Voz|Voix|Voz|Voce
+Voice changer|Stimmverzerrer|Cambiador de voz|Modificateur de voix|Modificador de voz|Schimbător de voce
+Volume|Lautstärke|Volumen|Volume|Volume|Volum
+Volume down|Leiser|Bajar volumen|Baisser le volume|Diminuir volume|Volum mai mic
+Volume up|Lauter|Subir volumen|Monter le volume|Aumentar volume|Volum mai mare
+Wave|Welle|Ola|Vague|Onda|Val
+Wheel|Rad|Rueda|Molette|Roda|Rotiță
+Wheel click|Radklick|Clic de la rueda|Clic molette|Clique da roda|Clic pe rotiță
+Whole keyboard|Ganze Tastatur|Todo el teclado|Tout le clavier|Teclado inteiro|Toată tastatura
+Windows surround ↗|Windows-Raumklang ↗|Envolvente de Windows ↗|Surround Windows ↗|Surround do Windows ↗|Surround Windows ↗
+With Fn|Mit Fn|Con Fn|Avec Fn|Com Fn|Cu Fn
+Your hand then moves just as far for a full turn.|Deine Hand bewegt sich dann für eine volle Drehung gleich weit.|Tu mano se mueve igual para un giro completo.|Ta main bouge alors autant pour un tour complet.|Sua mão se move o mesmo tanto para uma volta completa.|Mâna ta se mișcă la fel de mult pentru o rotație completă.
+Your devices|Deine Geräte|Tus dispositivos|Tes appareils|Seus dispositivos|Dispozitivele tale
+Game|Spiel|Juego|Jeu|Jogo|Joc
+Chat|Chat|Chat|Chat|Chat|Chat
+Free|Frei|Libre|Libre|Livre|Liber
+Nothing|Nichts|Nada|Rien|Nada|Nimic
+Mute microphone|Mikrofon stumm|Silenciar micro|Couper le micro|Silenciar microfone|Oprește microfonul
+Mute headset mic|Headset-Mikro stumm|Silenciar micro del casco|Couper le micro du casque|Silenciar mic do headset|Oprește micul căștilor
+Discord mute|Discord stumm|Silencio en Discord|Muet Discord|Mudo no Discord|Fără sunet Discord
+Previous|Zurück|Anterior|Précédent|Anterior|Înapoi
+Send keys|Tasten senden|Enviar teclas|Envoyer des touches|Enviar teclas|Trimite taste
+Next DPI step|Nächste DPI-Stufe|Siguiente DPI|Palier DPI suivant|Próximo DPI|Următorul DPI
+Anything else…|Etwas anderes…|Otra cosa…|Autre chose…|Outra coisa…|Altceva…
+Choose a key first|Wähle zuerst eine Taste|Elige primero una tecla|Choisis d’abord une touche|Escolha uma tecla primeiro|Alege întâi o tastă
+Set trigger|Taste festlegen|Elegir tecla|Choisir la touche|Definir tecla|Alege tasta
+Change trigger|Taste ändern|Cambiar tecla|Changer la touche|Mudar tecla|Schimbă tasta
+While the app runs, these keys no longer do what they did before. Choose Nothing to free one.|Solange die App läuft, tun diese Tasten nicht mehr, was sie vorher taten. Wähle Nichts, um eine freizugeben.|Mientras la app funciona, estas teclas ya no hacen lo de antes. Elige Nada para liberar una.|Tant que l’app tourne, ces touches ne font plus ce qu’elles faisaient. Choisis Rien pour en libérer une.|Enquanto o app roda, essas teclas não fazem mais o que faziam. Escolha Nada para liberar uma.|Cât rulează aplicația, tastele acestea nu mai fac ce făceau înainte. Alege Nimic ca să eliberezi una.
+Tone|Klang|Tono|Timbre|Timbre|Ton
+Mute sound|Ton stumm|Silenciar sonido|Couper le son|Silenciar som|Oprește sunetul
+Choose what it does|Wähle, was sie tut|Elige qué hace|Choisis son action|Escolha o que faz|Alege ce face
+Turned off|Ausgeschaltet|Desactivado|Désactivé|Desligado|Oprit
+As usual|Wie gewohnt|Como siempre|Comme d’habitude|Como sempre|Ca de obicei
+All buttons|Alle Tasten|Todos los botones|Tous les boutons|Todos os botões|Toate butoanele
+Change key|Taste ändern|Cambiar tecla|Changer la touche|Mudar tecla|Schimbă tasta
+Find a button by pressing it|Taste durch Drücken finden|Pulsa un botón para encontrarlo|Trouver un bouton en appuyant|Aperte um botão para achá-lo|Găsește un buton apăsându-l
+Another app uses this key|Eine andere App nutzt diese Taste|Otra app usa esta tecla|Une autre app utilise cette touche|Outro app usa esta tecla|Altă aplicație folosește tasta
+Or click a key in the picture.|Oder klicke eine Taste im Bild an.|O haz clic en una tecla de la imagen.|Ou clique une touche sur l’image.|Ou clique numa tecla da imagem.|Sau apasă o tastă din imagine.
+It lasts as long as you hold the button.|Es gilt, solange du die Taste hältst.|Dura mientras mantienes el botón.|Actif tant que tu tiens le bouton.|Dura enquanto você segura o botão.|Ține cât timp ții butonul apăsat.
+This is what it does while you hold the button that is set to Second layer.|Das tut sie, solange du die Taste mit der zweiten Ebene hältst.|Esto hace mientras mantienes el botón de la segunda capa.|C’est son action tant que tu tiens le bouton du second niveau.|É o que faz enquanto você segura o botão da segunda camada.|Asta face cât timp ții butonul pentru al doilea strat.
+Holding a key down|Gedrückte Taste|Tecla mantenida|Touche maintenue|Tecla segurada|Tasta ținută apăsată
+Waits|Wartet|Espera|Attend|Espera|Așteaptă
+Then repeats|Wiederholt dann|Luego repite|Puis répète|Depois repete|Apoi repetă
+Hold a key here to try it|Hier eine Taste halten|Mantén una tecla para probar|Tiens une touche pour essayer|Segure uma tecla para testar|Ține o tastă aici ca să încerci
+Counts for all keyboards, in all of Windows.|Gilt für alle Tastaturen in ganz Windows.|Vale para todos los teclados en Windows.|Vaut pour tous les claviers dans Windows.|Vale para todos os teclados no Windows.|E valabil pentru toate tastaturile din Windows.
+Counts for all mice, in all of Windows.|Gilt für alle Mäuse in ganz Windows.|Vale para todos los ratones en Windows.|Vaut pour toutes les souris dans Windows.|Vale para todos os mouses no Windows.|E valabil pentru toate mouse-urile din Windows.
+Scroll lines|Zeilen pro Raste|Líneas por paso|Lignes par cran|Linhas por passo|Linii pe pas
+Pointer acceleration|Zeigerbeschleunigung|Aceleración del puntero|Accélération du pointeur|Aceleração do ponteiro|Accelerarea cursorului
+Off is steadier for aiming|Aus zielt es sich ruhiger|Sin ella apuntas mejor|Sans, la visée est plus sûre|Sem ela a mira é melhor|Fără ea țintești mai bine
+Same aim in another game|Gleiches Zielen im anderen Spiel|La misma mira en otro juego|Même visée dans un autre jeu|A mesma mira em outro jogo|Aceeași țintire în alt joc
+Yours|Deine|La tuya|La tienne|A sua|A ta
+Same feel as another mouse|Gleiches Gefühl wie eine andere Maus|Igual que otro ratón|Comme une autre souris|Igual a outro mouse|Ca un alt mouse
+1  Move the old one|1  Alte bewegen|1  Mueve el viejo|1  Bouge l’ancienne|1  Mova o antigo|1  Mișcă-l pe cel vechi
+2  Move this one|2  Diese bewegen|2  Mueve este|2  Bouge celle-ci|2  Mova este|2  Mișcă-l pe acesta
+Save to a file|In Datei speichern|Guardar en archivo|Enregistrer un fichier|Salvar em arquivo|Salvează în fișier
+Click again to delete|Zum Löschen nochmal klicken|Haz clic otra vez para borrar|Reclique pour supprimer|Clique de novo para excluir|Apasă din nou ca să ștergi
+Save the current setup as…|Aktuelles speichern als…|Guardar lo actual como…|Enregistrer l’actuel sous…|Salvar o atual como…|Salvează ce e acum ca…
+Bring one in|Importieren|Importar|Importer|Importar|Importă
+From a file|Aus Datei|De un archivo|D’un fichier|De um arquivo|Din fișier
+Stays the same in every profile|Bleibt in jedem Profil gleich|Igual en todos los perfiles|Identique dans chaque profil|Igual em todos os perfis|La fel în fiecare profil
+By charge|Nach Ladung|Según carga|Selon la charge|Pela carga|După încărcare
+Colour of the headset|Farbe des Headsets|Color del casco|Couleur du casque|Cor do headset|Culoarea căștilor
+Colour of the mouse|Farbe der Maus|Color del ratón|Couleur de la souris|Cor do mouse|Culoarea mouse-ului
+Colour of the keyboard|Farbe der Tastatur|Color del teclado|Couleur du clavier|Cor do teclado|Culoarea tastaturii
+Click a button to customize it|Taste zum Anpassen anklicken|Haz clic en un botón para ajustarlo|Clique un bouton pour le régler|Clique num botão para ajustá-lo|Apasă un buton ca să-l schimbi
+Plug in both. Press 1 and move the old one along a ruler or a card, then press 2 and move this one just as far.|Schließe beide an. Drücke 1 und bewege die alte an einem Lineal oder einer Karte entlang, dann 2 und bewege diese genauso weit.|Conecta los dos. Pulsa 1 y mueve el viejo a lo largo de una regla o tarjeta, luego 2 y mueve este lo mismo.|Branche les deux. Appuie sur 1 et déplace l’ancienne le long d’une règle ou d’une carte, puis sur 2 et déplace celle-ci d’autant.|Conecte os dois. Aperte 1 e mova o antigo ao longo de uma régua ou cartão, depois 2 e mova este a mesma distância.|Conectează-le pe amândouă. Apasă 1 și mișcă-l pe cel vechi de-a lungul unei rigle sau al unui card, apoi 2 și mișcă-l pe acesta la fel de mult.
+Two together|Zwei zusammen|Dos a la vez|Deux ensemble|Dois juntos|Două odată
+wheel up|Rad hoch|rueda arriba|molette haut|roda para cima|rotiță sus
+wheel down|Rad runter|rueda abajo|molette bas|roda para baixo|rotiță jos
+left click|Linksklick|clic izquierdo|clic gauche|clique esquerdo|clic stânga
+right click|Rechtsklick|clic derecho|clic droit|clique direito|clic dreapta
+Hold the first and use the second. In games this rests, so that every press counts at once.|Halte die erste und nutze die zweite. In Spielen ruht das, damit jeder Druck sofort zählt.|Mantén el primero y usa el segundo. En los juegos descansa, para que cada pulsación cuente al momento.|Tiens le premier et utilise le second. En jeu, c’est en pause pour que chaque appui compte aussitôt.|Segure o primeiro e use o segundo. Nos jogos isso descansa, para cada toque valer na hora.|Ține primul și folosește-l pe al doilea. În jocuri se oprește, ca fiecare apăsare să conteze imediat.
+Everywhere|Überall|En todas partes|Partout|Em todo lugar|Peste tot
+Turn the other way round|Andersherum drehen|Girar al revés|Tourner dans l’autre sens|Girar ao contrário|Rotește invers
+Same as everywhere again|Wieder wie überall|Otra vez como en todas partes|Comme partout à nouveau|De novo como em todo lugar|Din nou ca peste tot
+Accidental double clicks|Versehentliche Doppelklicks|Dobles clics accidentales|Doubles clics accidentels|Cliques duplos acidentais|Dublu clic accidental
+Stop a second click that comes too soon|Zu schnellen zweiten Klick stoppen|Parar un segundo clic demasiado rápido|Bloquer un second clic trop rapide|Parar um segundo clique cedo demais|Oprește al doilea clic prea rapid
+Sooner than|Schneller als|Antes de|Avant|Antes de|Mai repede de
+Stopped so far: |Bisher gestoppt: |Parados hasta ahora: |Bloqués jusqu’ici : |Parados até agora: |Oprite până acum: 
+Set it lower if real double clicks get lost.|Stell es niedriger, wenn echte Doppelklicks fehlen.|Bájalo si se pierden dobles clics de verdad.|Baisse-le si de vrais doubles clics se perdent.|Diminua se perder cliques duplos de verdade.|Redu-l dacă se pierd dublu clicuri adevărate.
+Forward|Vor|Adelante|Suivant|Avançar|Înainte
+Every output keeps its own curve|Jeder Ausgang behält seine eigene Kurve|Cada salida conserva su propia curva|Chaque sortie garde sa propre courbe|Cada saída mantém a sua própria curva|Fiecare ieșire își păstrează curba
+Test microphone|Mikrofon testen|Probar micrófono|Tester le micro|Testar microfone|Testează microfonul
+Talk now…|Jetzt sprechen…|Habla ahora…|Parlez maintenant…|Fale agora…|Vorbește acum…
+This is you|So klingst du|Así suenas|Voilà votre voix|É assim que soa|Așa suni tu
+Noise gate|Rauschsperre|Puerta de ruido|Porte de bruit|Porta de ruído|Poartă de zgomot
+silence while you do not talk|Stille, solange du nicht sprichst|silencio mientras no hablas|silence quand vous ne parlez pas|silêncio enquanto não fala|liniște cât nu vorbești
+holds back loud words, lifts quiet ones|bremst laute Worte, hebt leise an|frena lo fuerte, sube lo suave|retient le fort, relève le faible|trava o alto, sobe o baixo|reține ce e tare, ridică ce e încet
+less hiss on S and T|weniger Zischen bei S und T|menos siseo en S y T|moins de sifflement sur S et T|menos chiado em S e T|mai puțin șuierat la S și T
+warmth|Wärme|calidez|chaleur|calor|căldură
+presence|Präsenz|presencia|présence|presença|prezență
+air|Luftigkeit|aire|air|ar|aer
+Unmute|Ton an|Activar sonido|Rétablir le son|Ativar som|Activează sunetul
+Choose the output|Ausgang wählen|Elegir la salida|Choisir la sortie|Escolher a saída|Alege ieșirea
+Same as Windows|Wie Windows|Igual que Windows|Comme Windows|Igual ao Windows|La fel ca Windows
+Windows uses it|Windows benutzt es|Windows lo usa|Windows l’utilise|O Windows usa-o|Windows îl folosește
+Not set here yet|Hier noch nicht eingestellt|Aún sin ajustar aquí|Pas encore réglé ici|Ainda não definido aqui|Nesetat încă aici
+Make Windows default|Als Windows-Standard|Usar por defecto en Windows|Par défaut dans Windows|Predefinir no Windows|Implicit în Windows
+Mon|Mo|Lun|Lun|Seg|Lun
+Tue|Di|Mar|Mar|Ter|Mar
+Wed|Mi|Mié|Mer|Qua|Mie
+Thu|Do|Jue|Jeu|Qui|Joi
+Fri|Fr|Vie|Ven|Sex|Vin
+Sat|Sa|Sáb|Sam|Sáb|Sâm
+Sun|So|Dom|Dim|Dom|Dum
+Day|Tag|Día|Jour|Dia|Zi
+Week|Woche|Semana|Semaine|Semana|Săptămână
+Charging|Lädt|Cargando|En charge|A carregar|Se încarcă
+charging|lädt|cargando|en charge|a carregar|se încarcă
+off|aus|apagado|éteint|desligado|oprit
+off now|jetzt aus|apagado ahora|éteint pour l’instant|desligado agora|oprit acum
+Battery history|Akkuverlauf|Historial de batería|Historique de batterie|Histórico da bateria|Istoricul bateriei
+This fills by itself while you use your wireless devices.|Das füllt sich von selbst, während du deine kabellosen Geräte benutzt.|Se llena solo mientras usas tus dispositivos inalámbricos.|Cela se remplit tout seul pendant que vous utilisez vos appareils sans fil.|Isto preenche-se sozinho enquanto usa os seus dispositivos sem fios.|Se completează singur cât îți folosești dispozitivele fără fir.
+Turn the lights off by themselves|Lichter von selbst ausschalten|Apagar las luces automáticamente|Éteindre les lumières automatiquement|Apagar as luzes automaticamente|Stinge luminile automat
+Off by themselves|Von selbst aus|Apagado automático|Extinction auto|Apagar sozinhas|Stingere automată
+When I am away|Wenn ich weg bin|Cuando no estoy|Quand je suis absent|Quando estou ausente|Când sunt plecat
+While the PC is locked|Solange der PC gesperrt ist|Mientras el PC está bloqueado|Tant que le PC est verrouillé|Enquanto o PC está bloqueado|Cât timp PC-ul este blocat
+Every day from|Täglich von|Cada día de|Chaque jour de|Todos os dias das|Zilnic de la
+until|bis|a|à|às|până la
+The keyboard as well, after 10 minutes away|Auch die Tastatur, nach 10 Minuten|También el teclado, tras 10 minutos fuera|Le clavier aussi, après 10 minutes d’absence|O teclado também, após 10 minutos ausente|Și tastatura, după 10 minute de absență
+Every light you have set here goes dark and comes back as it was. Using a controller counts as being here.|Jedes Licht, das du hier eingestellt hast, geht aus und kommt genauso wieder. Ein Controller zählt als anwesend.|Cada luz que hayas ajustado aquí se apaga y vuelve como estaba. Usar un mando cuenta como estar presente.|Chaque lumière réglée ici s’éteint puis revient comme avant. Utiliser une manette compte comme une présence.|Cada luz definida aqui apaga-se e volta como estava. Usar um comando conta como estar presente.|Fiecare lumină setată aici se stinge și revine cum era. Folosirea unui controler contează ca prezență.
+Try it for 5 seconds|5 Sekunden ausprobieren|Probar 5 segundos|Essayer 5 secondes|Experimentar 5 segundos|Încearcă 5 secunde
+Lights on now|Lichter jetzt an|Encender ahora|Allumer maintenant|Acender agora|Aprinde acum
+Never|Nie|Nunca|Jamais|Nunca|Niciodată
+Next profile|Nächstes Profil|Perfil siguiente|Profil suivant|Próximo perfil|Profilul următor
+Look|Aussehen|Aspecto|Apparence|Aparência|Aspect
+General|Allgemein|General|Général|Geral|General
+Search all settings|Alle Einstellungen durchsuchen|Buscar en los ajustes|Chercher dans les réglages|Pesquisar nas definições|Caută în setări
+Nothing found. Try another word, such as battery, colour or microphone.|Nichts gefunden. Versuche ein anderes Wort, etwa Akku, Farbe oder Mikrofon.|No se encontró nada. Prueba otra palabra, como batería, color o micrófono.|Rien trouvé. Essayez un autre mot, comme batterie, couleur ou micro.|Nada encontrado. Tente outra palavra, como bateria, cor ou microfone.|Nu s-a găsit nimic. Încearcă alt cuvânt, precum baterie, culoare sau microfon.
+Sound and voice|Klang und Stimme|Sonido y voz|Son et voix|Som e voz|Sunet și voce
+Devices and their volume|Geräte und ihre Lautstärke|Dispositivos y su volumen|Appareils et leur volume|Dispositivos e o seu volume|Dispozitive și volumul lor
+One light for the desk|Ein Licht für den Schreibtisch|Una luz para el escritorio|Une lumière pour le bureau|Uma luz para a mesa|O lumină pentru birou
+Keep: |Behalten: |Guardar: |Garder : |Guardar: |Păstrează: 
+Keep everything as it is now|Alles so behalten, wie es jetzt ist|Guardar todo como está ahora|Tout garder comme maintenant|Guardar tudo como está agora|Păstrează totul cum e acum
+What it keeps|Was es behält|Lo que guarda|Ce qu’il garde|O que guarda|Ce păstrează
+Save how everything is right now, and come back to it with one click. The pictures choose what is kept.|Speichere, wie gerade alles ist, und kehre mit einem Klick zurück. Die Bilder wählen, was behalten wird.|Guarda cómo está todo ahora y vuelve con un clic. Las imágenes eligen lo que se guarda.|Enregistrez l’état actuel et revenez-y d’un clic. Les images choisissent ce qui est gardé.|Guarde como tudo está agora e volte com um clique. As imagens escolhem o que é guardado.|Salvează cum e totul acum și revino cu un clic. Imaginile aleg ce se păstrează.
+One copy every day|Jeden Tag eine Kopie|Una copia cada día|Une copie par jour|Uma cópia por dia|O copie în fiecare zi
+The first one is made when the app starts tomorrow.|Die erste entsteht, wenn die App morgen startet.|La primera se hará cuando la app se inicie mañana.|La première sera faite au démarrage de demain.|A primeira é feita quando a app iniciar amanhã.|Prima se face când aplicația pornește mâine.
+Choose a day to go back to its first settings. What you have now is kept in the settings folder.|Wähle einen Tag, um zu seinen ersten Einstellungen zurückzukehren. Die jetzigen bleiben im Einstellungsordner.|Elige un día para volver a sus primeros ajustes. Los de ahora se guardan en la carpeta de ajustes.|Choisissez un jour pour revenir à ses premiers réglages. Les actuels restent dans le dossier des réglages.|Escolha um dia para voltar às primeiras definições. As atuais ficam na pasta de definições.|Alege o zi ca să revii la primele ei setări. Cele de acum rămân în dosarul setărilor.
+Go back?|Zurückkehren?|¿Volver?|Revenir ?|Voltar?|Revii?
+Go back to |Zurück zu |Volver a |Revenir à |Voltar a |Înapoi la 
+From a Stream Deck or a script|Per Stream Deck oder Skript|Desde un Stream Deck o un script|Depuis un Stream Deck ou un script|De um Stream Deck ou script|Din Stream Deck sau un script
+Use it only here|Nur hier verwenden|Usar solo aquí|Utiliser seulement ici|Usar só aqui|Folosește doar aici
+Accent colour|Akzentfarbe|Color de acento|Couleur d’accent|Cor de destaque|Culoare de accent
+Start with Windows|Mit Windows starten|Iniciar con Windows|Démarrer avec Windows|Iniciar com o Windows|Pornește cu Windows
+Stream Deck and scripts|Stream Deck und Skripte|Stream Deck y scripts|Stream Deck et scripts|Stream Deck e scripts|Stream Deck și scripturi
+Corner|Ecke|Esquina|Coin|Canto|Colț
+Desk|Schreibtisch|Escritorio|Bureau|Mesa|Birou
+Desk lights|Schreibtischlicht|Luces del escritorio|Lumières du bureau|Luzes da mesa|Luminile biroului
+Lights that rest|Lichter, die ruhen|Luces que descansan|Lumières au repos|Luzes que descansam|Lumini care se odihnesc
+Everyday buttons|Alltagstasten|Botones de cada día|Boutons du quotidien|Botões do dia a dia|Butoane de zi cu zi
+Game Mode|Spielmodus|Modo de juego|Mode jeu|Modo de jogo|Mod de joc
+Devices|Geräte|Dispositivos|Appareils|Dispositivos|Dispozitive
+DPI and polling rate|DPI und Abfragerate|DPI y frecuencia de sondeo|DPI et fréquence d’interrogation|DPI e taxa de amostragem|DPI și rata de interogare
+Mouse buttons|Maustasten|Botones del ratón|Boutons de la souris|Botões do rato|Butoanele mouse-ului
+Mouse lights|Mauslicht|Luces del ratón|Lumières de la souris|Luzes do rato|Luminile mouse-ului
+Keyboard shortcuts|Tastaturkürzel|Atajos de teclado|Raccourcis clavier|Atalhos de teclado|Comenzi rapide
+Keyboard lights|Tastaturlicht|Luces del teclado|Lumières du clavier|Luzes do teclado|Luminile tastaturii
+Microphone level|Mikrofonpegel|Nivel del micrófono|Niveau du micro|Nível do microfone|Nivelul microfonului
+Microphone tone|Mikrofonklang|Tono del micrófono|Tonalité du micro|Tom do microfone|Tonul microfonului
+Microphone lights|Mikrofonlicht|Luces del micrófono|Lumières du micro|Luzes do microfone|Luminile microfonului
+Quick panel|Schnellmenü|Panel rápido|Panneau rapide|Painel rápido|Panou rapid
+Sound|Klang|Sonido|Son|Som|Sunet

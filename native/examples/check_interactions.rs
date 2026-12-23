@@ -20,6 +20,18 @@ fn click(ui: &MainWindow, x: f32, y: f32) {
     ui.window()
         .dispatch_event(WindowEvent::PointerReleased { position, button });
 }
+thread_local!(static UNDONE: std::cell::Cell<i32> = const { std::cell::Cell::new(0) });
+
+/// Ctrl and a key.
+fn control(ui: &MainWindow, key: &str) {
+    use slint::platform::Key;
+    let ctrl: SharedString = Key::Control.into();
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: ctrl });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     let devices = [
@@ -48,6 +60,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .into(),
         &[("Bluetooth Keyboard".to_string(), (64, false))].into(),
+        &[("Bluetooth Keyboard".to_string(), "about 9 h left".to_string())].into(),
     );
     let hub = ui.global::<Hub>();
     hub.set_axes([0.3f32, 0.2, -0.5, -0.6, 0.35, 0.7].as_slice().into());
@@ -57,7 +70,7 @@ fn main() -> Result<(), slint::PlatformError> {
     a.set_headset_here(true);
     a.set_connected(true);
     ui.global::<InputPrefs>()
-        .on_read(|id| [10, 3, 23, 1][id as usize]);
+        .on_read(|id| [10, 3, 23, 1, 1][id as usize]);
     let writes = Rc::new(RefCell::new(Vec::new()));
     let changes = writes.clone();
     ui.global::<InputPrefs>().on_apply(move |id, old, value| {
@@ -77,7 +90,7 @@ fn main() -> Result<(), slint::PlatformError> {
     a.set_show_keyboard(true);
     let images: Vec<_> = (0..9)
         .map(|i| {
-            let p = battery::pixels(i / 3, i % 3, [84, 62, 47][i as usize % 3]);
+            let p = battery::pixels(i / 3, i % 3, [84, 62, 47][i as usize % 3], battery::USUAL[i as usize % 3]);
             slint::Image::from_rgba8(
                 slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&p, 32, 32),
             )
@@ -267,8 +280,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 10 => {
                     ui.invoke_select_device(3);
                     assert_eq!(ui.get_light_kind(), 2);
-                    click(&ui, 652., 639.);
-                    assert_eq!(ui.get_menu_at(), 2);
+                    // The voice changer lives here now.
+                    click(&ui, 481., 639.);
+                    assert_eq!((a.get_page().as_str(), ui.get_menu_at()), ("voice", 1));
+                    click(&ui, 717., 639.);
+                    assert_eq!((a.get_page().as_str(), ui.get_menu_at()), ("preview", 3));
                 }
                 11 => {
                     ui.invoke_select_device(5);
@@ -298,13 +314,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 15 => {
                     ui.invoke_select_device(1);
+                    click(&ui, 658., 639.);
+                    assert_eq!(ui.get_menu_at(), 3, "wheel");
                     click(&ui, 540., 639.);
-                    assert_eq!(ui.get_menu_at(), 2);
-                    click(&ui, 652., 639.);
-                    assert_eq!(ui.get_menu_at(), 3, "aim");
+                    assert_eq!(ui.get_menu_at(), 2, "aim");
                 }
                 16 => {
-                    click(&ui, 764., 639.);
+                    click(&ui, 776., 639.);
                     assert_eq!(ui.get_menu_at(), 4);
                     assert_eq!(a.get_sheet(), "");
                 }
@@ -313,16 +329,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.invoke_select_device(5);
                 }
                 18 => {
-                    click(&ui, 650., 334.);
-                    assert!(writes.borrow().is_empty());
+                    // The pointer speed is used once the slider rests, and can be put back.
+                    click(&ui, 845., 227.);
                 }
                 19 => {
-                    click(&ui, 954., 334.);
-                    assert_eq!(&*writes.borrow(), &[(0, 10, 11)]);
+                    assert_eq!(&*writes.borrow(), &[(0, 10, 19)]);
+                    click(&ui, 966., 227.);
                 }
                 20 => {
-                    click(&ui, 954., 334.);
-                    assert_eq!(&*writes.borrow(), &[(0, 10, 11), (0, 11, 10)]);
+                    assert_eq!(&*writes.borrow(), &[(0, 10, 19), (0, 19, 10)]);
                 }
                 21 => {
                     ui.invoke_select_device(8);
@@ -359,6 +374,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 22 => {
                     ui.invoke_select_device(9);
+                    let looks = ["Stream", "Evening light"].map(slint::SharedString::from);
+                    ui.global::<Hub>().set_looks(looks.as_slice().into());
                     let settings: Vec<_> = ["Exposure", "Focus", "Zoom", "Brightness"]
                         .iter()
                         .enumerate()
@@ -402,7 +419,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 28 => {
                     assert!(!ui.get_default_view());
-                    click(&ui, 652., 639.);
+                    click(&ui, 599., 639.);
                     assert_eq!(a.get_page(), "volume");
                     assert!(ui.get_default_view() && !ui.get_audio_view());
                 }
@@ -444,6 +461,49 @@ fn main() -> Result<(), slint::PlatformError> {
                         click(&ui, x, y);
                     }
                     assert_eq!((a.get_page().as_str(), a.get_sheet().as_str()), ("settings", ""));
+                    a.set_page("eq".into());
+                    a.set_sheet("mic".into());
+                }
+                37 => {
+                    ui.invoke_select_device(1);
+                    a.set_sheet("".into());
+                    click(&ui, 599., 639.);
+                    ui.global::<Desk>().set_old_swipe(3000);
+                    ui.global::<Desk>().set_match_dpi(1600);
+                }
+                38 => a.set_sheet("eq".into()),
+                // Undo works on a page, in a sheet, and after a click in the settings.
+                39 => {
+                    a.on_undo(|| UNDONE.set(UNDONE.get() + 1));
+                    a.on_redo(|| UNDONE.set(UNDONE.get() + 100));
+                    control(&ui, "z");
+                    assert_eq!(UNDONE.get(), 1, "in a sheet");
+                    a.set_sheet("".into());
+                }
+                40 => {
+                    control(&ui, "z");
+                    control(&ui, "y");
+                    assert_eq!(UNDONE.get(), 102, "on a page");
+                    click(&ui, 48., 634.);
+                    assert_eq!(a.get_sheet(), "profiles");
+                }
+                41 => {
+                    control(&ui, "z");
+                    assert_eq!(UNDONE.get(), 103, "in the profiles");
+                    a.set_sheet("".into());
+                    a.set_page("settings".into());
+                }
+                42 => {
+                    control(&ui, "z");
+                    assert_eq!(UNDONE.get(), 104, "in the settings");
+                    click(&ui, 230., 98.);
+                    assert_eq!(a.get_settings_tab(), 1);
+                    control(&ui, "z");
+                    assert_eq!(UNDONE.get(), 105, "after a click there");
+                    // What is typed into the search is the field's own.
+                    click(&ui, 800., 98.);
+                    control(&ui, "z");
+                    assert_eq!(UNDONE.get(), 105, "while typing");
                 }
                 _ => slint::quit_event_loop().unwrap(),
             }

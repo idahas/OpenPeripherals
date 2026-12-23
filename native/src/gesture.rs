@@ -44,7 +44,7 @@ impl Gesture {
                 Some(Made::Double)
             }
             At::Rest if !self.double && !self.hold => {
-                self.at = At::Over;
+                self.at = At::Held;
                 Some(Made::Tap)
             }
             At::Rest => {
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_plain_button_acts_at_once() {
-        assert_eq!(play(false, false, &[(0, true), (900, false)]), [(0, Made::Tap)]);
+        assert_eq!(play(false, false, &[(0, true), (900, false)]), [(0, Made::Tap), (900, Made::Let)]);
     }
 
     #[test]

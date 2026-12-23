@@ -4,10 +4,13 @@ use crate::{Board as Panel, Choice, MixerRow};
 use openperipherals::{
     apo_device::{self, Place},
     board::{self, Player, Sound},
+    game_state,
     model::*,
     pulse::{self, Pulse},
     ring,
+    screen::Eye,
     setup::Wanted,
+    sound::Kind,
     spectrum::Spectrum,
 };
 use slint::{Global, ModelRc, VecModel};
@@ -59,6 +62,51 @@ struct Music {
     ended: Arc<AtomicBool>,
     wish: Arc<Mutex<Wish>>,
     output: Option<String>,
+    source: Source,
+}
+
+/// What the lights follow. The first that is wanted and has something to say wins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Source {
+    Game,
+    Screen,
+    Sound,
+}
+
+impl Source {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Source::Game => "your game",
+            Source::Screen => "the screen",
+            Source::Sound => "the music",
+        }
+    }
+}
+
+enum Feed {
+    Game(Instant),
+    Screen(Eye),
+    Sound(Spectrum, Pulse),
+}
+
+impl Feed {
+    fn open(s: Source) -> Option<Feed> {
+        Some(match s {
+            Source::Game => Feed::Game(Instant::now()),
+            Source::Screen => Feed::Screen(Eye::open()?),
+            Source::Sound => Feed::Sound(Spectrum::start()?, Pulse::default()),
+        })
+    }
+    fn look(&mut self, colour: Option<[u8; 3]>) -> Option<[u8; 3]> {
+        match self {
+            Feed::Game(since) => Some(game_state::colour(game_state::now()?, since.elapsed().as_secs_f32())),
+            Feed::Screen(e) => e.look(),
+            Feed::Sound(s, p) => Some(p.step(s.look()?, colour)),
+        }
+    }
+    fn pause(&self) -> Duration {
+        Duration::from_millis(if matches!(self, Feed::Screen(_)) { 100 } else { 50 })
+    }
 }
 
 impl Drop for Music {
@@ -73,7 +121,63 @@ impl State {
     /// Whether what the user chose needs the newest add-on, which is not there yet.
     pub(super) fn needs_update(&self) -> bool {
         let there = self.installed.unwrap_or_default();
-        there.voice && !there.current && ((self.voice_on && self.s.voice.custom.is_some()) || self.s.board.mic)
+        let old = !there.current && ((self.voice_on && self.s.voice.custom.is_some()) || self.s.board.mic || self.s.voice.tools.gate > 0);
+        there.voice && (old || !there.newest && self.s.voice.tools.dynamic())
+    }
+
+    /// The tools for the microphone work with and without the voice changer.
+    pub(super) fn tools_in_mic(&self) -> bool {
+        self.s.voice.tools != MicTools::default() && !self.leaving && matches!(self.voice_gap(), None | Some(Gap::Own))
+    }
+
+    /// The output that can sound like a room: one that is worn on the head.
+    fn room_output(&self) -> Option<&openperipherals::sound::Device> {
+        self.listening().filter(|d| matches!(d.kind, Kind::Headset | Kind::Headphones))
+    }
+
+    pub(super) fn room_lines(&self) -> String {
+        match self.room_output().filter(|d| self.s.room > 0 && !self.leaving && !self.has_own_effects(d)) {
+            Some(d) => openperipherals::endpoint_fx::only_for(&d.id, &openperipherals::apo::room(self.s.room)),
+            None => String::new(),
+        }
+    }
+
+    fn room_note(&self) -> &'static str {
+        match self.room_output() {
+            _ if self.s.room == 0 => "Stereo that seems to come from speakers in front of you. For games with surround sound, use the one from Windows.",
+            Some(d) if self.has_own_effects(d) => "This output has a sound of its own, so the room is not heard. Let it follow the shared equalizer first.",
+            Some(d) if !d.equalizer => "The equalizer for all of Windows is not switched on for this output yet.",
+            _ => "",
+        }
+    }
+
+    fn tools_note(&self) -> (&'static str, &'static str) {
+        match self.voice_gap() {
+            _ if self.s.voice.tools == MicTools::default() => ("They work with and without the voice changer, in every app.", ""),
+            Some(Gap::NoMicrophone) => ("Connect a microphone first.", ""),
+            Some(Gap::Setup) => ("Your microphone has to be set up for it once.", "Set up"),
+            Some(Gap::Cable) => ("Windows listens to the virtual cable now. Choose your microphone.", "Choose"),
+            _ if self.needs_update() => ("The first three need the new add-on.", "Update"),
+            Some(Gap::Own) => ("This microphone has a tone of its own, so only the first three are used.", ""),
+            _ => ("Everyone hears it.", ""),
+        }
+    }
+
+    fn set_tool(&mut self, i: i32, v: f32) {
+        let t = &mut self.s.voice.tools;
+        match i {
+            0 => t.compress = v.clamp(0., 100.) as u8,
+            1 => t.deess = v.clamp(0., 100.) as u8,
+            2..=4 => t.tone[i as usize - 2] = v.round().clamp(-12., 12.) as i8,
+            5 => t.gate = v.clamp(0., 100.) as u8,
+            _ => return,
+        }
+        t.sanitize();
+        // Also once more when the last of them goes back to nothing.
+        let soon = Instant::now() + Duration::from_millis(200);
+        self.apo_due = Some(self.apo_due.map_or(soon, |t| t.max(soon)));
+        self.dirty();
+        self.sync();
     }
 
     pub(super) fn update_addon(&mut self) {
@@ -261,10 +365,30 @@ impl State {
 
     // ---------- Light with the sound ----------
 
+    /// What the lights should follow now.
+    pub(super) fn light_source(&self) -> Option<Source> {
+        let d = &self.s.desk;
+        match () {
+            _ if d.off || self.leaving || self.desk.rest.is_some() => None,
+            _ if d.game_light && game_state::now().is_some() => Some(Source::Game),
+            _ if d.screen_light => Some(Source::Screen),
+            _ if d.music_light => Some(Source::Sound),
+            _ => None,
+        }
+    }
+
     pub(super) fn music_tick(&mut self) {
-        let want = self.s.desk.music_light && !self.s.desk.off && !self.leaving;
-        let output = self.windows.as_ref().and_then(|w| w.output.clone());
-        let over = self.board.music.as_ref().is_some_and(|m| m.output != output || m.ended.load(Ordering::Relaxed));
+        if self.s.desk.game_light && !engine::demo() {
+            game_state::listen();
+        }
+        let source = self.light_source();
+        let want = source.is_some();
+        let output = self.windows.as_ref().and_then(|w| w.output.clone()).filter(|_| source == Some(Source::Sound));
+        let other = self.board.music.as_ref().is_some_and(|m| Some(m.source) != source);
+        let over = other || self.board.music.as_ref().is_some_and(|m| m.output != output || m.ended.load(Ordering::Relaxed));
+        if other {
+            self.board.music_retry = None;
+        }
         if self.board.music.is_some() && (!want || over) {
             self.board.music = None;
             if !want {
@@ -272,25 +396,26 @@ impl State {
                 self.repaint();
             }
         }
-        if !want || self.board.music.is_some() || self.board.music_retry.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        let Some(source) = source else { return };
+        if self.board.music.is_some() || self.board.music_retry.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return;
         }
         self.board.music_retry = Some(Instant::now());
-        let m = Music { stop: Default::default(), ended: Default::default(), wish: Default::default(), output };
+        let m = Music { stop: Default::default(), ended: Default::default(), wish: Default::default(), output, source };
         let (stop, ended, wish) = (m.stop.clone(), m.ended.clone(), m.wish.clone());
         let lights = self.desk.lights.clone().filter(|_| !engine::demo());
         let rig = self.desk.rig.clone();
         self.board.music = Some(m);
         self.wish_music();
         thread::spawn(move || {
-            let (mut pulse, mut last, mut sent, mut shown) = (Pulse::default(), [[0; 3]; 2], [0; 3], [0; 3]);
+            let (mut last, mut sent, mut shown) = ([[0; 3]; 2], [0; 3], [0; 3]);
             let (mut headset, mut looked) = (Instant::now(), [None::<Instant>; 2]);
-            let mut listen = Spectrum::start();
+            let mut feed = Feed::open(source);
             while !stop.load(Ordering::Relaxed)
-                && let Some(bars) = listen.as_mut().and_then(|s| s.look())
+                && let Some(feed) = feed.as_mut()
             {
                 let Ok(want) = wish.lock().map(|w| w.clone()) else { break };
-                let now = pulse.step(bars, want.colour);
+                let Some(now) = feed.look(want.colour) else { break };
                 if !want.wait {
                     // Now and then also for a device that was plugged in meanwhile.
                     for (i, kind) in [extras::MOUSE, extras::ORB].into_iter().enumerate().filter(|(i, _)| !want.own[*i]) {
@@ -313,7 +438,7 @@ impl State {
                         (sent, headset) = (c, Instant::now());
                         let stop = stop.clone();
                         post(move |s| {
-                            if !stop.load(Ordering::Relaxed) && s.s.desk.music_light {
+                            if !stop.load(Ordering::Relaxed) && s.light_source() == Some(source) {
                                 s.board.beat = Some(c);
                                 if s.caps.light && s.status.online {
                                     s.send();
@@ -322,7 +447,7 @@ impl State {
                         });
                     }
                 }
-                thread::sleep(Duration::from_millis(50));
+                thread::sleep(feed.pause());
             }
             ended.store(true, Ordering::Relaxed);
         });
@@ -332,9 +457,12 @@ impl State {
     pub(super) fn rest_lights(&mut self) {
         let music = self.board.music.take().is_some();
         self.board.beat = None;
-        if music || self.muted_red() {
-            self.desk.muted = None;
-            self.repaint();
+        let dark = self.end_rest();
+        if music || dark || self.muted_red() {
+            if music || self.muted_red() {
+                self.desk.muted = None;
+                self.repaint();
+            }
             // The Yeti Orb takes half a second.
             thread::sleep(Duration::from_millis(700));
         }
@@ -363,12 +491,19 @@ impl State {
         let parts = v.custom.as_ref().map(|c| c.parts).unwrap_or_default();
         put(
             &self.board.parts,
-            PARTS.iter().zip(parts).map(|(n, a)| MixerRow { name: (*n).into(), level: a as f32, muted: false, playing: a > 0, group: "".into() }),
+            PARTS.iter().zip(parts).map(|(n, a)| MixerRow { place: 0, name: (*n).into(), level: a as f32, muted: false, playing: a > 0, group: "".into() }),
         );
         ui.set_mic(b.mic);
         ui.set_ear(b.ear);
         ui.set_raw(b.raw);
         ui.set_volume(b.volume as f32);
+        let t = v.tools;
+        ui.set_tools(ModelRc::from([t.compress as f32, t.deess as f32, t.tone[0] as f32, t.tone[1] as f32, t.tone[2] as f32, t.gate as f32].as_slice()));
+        let (note, action) = self.tools_note();
+        ui.set_tools_note(note.into());
+        ui.set_tools_action(action.into());
+        ui.set_room(if self.room_output().is_some() { self.s.room as f32 } else { -1. });
+        ui.set_room_note(self.room_note().into());
         let (note, action) = self.board_note();
         ui.set_note(note.into());
         ui.set_action(action.into());
@@ -411,6 +546,16 @@ impl State {
         on!(on_set_pitch(v) => |s| s.edit_custom(|c| c.pitch = v.round() as i8));
         on!(on_save_voice(name) => |s| s.save_custom(&name));
         on!(on_delete_voice() => |s| s.delete_custom());
+        on!(on_set_tool(i, v) => |s| s.set_tool(i, v));
+        on!(on_fix_tools() => |s| s.fix_voice());
+        on!(on_set_room(v) => |s| {
+            s.s.room = v.round().clamp(0., 100.) as u8;
+            let soon = Instant::now() + Duration::from_millis(120);
+            s.apo_due = Some(s.apo_due.map_or(soon, |t| t.max(soon)));
+            s.dirty();
+            s.sync();
+        });
+        on!(on_windows_surround() => |_s| openperipherals::win::open("ms-settings:sound-defaultoutputproperties"));
     }
 
     fn pick_sound() {

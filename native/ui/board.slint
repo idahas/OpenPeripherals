@@ -28,6 +28,39 @@ export global Board {
     callback set-pitch(float);
     callback save-voice(string);
     callback delete-voice();
+    // For the microphone: evening out, sharp S, low, middle, high.
+    in property <[float]> tools;
+    in property <string> tools-note;
+    in property <string> tools-action;
+    callback set-tool(int, float);
+    callback fix-tools();
+    // Headphones that sound like speakers. Below zero: there are none.
+    in property <float> room: -1;
+    in property <string> room-note;
+    callback set-room(float);
+    callback windows-surround();
+}
+
+export component MicPanel inherits VerticalLayout {
+    spacing: 14px;
+    for t in [
+        { at: 5, name: @tr("Noise gate"), about: @tr("silence while you do not talk") },
+        { at: 0, name: @tr("Even out"), about: @tr("holds back loud words, lifts quiet ones") }, { at: 1, name: @tr("Softer S"), about: @tr("less hiss on S and T") },
+        { at: 2, name: @tr("Low"), about: @tr("warmth") }, { at: 3, name: @tr("Middle"), about: @tr("presence") }, { at: 4, name: @tr("High"), about: @tr("air") }
+    ]: HorizontalLayout {
+        property <float> now: Board.tools[t.at];
+        property <bool> percent: t.at < 2 || t.at == 5;
+        spacing: 12px; height: 28px;
+        Label { width: 136px; text: t.name; font-weight: now == 0 ? 400 : 600; overflow: elide; }
+        Label { width: 250px; text: t.about; color: Theme.muted; font-size: 13px; overflow: elide; }
+        Slide { y: 1px; horizontal-stretch: 1; label: t.name; minimum: percent ? 0 : -12; maximum: percent ? 100 : 12; value: now; changed-to(v) => { Board.set-tool(t.at, v); } }
+        Label { width: 52px; horizontal-alignment: right; text: percent ? (now == 0 ? @tr("Off") : round(now) + "%") : (now > 0 ? "+" : "") + round(now) + " dB"; }
+    }
+    HorizontalLayout {
+        spacing: 10px; height: 36px;
+        Label { horizontal-stretch: 1; text: Board.tools-note; color: Theme.muted; font-size: 13px; overflow: elide; }
+        if Board.tools-action != "": Pill { text: Board.tools-action; strong: true; clicked => { Board.fix-tools(); } }
+    }
 }
 
 component Note inherits Text {
@@ -48,15 +81,15 @@ component ClipTile inherits Rectangle {
     background: area.pressed ? Theme.led : area.has-hover ? Theme.track : Theme.bg;
     animate background { duration: Theme.fast; }
     accessible-role: button;
-    accessible-label: "Play " + text;
+    accessible-label: @tr("Play ") + text;
     accessible-action-default => { root.clicked(); }
     area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     Label { x: 18px; y: root.editing ? 4px : 10px; width: root.width - 36px; height: 22px; text: root.text; font-weight: 600; overflow: elide; color: area.pressed ? Theme.bg : Theme.text; }
-    if !root.editing: Label { x: 18px; y: 31px; height: 18px; text: root.place < 3 ? "Shortcut · Sound " + (root.place + 1) : ""; font-size: 12px; color: area.pressed ? Theme.bg : Theme.muted; }
+    if !root.editing: Label { x: 18px; y: 31px; height: 18px; text: root.place < 3 ? @tr("Shortcut · Sound ") + (root.place + 1) : ""; font-size: 12px; color: area.pressed ? Theme.bg : Theme.muted; }
     if root.editing: HorizontalLayout {
         x: 8px; y: 26px; height: 28px; alignment: start;
-        Pill { height: 28px; text: "Remove"; clicked => { root.remove(); } }
-        if root.place > 0: Pill { height: 28px; text: "First"; clicked => { root.first(); } }
+        Pill { height: 28px; text: @tr("Remove"); clicked => { root.remove(); } }
+        if root.place > 0: Pill { height: 28px; text: @tr("First"); clicked => { root.first(); } }
     }
 }
 
@@ -64,7 +97,7 @@ export component BoardPanel inherits VerticalLayout {
     property <bool> editing;
     property <length> wide: 220px;
     spacing: 14px;
-    if Board.clips.length == 0: Note { text: "Add short sounds and play them here, with a shortcut button or from a Stream Deck. WAV, MP3, M4A, WMA and FLAC files work. The first minute is used."; }
+    if Board.clips.length == 0: Note { text: @tr("Add short sounds and play them here, with a shortcut button or from a Stream Deck. WAV, MP3, M4A, WMA and FLAC files work. The first minute is used."); }
     if Board.clips.length > 0: Scroller {
         height: min(4, ceil(Board.clips.length / 3)) * 66px;
         content-height: ceil(Board.clips.length / 3) * 66px;
@@ -80,16 +113,16 @@ export component BoardPanel inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 8px;
-        Pill { text: "Add a sound"; strong: true; clicked => { Board.add(); } }
-        if Board.clips.length > 0: Pill { text: "Stop all"; on: true; clicked => { Board.stop(); } }
-        if Board.clips.length > 0: Pill { text: root.editing ? "Done" : "Edit"; clicked => { root.editing = !root.editing; } }
+        Pill { text: @tr("Add a sound"); strong: true; clicked => { Board.add(); } }
+        if Board.clips.length > 0: Pill { text: @tr("Stop all"); on: true; clicked => { Board.stop(); } }
+        if Board.clips.length > 0: Pill { text: root.editing ? @tr("Done") : @tr("Edit"); clicked => { root.editing = !root.editing; } }
         Rectangle { horizontal-stretch: 1; }
-        Label { text: "Volume"; color: Theme.muted; }
-        Slide { y: 5px; width: 160px; label: "Soundboard volume"; value: Board.volume; changed-to(v) => { Board.set-volume(v); } }
+        Label { text: @tr("Volume"); color: Theme.muted; }
+        Slide { y: 5px; width: 160px; label: @tr("Soundboard volume"); value: Board.volume; changed-to(v) => { Board.set-volume(v); } }
     }
-    Toggle { text: "Others hear it through my microphone"; on: Board.mic; toggled(v) => { Board.set-mic(v); } }
-    Toggle { text: "I hear it"; on: Board.ear; toggled(v) => { Board.set-ear(v); } }
-    if Board.mic: Toggle { text: "Also for programs that take the microphone raw"; on: Board.raw; toggled(v) => { Board.set-raw(v); } }
+    Toggle { text: @tr("Others hear it through my microphone"); on: Board.mic; toggled(v) => { Board.set-mic(v); } }
+    Toggle { text: @tr("I hear it"); on: Board.ear; toggled(v) => { Board.set-ear(v); } }
+    if Board.mic: Toggle { text: @tr("Also for programs that take the microphone raw"); on: Board.raw; toggled(v) => { Board.set-raw(v); } }
     HorizontalLayout {
         spacing: 10px; height: 36px;
         Label { text: Board.note; font-size: 14px; color: Board.action != "" ? Theme.warn : Theme.muted; horizontal-stretch: 1; overflow: elide; }
@@ -107,11 +140,11 @@ export component VoicePanel inherits VerticalLayout {
     callback fix();
     spacing: 12px;
     property <[string]> about: ["metallic hum", "small speaker", "rough edge", "trembling", "repeats", "big room", "more body", "more detail", "silence between words", "same loudness"];
-    Note { text: "Mix your own voice. Start the voice changer and turn on Hear yourself to listen while you move the sliders."; }
+    Note { text: @tr("Mix your own voice. Start the voice changer and turn on Hear yourself to listen while you move the sliders."); }
     HorizontalLayout {
         spacing: 12px; height: 28px;
-        Label { width: 90px; text: "Pitch"; }
-        Slide { y: 1px; label: "Pitch"; minimum: -12; maximum: 12; value: root.pitch; horizontal-stretch: 1; changed-to(v) => { Board.set-pitch(v); } }
+        Label { width: 90px; text: @tr("Pitch"); }
+        Slide { y: 1px; label: @tr("Pitch"); minimum: -12; maximum: 12; value: root.pitch; horizontal-stretch: 1; changed-to(v) => { Board.set-pitch(v); } }
         Label { width: 40px; horizontal-alignment: right; text: (root.pitch > 0 ? "+" : "") + round(root.pitch); }
     }
     for row in 5: HorizontalLayout {
@@ -132,15 +165,15 @@ export component VoicePanel inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 10px;
-        Pill { text: root.running ? "Stop" : "Start voice changer"; strong: true; clicked => { root.toggle(); } }
-        Toggle { y: 3px; text: "Hear yourself"; on: root.monitor; toggled(v) => { root.hear(v); } }
+        Pill { text: root.running ? @tr("Stop") : @tr("Start voice changer"); strong: true; clicked => { root.toggle(); } }
+        Toggle { y: 3px; text: @tr("Hear yourself"); on: root.monitor; toggled(v) => { root.hear(v); } }
         Rectangle { horizontal-stretch: 1; }
         if root.action != "": Pill { text: root.action; on: true; clicked => { root.fix(); } }
     }
     HorizontalLayout {
         spacing: 10px;
-        name := Field { horizontal-stretch: 1; hint: "Name for this voice"; value: Board.voice; }
-        Pill { y: 2px; text: "Save voice"; on: true; enabled: name.text != "" && Board.changed; clicked => { Board.save-voice(name.text); } }
-        if Board.saved: Pill { y: 2px; text: "Delete"; clicked => { Board.delete-voice(); } }
+        name := Field { horizontal-stretch: 1; hint: @tr("Name for this voice"); value: Board.voice; }
+        Pill { y: 2px; text: @tr("Save voice"); on: true; enabled: name.text != "" && Board.changed; clicked => { Board.save-voice(name.text); } }
+        if Board.saved: Pill { y: 2px; text: @tr("Delete"); clicked => { Board.delete-voice(); } }
     }
 }

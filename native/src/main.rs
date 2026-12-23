@@ -23,7 +23,7 @@ fn main() {
         // Anything the app knows, such as --do "volume +5".
         Some("--do") => args.get(1).cloned(),
         Some("--stop-sounds") => Some("stop-sounds".into()),
-        Some("--next-scene") => Some("next-scene".into()),
+        Some("--next-scene" | "--next-profile") => Some("next-scene".into()),
         Some("--mute") => Some("mute".into()),
         Some("--equalizer") => Some("equalizer".into()),
         _ => None,
@@ -35,7 +35,7 @@ fn main() {
     if let Err(e) = app::run(request.is_some() || args.iter().any(|a| a == "--background"), request.is_some()) {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("OpenPeripherals")
+            .set_title("Perimate")
             .set_description(format!("The window could not be opened: {e}"))
             .show();
         std::process::exit(1);

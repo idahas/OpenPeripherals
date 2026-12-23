@@ -65,7 +65,11 @@ use windows_sys::Win32::{
 };
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const NAME: &str = "OpenPeripherals";
+/// The name in the list of programs Windows starts, and those it had before.
+const NAME: &str = "Perimate";
+const OLD_NAMES: [&str; 2] = ["OpenPeripherals", "OpenHeadset"];
+/// Never changes, so that a copy from before the new name and this one do not run together.
+const LOCK: &str = "OpenPeripherals";
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
@@ -82,9 +86,9 @@ fn portable() -> bool {
 pub fn single_instance(show: impl Fn() + Send + 'static) -> bool {
     let suffix = if portable() { ".portable" } else { "" };
     unsafe {
-        let event = CreateEventW(null(), 0, 0, wide(format!("Local\\{NAME}.Show{suffix}")).as_ptr());
+        let event = CreateEventW(null(), 0, 0, wide(format!("Local\\{LOCK}.Show{suffix}")).as_ptr());
         // Never closed: Windows releases it when the process ends.
-        let mutex = CreateMutexW(null(), 0, wide(format!("Local\\{NAME}.Running{suffix}")).as_ptr());
+        let mutex = CreateMutexW(null(), 0, wide(format!("Local\\{LOCK}.Running{suffix}")).as_ptr());
         if !mutex.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
             const ANY_PROCESS: u32 = u32::MAX;
             AllowSetForegroundWindow(ANY_PROCESS);
@@ -117,11 +121,15 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
     {
         return Err(e);
     }
-    // Retire the previous startup entry only after the new preference succeeded.
-    match key.delete_value("OpenHeadset") {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    // Retire the previous startup entries only after the new preference succeeded.
+    for old in OLD_NAMES {
+        if let Err(e) = key.delete_value(old)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
     }
+    Ok(())
 }
 
 fn hwnd(w: &impl HasWindowHandle) -> Option<HWND> {
@@ -335,23 +343,6 @@ pub fn front_window() -> usize {
     unsafe { GetForegroundWindow() as usize }
 }
 
-/// Keep a window above all others, or no longer. Returns how it is now.
-pub fn pin(window: usize) -> Result<bool, String> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let w = window as HWND;
-    unsafe {
-        if w.is_null() || w == GetShellWindow() {
-            return Err("There is no window in front.".into());
-        }
-        let top = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0;
-        let to = if top { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        if SetWindowPos(w, to, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0 {
-            return Err("Windows does not allow that for this window.".into());
-        }
-        Ok(top)
-    }
-}
-
 /// Waits until the PC wakes up again.
 pub fn sleep() -> bool {
     unsafe { windows_sys::Win32::System::Power::SetSuspendState(false, false, false) }
@@ -405,6 +396,45 @@ pub fn today() -> ([u16; 3], u16) {
         let mut t = std::mem::zeroed();
         GetLocalTime(&mut t);
         ([t.wYear, t.wMonth, t.wDay], t.wHour * 60 + t.wMinute)
+    }
+}
+
+/// Minutes to add to the time in UTC for that of this place.
+pub fn local_offset() -> i32 {
+    use windows_sys::Win32::{Foundation::FILETIME, System::{SystemInformation::GetSystemTime, Time::SystemTimeToFileTime}};
+    let minutes = |t| {
+        let mut f = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        unsafe { SystemTimeToFileTime(&t, &mut f) };
+        ((u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime)) as f64 / 600_000_000.).round()
+    };
+    unsafe {
+        let (mut here, mut utc) = (std::mem::zeroed(), std::mem::zeroed());
+        GetLocalTime(&mut here);
+        GetSystemTime(&mut utc);
+        (((minutes(here) - minutes(utc)) / 15.).round() * 15.) as i32
+    }
+}
+
+/// Since the mouse or the keyboard was last touched.
+pub fn idle() -> std::time::Duration {
+    use windows_sys::Win32::{System::SystemInformation::GetTickCount, UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}};
+    let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let ms = unsafe { if GetLastInputInfo(&mut l) == 0 { 0 } else { GetTickCount().wrapping_sub(l.dwTime) } };
+    // A touch may come between the two questions.
+    std::time::Duration::from_millis(if ms > u32::MAX / 2 { 0 } else { ms.into() })
+}
+
+/// Whether Windows shows its lock screen. False if it does not say.
+pub fn locked() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::*;
+    let (mut data, mut size) = (null_mut(), 0);
+    unsafe {
+        if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut size) == 0 || data.is_null() {
+            return false;
+        }
+        let info = data.cast::<WTSINFOEXW>().read_unaligned();
+        WTSFreeMemory(data.cast());
+        size as usize >= size_of::<WTSINFOEXW>() && info.Level == 1 && info.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32
     }
 }
 
@@ -647,6 +677,17 @@ pub fn session_window(f: fn(), hotkey: fn(i32, u32)) -> HWND {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn knows_the_time_here_and_whether_someone_is_there() {
+        let (_, minute) = today();
+        let utc = crate::history::now() as i32 + local_offset();
+        let apart = (utc - i32::from(minute)).rem_euclid(1440);
+        assert!(apart <= 1 || apart == 1439, "{apart}");
+        assert!(idle() < std::time::Duration::from_secs(60 * 60 * 24 * 40));
+        // Only that Windows answers without harm.
+        locked();
+    }
 
     #[test]
     fn only_the_named_child_is_ended() {

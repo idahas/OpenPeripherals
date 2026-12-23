@@ -17,6 +17,8 @@ pub struct Link {
     notify: Option<(u8, bool)>,
     held: u16,
     pressed: u16,
+    /// The buttons whose own action is off.
+    silent: Vec<u8>,
     /// Nobody waits for an answer any more.
     stop: Arc<AtomicBool>,
     /// Only the last request, which gives the buttons back, is still made.
@@ -34,6 +36,7 @@ impl Link {
             notify: None,
             held: 0,
             pressed: 0,
+            silent: vec![],
         }
     }
     fn request(&mut self, index: u8, function: u8, data: &[u8]) -> Result<[u8; 16]> {
@@ -91,6 +94,15 @@ impl Link {
         }
         self.request(i, f, p)
     }
+    /// Every feature the firmware has, with its version. Reads only.
+    pub fn list(&mut self) -> Result<Vec<(u16, u8)>> {
+        let count = self.call(1, 0, &[])?[0];
+        (0..=count).map(|i| self.call(1, 1, &[i]).map(|r| (be(&r), r[3]))).collect()
+    }
+    /// One question to a feature, for the diagnostic example.
+    pub fn ask(&mut self, id: u16, f: u8, p: &[u8]) -> Result<[u8; 16]> {
+        self.call(id, f, p)
+    }
     pub fn name(&mut self) -> Result<String> {
         let len = self.call(5, 0, &[])?[0] as usize;
         let mut bytes = Vec::new();
@@ -116,6 +128,7 @@ const RATE: u16 = 0x8060;
 const EXT_RATE: u16 = 0x8061;
 const GKEY: u16 = 0x8010;
 const BUTTONS: u16 = 0x8110;
+const MEMORY: u16 = 0x8100;
 pub const HEADSET: &str = "logitech-g733";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -128,6 +141,14 @@ pub struct Reading {
     pub battery: String,
     pub percent: Option<u8>,
     pub count: u8,
+    /// Up and down apart from left and right, if the mouse can do that.
+    pub y: Option<u16>,
+    /// From how high it still sees the desk: 0 low, 1 medium, 2 high.
+    pub lift: Option<u8>,
+    /// It has a memory this app can write.
+    pub memory: bool,
+    /// The version of its firmware.
+    pub firmware: String,
 }
 
 fn be(r: &[u8]) -> u16 {
@@ -285,7 +306,108 @@ impl Link {
             be(&r[1..])
         })
     }
+    /// Up and down, and the height, of a mouse that knows them.
+    fn axes(&mut self) -> Result<(Option<u16>, Option<u8>)> {
+        if self.feature(EXT_DPI)? == 0 {
+            return Ok((None, None));
+        }
+        let can = self.call(EXT_DPI, 1, &[0])?[2];
+        let r = self.call(EXT_DPI, 5, &[0])?;
+        let y = if be(&r[5..]) == 0 { be(&r[7..]) } else { be(&r[5..]) };
+        Ok(((can & 1 != 0).then_some(y), (can & 2 != 0 && r[9] < 3).then_some(r[9])))
+    }
+    fn set_axes(&mut self, x: u16, y: u16, lift: Option<u8>) -> Result<()> {
+        let old = self.call(EXT_DPI, 5, &[0])?;
+        let ([a, b], [c, d]) = (x.to_be_bytes(), y.to_be_bytes());
+        self.call(EXT_DPI, 6, &[0, a, b, c, d, lift.unwrap_or(old[9])])?;
+        let now = self.axes()?;
+        if self.dpi()? != x || now.0.is_some_and(|n| n != y) || lift.is_some() && now.1 != lift {
+            return Err("Mouse did not retain the change.".into());
+        }
+        Ok(())
+    }
+    fn firmware(&mut self) -> String {
+        // The entry that is running has type 0 and four letters before its number.
+        let count = self.call(3, 0, &[]).map_or(0, |r| r[0].min(8));
+        for i in 0..count {
+            let Ok(r) = self.call(3, 1, &[i]) else { break };
+            if r[0] & 15 == 0 {
+                let prefix = String::from_utf8_lossy(&r[1..4]).trim_matches('\0').to_string();
+                return format!("{prefix}{:02X}.{:02X}_B{:02X}{:02X}", r[4], r[5], r[6], r[7]);
+            }
+        }
+        String::new()
+    }
+    /// Give the buttons back or take the own action of some of them away. The app still hears them.
+    fn silence(&mut self, on: bool) -> Result<()> {
+        let count = self.call(BUTTONS, 0, &[])?[0].min(16);
+        let mut map = [0u8; 16];
+        for b in 1..=count {
+            if !on || !self.silent.contains(&b) || b < 3 {
+                map[b as usize - 1] = b;
+            }
+        }
+        self.call(BUTTONS, 4, &map)?;
+        Ok(())
+    }
+    // ---------- The memory of the mouse ----------
+
+    fn sector(&mut self, sector: u16) -> Result<Vec<u8>> {
+        let [hi, lo] = sector.to_be_bytes();
+        let mut all = vec![];
+        for at in (0..super::onboard::SIZE - 15).step_by(16) {
+            all.extend(self.call(MEMORY, 5, &[hi, lo, 0, at as u8])?);
+        }
+        // It answers only with 16 whole bytes, so the last ones overlap.
+        let rest = super::onboard::SIZE - all.len();
+        let last = self.call(MEMORY, 5, &[hi, lo, 0, (super::onboard::SIZE - 16) as u8])?;
+        all.extend(&last[16 - rest..]);
+        if !super::onboard::valid(&all) {
+            return Err("The memory of the mouse could not be read. Nothing was changed.".into());
+        }
+        Ok(all)
+    }
+    /// The profile in use, if its kind is one this app knows.
+    fn profile(&mut self) -> Result<u16> {
+        let r = self.call(MEMORY, 0, &[])?;
+        if !(1..=3).contains(&r[1]) || be(&r[7..]) as usize != super::onboard::SIZE {
+            return Err("This mouse stores its profiles in a way the app does not know.".into());
+        }
+        let at = be(&self.call(MEMORY, 4, &[])?);
+        // Sectors from 0x100 on are fixed ones of the maker.
+        Ok(if (1..0x100).contains(&at) { at } else { 1 })
+    }
+    fn write_sector(&mut self, sector: u16, data: &[u8]) -> Result<()> {
+        let [hi, lo] = sector.to_be_bytes();
+        self.call(MEMORY, 6, &[hi, lo, 0, 0, 0, data.len() as u8])?;
+        for part in data.chunks(16) {
+            self.call(MEMORY, 7, part)?;
+        }
+        self.call(MEMORY, 8, &[])?;
+        if self.sector(sector)? != data {
+            return Err("The mouse did not keep what was written.".into());
+        }
+        // Loads it again.
+        self.call(MEMORY, 3, &[hi, lo])?;
+        Ok(())
+    }
+    /// Returns what was there before.
+    fn store(&mut self, wish: &super::onboard::Wish) -> Result<Vec<u8>> {
+        let at = self.profile()?;
+        let old = self.sector(at)?;
+        let new = super::onboard::edit(&old, wish).ok_or("The memory of this mouse looks different from what the app knows. Nothing was changed.")?;
+        if let Err(e) = self.write_sector(at, &new) {
+            // Better the old one than half of a new one.
+            return Err(match self.write_sector(at, &old) {
+                Ok(()) => format!("{e} Your old profile is back."),
+                Err(_) => format!("{e} Unplug the mouse, plug it in and try again."),
+            });
+        }
+        Ok(old)
+    }
+
     fn hz(&mut self) -> Result<u16> {
+
         let ext = self.feature(EXT_RATE)? != 0;
         let code = if ext {
             self.call(EXT_RATE, 2, &[])?
@@ -310,6 +432,8 @@ impl Link {
                     return Err("Mouse did not retain the DPI change.".into());
                 }
             }
+            Command::Axes(x, y) if state.steps.contains(&x) && state.steps.contains(&y) && state.y.is_some() => self.set_axes(x, y, None)?,
+            Command::Lift(n) if n < 3 && state.lift.is_some() => self.set_axes(state.dpi, state.y.unwrap_or(state.dpi), Some(n))?,
             Command::Rate(hz) if state.rates.contains(&hz) => {
                 if self.feature(EXT_RATE)? != 0 {
                     self.call(EXT_RATE, 3, &[(hz / 125).ilog2() as u8])?;
@@ -343,6 +467,7 @@ impl Link {
         } else {
             self.call(RATE, 0, &[])?[0] as u16
         };
+        let (y, lift) = self.axes().unwrap_or_default();
         let count = self.call(BUTTONS, 0, &[]).map_or(0, |r| r[0].min(11));
         let (percent, battery) = self
             .battery()
@@ -356,6 +481,10 @@ impl Link {
             percent,
             battery,
             count,
+            y,
+            lift,
+            memory: self.profile().is_ok(),
+            firmware: self.firmware(),
         })
     }
     fn listen(&mut self, headset: bool, on: bool) -> Result<()> {
@@ -367,6 +496,9 @@ impl Link {
         if headset {
             self.call(id, 2, &[on as u8])?;
         } else {
+            if self.silent.iter().any(|b| *b > 2) {
+                self.silence(on)?;
+            }
             self.call(id, if on { 1 } else { 2 }, &[])?;
         }
         if !on {
@@ -451,6 +583,15 @@ fn connect_until(key: &str, stop: &Arc<AtomicBool>) -> Result<(Link, Reading)> {
 pub enum Command {
     Dpi(u16),
     Rate(u16),
+    /// Left and right, up and down.
+    Axes(u16, u16),
+    Lift(u8),
+    /// These buttons no longer do what they do by themselves, as long as the app listens.
+    Silence(Vec<u8>),
+    /// Write into the memory of the mouse.
+    Store(super::onboard::Wish),
+    /// Put back what was there before.
+    Restore(Vec<u8>),
     Listen(bool),
     Quit,
 }
@@ -461,6 +602,8 @@ pub enum Event {
     Released(u8),
     Error(String),
     Listening(bool),
+    /// It is in the mouse. The old one, or None if that was put back.
+    Stored(Option<Vec<u8>>),
 }
 pub struct Worker {
     tx: Sender<Command>,
@@ -481,7 +624,7 @@ impl Worker {
     #[cfg(debug_assertions)]
     pub fn pretend(headset: bool, emit: impl Fn(Event) + Send + 'static) -> Self {
         Self::spawn(None, move |rx, _| {
-            let state = if headset {
+            let mut state = if headset {
                 Reading { name: "G733".into(), count: 2, ..Default::default() }
             } else {
                 Reading {
@@ -493,6 +636,10 @@ impl Worker {
                     battery: "72%  ·  Battery".into(),
                     percent: Some(72),
                     count: 11,
+                    y: Some(800),
+                    lift: Some(1),
+                    memory: true,
+                    firmware: "BOT92.00_B0008".into(),
                 }
             };
             loop {
@@ -500,6 +647,10 @@ impl Worker {
                 match rx.recv_timeout(Duration::from_secs(5)) {
                     Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     Ok(Command::Listen(on)) => emit(Event::Listening(on)),
+                    Ok(Command::Dpi(v)) => (state.dpi, state.y) = (v, state.y.map(|_| v)),
+                    Ok(Command::Axes(x, y)) => (state.dpi, state.y) = (x, Some(y)),
+                    Ok(Command::Lift(n)) => state.lift = Some(n),
+                    Ok(Command::Rate(v)) => state.hz = v,
                     _ => {}
                 }
             }
@@ -560,10 +711,12 @@ const ASLEEP: &str = "Asleep. Move it to wake it up.";
 
 fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, emit: impl Fn(Event)) {
     let headset = key == HEADSET;
+    let mut silent: Vec<u8> = vec![];
     loop {
         let result = connect_until(key, stop);
         if let Ok((mut link, mut state)) = result {
             emit(Event::Update(state.clone()));
+            link.silent = silent.clone();
             let mut next = Instant::now() + Duration::from_secs(5);
             let mut last = Instant::now();
             let mut active = false;
@@ -590,6 +743,32 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
                     Ok(Command::Listen(v)) => {
                         on = v;
                         continue;
+                    }
+                    Ok(Command::Silence(v)) => {
+                        if silent != v {
+                            silent = v;
+                            // One that was silent and no longer is gets its action back as well.
+                            link.silent = silent.clone();
+                            if active && !headset {
+                                let _ = link.silence(true);
+                            }
+                        }
+                        continue;
+                    }
+                    Ok(Command::Store(wish)) => {
+                        emit(match link.store(&wish) {
+                            Ok(old) => Event::Stored(Some(old)),
+                            Err(e) => Event::Error(e),
+                        });
+                        next = Instant::now();
+                    }
+                    Ok(Command::Restore(old)) => {
+                        let done = if super::onboard::valid(&old) { link.profile().and_then(|at| link.write_sector(at, &old)) } else { Err("The saved copy is damaged.".into()) };
+                        emit(match done {
+                            Ok(()) => Event::Stored(None),
+                            Err(e) => Event::Error(e),
+                        });
+                        next = Instant::now();
                     }
                     Ok(cmd) => {
                         if let Err(e) = link.change(cmd, &state) {
@@ -639,6 +818,9 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
                             active = false;
                         }
                         state.dpi = dpi;
+                        if state.y.is_some() || state.lift.is_some() {
+                            (state.y, state.lift) = link.axes().unwrap_or((state.y, state.lift));
+                        }
                         state.hz = hz;
                         if last.elapsed() >= Duration::from_secs(30) {
                             (state.percent, state.battery) = link
@@ -657,6 +839,7 @@ fn run(key: &str, mut on: bool, rx: Receiver<Command>, stop: &Arc<AtomicBool>, e
         match rx.recv_timeout(Duration::from_secs(if headset { 4 } else { 2 })) {
             Ok(Command::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
             Ok(Command::Listen(v)) => on = v,
+            Ok(Command::Silence(v)) => silent = v,
             Ok(_) => emit(Event::Error("Device is offline".into())),
             _ => {}
         }

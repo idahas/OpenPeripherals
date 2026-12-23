@@ -17,11 +17,15 @@ pub struct Params {
     pub pitch: i8,
     pub level: u8,
     pub denoise: bool,
+    /// Evening out and a softer S, 0 to 100.
+    pub compress: u8,
+    pub deess: u8,
 }
 
 impl From<&VoiceSettings> for Params {
     fn from(v: &VoiceSettings) -> Self {
-        Params { preset: v.preset, parts: v.custom.as_ref().map(|c| c.parts).unwrap_or_default(), pitch: v.pitch, level: v.level, denoise: v.denoise }
+        Params { preset: v.preset, parts: v.parts(), pitch: v.pitch, level: v.level, denoise: v.denoise,
+            compress: v.tools.compress, deess: v.tools.deess }
     }
 }
 
@@ -293,8 +297,53 @@ impl Mix {
     }
 }
 
+/// Holds back loud words and a sharp S.
+struct Tools {
+    high: Filter,
+    low: f32,
+    all: f32,
+    sharp: f32,
+    soft: f32,
+    level: f32,
+}
+
+impl Tools {
+    fn new() -> Tools {
+        Tools { high: Filter::new(BandKind::HighPass, 5200.), low: 0., all: 0., sharp: 0., soft: 1., level: 0. }
+    }
+    fn run(&mut self, mut x: f32, compress: f32, deess: f32) -> f32 {
+        if deess > 0. {
+            let high = self.high.run(x);
+            // The voice as a whole is followed slower, so that a sudden S stands out.
+            self.all += (x.abs() - self.all) * if x.abs() > self.all { 0.004 } else { 0.0004 };
+            self.sharp += (high.abs() - self.sharp) * if high.abs() > self.sharp { 0.03 } else { 0.002 };
+            let over = self.sharp / (self.all * 0.35 + 0.004);
+            let to = if over > 1. { 1. - deess * 0.95 * (1. - 1. / (over * over)) } else { 1. };
+            self.soft += (to - self.soft) * if to < self.soft { 0.02 } else { 0.002 };
+            // Split so that both halves together are exactly the voice.
+            self.low += (x - self.low) * 0.367;
+            if self.low.abs() < 1e-15 {
+                self.low = 0.;
+            }
+            x = self.low + (x - self.low) * self.soft;
+        }
+        if compress > 0. {
+            let loud = x.abs();
+            // About 4 ms to react and 150 ms to let go.
+            self.level += (loud - self.level) * if loud > self.level { 0.005 } else { 0.00014 };
+            let db = 20. * self.level.max(1e-5).log10();
+            let gain = compress * (7. - (db + 32.).max(0.) * 0.6);
+            // A quiet room is not raised.
+            let gain = if db < -55. { gain * ((db + 75.) / 20.).clamp(0., 1.) } else { gain };
+            x *= 10f32.powf(gain / 20.);
+        }
+        x
+    }
+}
+
 pub struct Chain {
     p: Params,
+    tools: Tools,
     mix: Option<Mix>,
     denoise: Box<DenoiseState<'static>>,
     shift: Shifter,
@@ -303,7 +352,7 @@ pub struct Chain {
 
 impl Chain {
     pub fn new(p: Params) -> Self {
-        Chain { p, mix: Self::mix(p.parts), denoise: DenoiseState::new(), shift: Shifter::new(), effect: Effect::new(p.preset) }
+        Chain { p, tools: Tools::new(), mix: Self::mix(p.parts), denoise: DenoiseState::new(), shift: Shifter::new(), effect: Effect::new(p.preset) }
     }
 
     fn mix(parts: Parts) -> Option<Mix> {
@@ -330,10 +379,12 @@ impl Chain {
             self.denoise.process_frame(block, &input);
             block.iter_mut().for_each(|x| *x /= 32767.);
         }
+        let (compress, deess) = (self.p.compress.min(100) as f32 / 100., self.p.deess.min(100) as f32 / 100.);
         let gain = self.p.level as f32 / 100.;
         let ratio = 2f32.powf(self.p.pitch as f32 / 12.);
         for x in block.iter_mut() {
-            let mut y = self.mix.as_mut().map_or(*x, |m| m.clean(*x)) * gain;
+            let mut y = self.mix.as_mut().map_or(*x, |m| m.clean(*x));
+            y = self.tools.run(y, compress, deess) * gain;
             if self.p.pitch != 0 {
                 y = self.shift.run(y, ratio);
             }
@@ -359,7 +410,7 @@ mod tests {
     }
 
     fn plain(preset: VoicePreset, pitch: i8) -> Params {
-        Params { preset, pitch, level: 100, denoise: false, parts: Default::default() }
+        Params { preset, pitch, level: 100, denoise: false, parts: Default::default(), compress: 0, deess: 0 }
     }
 
     /// How strongly a frequency is present.
@@ -460,6 +511,27 @@ mod tests {
         let (whisper, shout) = (at(0.03), at(0.8));
         assert!(shout / whisper < 8., "{} instead of 27", shout / whisper);
         assert!(whisper > 0.04, "{whisper}");
+    }
+
+    #[test]
+    fn evening_out_brings_loud_and_quiet_closer() {
+        let at = |level: f32| {
+            let p = Params { compress: 100, ..plain(VoicePreset::Normal, 0) };
+            loudness(&run(p, 2., move |t| level * (TAU * 200. * t).sin())[48000..])
+        };
+        let (quiet, loud, room) = (at(0.05), at(0.7), at(0.0002));
+        assert!(loud / quiet < 9., "{} instead of 14", loud / quiet);
+        assert!(quiet > 0.05 * 0.71 && room < 0.0003, "{quiet} {room}");
+    }
+
+    #[test]
+    fn a_sharp_s_gets_softer_and_a_vowel_does_not() {
+        let p = Params { deess: 100, ..plain(VoicePreset::Normal, 0) };
+        let s = |t: f32| 0.3 * (TAU * 7000. * t).sin();
+        let after = |f: fn(f32) -> f32| loudness(&run(p, 1., f)[24000..]) / loudness(&run(plain(VoicePreset::Normal, 0), 1., f)[24000..]);
+        assert!(after(s) < 0.6, "{}", after(s));
+        let vowel = after(|t| 0.3 * (TAU * 300. * t).sin());
+        assert!((0.97..1.03).contains(&vowel), "{vowel}");
     }
 
     #[test]

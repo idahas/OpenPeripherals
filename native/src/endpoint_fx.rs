@@ -2,7 +2,7 @@
 //! as the fallback for endpoints that have never been customized.
 use crate::{
     apo,
-    model::{Band, BandKind, EndpointFx, EqState, FREQS, VoiceSettings},
+    model::{Band, BandKind, EndpointFx, EqState, FREQS, MicTools, VoiceSettings},
 };
 use std::collections::BTreeMap;
 
@@ -170,7 +170,7 @@ pub fn import(mic: bool, text: &str, apo_text: bool) -> Result<EndpointFx, Strin
         }
     } else {
         let p: Preset =
-            serde_json::from_str(text).map_err(|_| "Choose an OpenPeripherals preset file.")?;
+            serde_json::from_str(text).map_err(|_| "Choose a Perimate preset file.")?;
         if p.version != 1 || p.microphone != mic {
             return Err("This preset doesn’t match this device type or version.".into());
         }
@@ -258,6 +258,14 @@ pub fn overrides(settings: &BTreeMap<String, EndpointFx>, id: &str) -> bool {
     settings.get(id).is_some_and(|fx| !fx.shared) && (guid(id, false).is_some() || guid(id, true).is_some())
 }
 
+/// Lines for this output alone.
+pub fn only_for(id: &str, text: &str) -> String {
+    match guid(id, false).filter(|_| !text.is_empty()) {
+        Some(g) => format!("If: sizeof(regexSearch(\"{g}\", tolower(deviceGuid))) > 0\r\n{text}EndIf:\r\n"),
+        None => String::new(),
+    }
+}
+
 pub fn config(
     settings: &BTreeMap<String, EndpointFx>,
     shared_eq: &str,
@@ -301,6 +309,8 @@ pub fn config(
                     pitch: fx.pitch.clamp(-12, 12),
                     level: fx.voice_level.unwrap_or(100).clamp(60, 150),
                     denoise: fx.denoise,
+                    // It has a tone of its own.
+                    tools: shared_voice.map(|v| MicTools { tone: [0; 3], ..v.tools }).unwrap_or_default(),
                     ..VoiceSettings::default()
                 });
             } else {

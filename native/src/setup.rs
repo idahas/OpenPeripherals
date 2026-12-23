@@ -112,7 +112,7 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
     if fresh {
         progress("Checking the bundled Equalizer APO installer…".into());
         if !genuine(INSTALLER) {
-            return Err("The bundled Equalizer APO installer failed verification. Get a fresh copy of OpenPeripherals.".into());
+            return Err("The bundled Equalizer APO installer failed verification. get a fresh copy of Perimate.".into());
         }
         arguments += &format!(" {EQUALIZER_ARG}");
     }

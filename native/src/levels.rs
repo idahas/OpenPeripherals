@@ -27,6 +27,26 @@ pub fn group(c: &Control, exe: &str) -> usize {
     }
 }
 
+/// Between games and chat in one number: below zero more game, above more chat.
+pub fn balance(c: &Control) -> i32 {
+    let (game, chat) = (i32::from(c.groups[0]), i32::from(c.groups[1]));
+    match game.max(chat) {
+        0 => 0,
+        top => ((chat - game) as f32 * 100. / top as f32).round() as i32,
+    }
+}
+
+/// The louder side stays as loud as it is, the other goes down. So nothing gets suddenly loud.
+pub fn lean(c: &mut Control, to: i32) {
+    let to = to.clamp(-100, 100);
+    let top = match c.groups[0].max(c.groups[1]) {
+        0 => 100,
+        top => i32::from(top),
+    };
+    c.groups[0] = ((top * (100 - to.max(0)) + 50) / 100) as u8;
+    c.groups[1] = ((top * (100 + to.min(0)) + 50) / 100) as u8;
+}
+
 fn part(c: &Control, exe: &str) -> i32 {
     c.groups.get(group(c, exe)).map_or(100, |g| *g as i32)
 }
@@ -130,6 +150,23 @@ impl Levels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_and_chat_in_one_number() {
+        let mut c = Control::default();
+        for (to, groups) in [(0, [100, 100]), (30, [70, 100]), (-40, [100, 60]), (500, [0, 100])] {
+            lean(&mut c, to);
+            assert_eq!([c.groups[0], c.groups[1]], groups);
+            assert_eq!(balance(&c), to.min(100));
+        }
+        assert_eq!(c.groups[2], 100, "music stays");
+        // Both were turned down: that is as loud as it gets.
+        c.groups = [40, 40, 100];
+        lean(&mut c, 50);
+        assert_eq!((c.groups, balance(&c)), ([20, 40, 100], 50));
+        lean(&mut c, 0);
+        assert_eq!(c.groups, [40, 40, 100]);
+    }
 
     fn app(exe: &str, level: i32) -> App {
         App { exe: exe.into(), level, muted: false, playing: true }

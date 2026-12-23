@@ -20,16 +20,16 @@ pub const ROWS: [&[Key]; 5] = [
     &[(110, "Ctrl", 1.25), (111, "Win", 1.25), (112, "Alt", 1.25), (116, "Space", 6.25), (119, "Alt", 1.25), (120, "Menu", 1.25), (121, "Ctrl", 1.25),
         (0, "Fn", 1.25)],
 ];
-pub(super) fn keys() -> impl Iterator<Item = &'static Key> {
+pub fn keys() -> impl Iterator<Item = &'static Key> {
     ROWS.iter().flat_map(|r| r.iter()).filter(|k| k.0 != 0)
 }
 const BUSY: &str = "Keyboard unavailable. Close Studio and check the USB connection.";
 const UNKNOWN: &str = "Unexpected keyboard response. Check your settings in Studio.";
 const VERIFY: &str = "Could not confirm all changes. Check the keyboard in Studio.";
-struct Board(HidDevice);
+pub(super) struct Board(HidDevice);
 
 impl Board {
-    fn open() -> Result<Self> {
+    pub(super) fn open() -> Result<Self> {
         let api = HidApi::new().map_err(|_| BUSY)?;
         let mut targets = api.device_list().filter(|d| {
             d.vendor_id() == 0x2e3c
@@ -52,7 +52,34 @@ impl Board {
         }
         Ok(board)
     }
-    fn send(&self, data: &[u8]) -> Result<()> {
+    /// Whatever the keyboard says next.
+    #[allow(dead_code)]
+    pub(super) fn event(&self, wait: i32) -> Result<Option<Report>> {
+        let mut frame = [0; 64];
+        match self.0.read_timeout(&mut frame, wait) {
+            Ok(0) => Ok(None),
+            Ok(_) => Ok(Some(frame[1..].try_into().unwrap())),
+            Err(_) => Err(BUSY),
+        }
+    }
+    /// All pages of one answer, in their order.
+    #[allow(dead_code)]
+    pub(super) fn stream(&self, ask: [u8; 2], pages: u8) -> Result<Vec<Report>> {
+        self.send(&ask)?;
+        let mut all: Vec<Option<Report>> = vec![None; pages as usize];
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while all.iter().any(Option::is_none) {
+            if std::time::Instant::now() > end {
+                return Err(UNKNOWN);
+            }
+            let Some(p) = self.event(350)? else { return Err(UNKNOWN) };
+            if p[..2] == ask && p[2] == 0 && p[3] < pages && p[4] > 0 && p[4] <= 58 {
+                all[p[3] as usize] = Some(p);
+            }
+        }
+        Ok(all.into_iter().flatten().collect())
+    }
+    pub(super) fn send(&self, data: &[u8]) -> Result<()> {
         let mut frame = [0; 64];
         frame[0] = 1;
         frame[1..=data.len()].copy_from_slice(data);
@@ -306,6 +333,8 @@ pub(super) struct Settings {
     pub speed: i32,
     /// The keys with Rapid Trigger.
     pub rapid: Vec<u8>,
+    /// Where each key acts, in hundredths of a millimetre.
+    pub acts: Vec<(u8, u16)>,
     pub status: String,
 }
 impl Default for Settings {
@@ -320,6 +349,7 @@ impl Default for Settings {
             rainbow: false,
             speed: 50,
             rapid: vec![],
+            acts: vec![],
             status: String::new(),
         }
     }
@@ -352,6 +382,7 @@ pub(super) fn inspect(performance: bool) -> Result<Settings> {
             1 => 1,
             2 => 2,
             8 => 3,
+            10 => 5,
             _ => -1,
         };
         s.level = i32::from(p[6].min(4)) * 25;
@@ -397,9 +428,11 @@ pub(super) fn inspect(performance: bool) -> Result<Settings> {
         s.reset = ((u16::from_le_bytes([w[9], w[13]]) as i32 + 5) / 10).clamp(1, 15);
     }
     for (k, ..) in keys() {
-        if matches!(h.key(*k)?[6], 12 | 13) {
+        let q = h.key(*k)?;
+        if matches!(q[6], 12 | 13) {
             s.rapid.push(*k);
         }
+        s.acts.push((*k, u16::from_le_bytes([q[7], q[11]])));
     }
     s.status = format!("Rapid Trigger is on for {} of {} keys. W acts at {:.2} mm.", s.rapid.len(), keys().count(), travel as f32 / 100.);
     Ok(s)
@@ -416,7 +449,7 @@ pub(super) fn light(
     p[..5].copy_from_slice(&[7, 0, 0, 0, 14]);
     p[16] = u8::from(mode == 4);
     if mode != 4 {
-        p[5] = *[0, 1, 2, 8]
+        p[5] = *[0, 1, 2, 8, 0, 10]
             .get(mode as usize)
             .ok_or("Select a lighting effect first.")?;
         p[6] = step(level);
@@ -438,6 +471,24 @@ pub(super) fn light(
             {
                 return Ok("Confirmed by the keyboard.".into());
             }
+        }
+    }
+    Err(VERIFY)
+}
+/// Only the switch for the lights. Everything else stays stored as it is. False: it was so already.
+pub(super) fn dark(on: bool) -> Result<bool> {
+    let h = Board::open()?;
+    let mut p = h.read(&[7, 1], 0)?;
+    if (p[16] != 0) == on {
+        return Ok(false);
+    }
+    p[..5].copy_from_slice(&[7, 0, 0, 0, 14]);
+    p[16] = u8::from(on);
+    h.send(&p)?;
+    for wait in [55, 110, 200] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if h.read(&[7, 1], 0).is_ok_and(|q| q[16] == p[16]) {
+            return Ok(true);
         }
     }
     Err(VERIFY)

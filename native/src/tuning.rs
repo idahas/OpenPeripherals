@@ -42,6 +42,8 @@ fn render(voice: &[f32], fx: &EndpointFx) -> Vec<f32> {
     let mut chain = dsp::Chain::new(dsp::Params {
         preset: VoicePreset::Normal,
         parts: Default::default(),
+        compress: 0,
+        deess: 0,
         pitch: 0,
         denoise: fx.denoise,
         level: fx.voice_level.unwrap_or(100),
@@ -50,6 +52,49 @@ fn render(voice: &[f32], fx: &EndpointFx) -> Vec<f32> {
         chain.process(block.try_into().unwrap());
     }
     samples
+}
+
+/// How a short recording of someone talking was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Silent,
+    Distorted,
+    Quiet,
+    Noisy,
+    Good,
+}
+
+impl Verdict {
+    pub fn text(self) -> &'static str {
+        match self {
+            Verdict::Silent => "Nothing was heard. Check the mute button of the microphone and talk during the test.",
+            Verdict::Distorted => "Too loud: it distorts. Turn the level down a little.",
+            Verdict::Quiet => "Rather quiet. Turn the level up or move closer.",
+            Verdict::Noisy => "Good level, but the room is loud. Try the noise gate.",
+            Verdict::Good => "Sounds good: clear, and loud enough.",
+        }
+    }
+}
+
+/// The loudest fifth counts as talking and the quietest tenth as the room, so pauses do no harm.
+pub fn judge(samples: &[f32]) -> Verdict {
+    // The first moment is the device starting.
+    let samples = samples.get(RATE / 4..).unwrap_or_default();
+    let mut frames: Vec<f32> = samples.chunks_exact(960).map(rms).collect();
+    frames.sort_by(f32::total_cmp);
+    let at = |part: usize| frames.get(frames.len() * part / 10).copied().map_or(-100, db);
+    let (room, voice) = (at(1), at(8));
+    if samples.iter().filter(|x| x.abs() >= 0.995).count() > 10 {
+        Verdict::Distorted
+    } else if voice < -55 {
+        Verdict::Silent
+    } else if voice < -36 {
+        Verdict::Quiet
+    } else if room > -50 && voice - room < 15 {
+        Verdict::Noisy
+    } else {
+        Verdict::Good
+    }
 }
 
 pub fn analyze(samples: &[f32]) -> Result<Take, String> {
@@ -135,6 +180,31 @@ pub fn analyze(samples: &[f32]) -> Result<Take, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_test_recording_gets_the_right_advice() {
+        // Half a second of talking, half a second of pause.
+        let talk = |noise: f32, volume: f32| -> Vec<f32> {
+            (0..5 * RATE)
+                .map(|i| {
+                    let t = i as f32 * std::f32::consts::TAU / RATE as f32;
+                    let on = if i / (RATE / 2) % 2 == 0 { volume } else { 0. };
+                    (noise * (t * 120.).sin() + on * (t * 300.).sin()).clamp(-1., 1.)
+                })
+                .collect()
+        };
+        for (noise, volume, want) in [
+            (0.0005, 0.2, Verdict::Good),
+            (0., 0.2, Verdict::Good),
+            (0.0005, 0.01, Verdict::Quiet),
+            (0.05, 0.1, Verdict::Noisy),
+            (0.0005, 1.5, Verdict::Distorted),
+            (0.0005, 0., Verdict::Silent),
+        ] {
+            assert_eq!(judge(&talk(noise, volume)), want, "{noise} {volume}");
+        }
+        assert_eq!(judge(&[]), Verdict::Silent);
+    }
+
     fn signal(noise: f32, volume: f32, freq: f32) -> Vec<f32> {
         (0..TOTAL)
             .map(|i| {

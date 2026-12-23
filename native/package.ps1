@@ -10,10 +10,23 @@ try {
     if ((Get-FileHash $source).Hash -ne 'bacd5c78be71f3aaab010684ab39f0e5c1bbb45fcd75cbb92c103a145a731dc4') {
         throw 'Unexpected Equalizer APO source archive.'
     }
-    cargo build --release --locked --bin OpenPeripherals
-    if ($LASTEXITCODE -ne 0) { throw 'OpenPeripherals build failed.' }
-    $zip = 'target/release/OpenPeripherals-Windows-x64.zip'
-    Compress-Archive -Path 'target/release/OpenPeripherals.exe', $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -DestinationPath $zip -Force
+    # Without the folders of this PC in the program. Kept apart from the ordinary build,
+    # which would otherwise start over after every package.
+    $before = $env:RUSTFLAGS, $env:CFLAGS
+    $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=home --remap-path-prefix=$PSScriptRoot=perimate"
+    $env:ADDON_RUSTFLAGS = $env:RUSTFLAGS
+    # The same for the parts written in C.
+    $env:CFLAGS = "/d1trimfile:$env:USERPROFILE\"
+    try { cargo build --release --locked --bin Perimate --target-dir target/package -j 6 }
+    finally { $env:RUSTFLAGS, $env:CFLAGS = $before; $env:ADDON_RUSTFLAGS = $null }
+    if ($LASTEXITCODE -ne 0) { throw 'Perimate build failed.' }
+    $exe = 'target/package/release/Perimate.exe'
+    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PSScriptRoot/$exe"))
+    if ($text.Contains($env:USERPROFILE) -or $text.Contains($env:USERPROFILE.Replace('\', '/'))) {
+        throw 'The program contains the path of your user folder.'
+    }
+    $zip = 'target/package/Perimate-Windows-x64.zip'
+    Compress-Archive -Path $exe, $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -DestinationPath $zip -Force
     Get-Item $zip
 } finally {
     Pop-Location

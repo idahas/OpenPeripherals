@@ -1,11 +1,13 @@
 //! Scenes, the rules that choose them, pop-ups, one colour for every light, and the mixer.
 use super::{COLOURS, State, dots, extras, post, put, with};
-use crate::{AimResult, Desk, Dot, LampRow, MixerRow, RuleRow, SceneRow, Theme};
+use crate::{AimResult, Desk, Dot, LampRow, MixerRow, RuleRow, Theme};
 use openperipherals::{
+    away::{self, Why},
     desk::{self, Facts},
-    engine, levels, mixer,
+    engine, game_state, levels, mixer,
     model::*,
     popup::{Look, Popup},
+    route,
     sound::{self, Kind, Volume},
     spectrum::{self, Spectrum},
     store, win,
@@ -19,6 +21,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// In another socket the same device has another id.
+fn find<'a>(list: &'a [sound::Device], want: &DeskDevice) -> Option<&'a sound::Device> {
+    list.iter().find(|d| d.id == want.id).or_else(|| list.iter().find(|d| d.label() == want.name))
+}
+
 const RED: [u8; 3] = [255, 0, 0];
 /// The QK61 keyboard among the levels.
 const QK: &str = "qk61";
@@ -29,7 +36,8 @@ const STEADY: Duration = Duration::from_secs(3);
 const BOTTOM: f32 = 498.;
 
 /// The output whose programs are watched, and whether someone looks at the list.
-static MIXER: Mutex<Option<(String, bool)>> = Mutex::new(None);
+/// The output to look at, whether the page for it is open, and the programs that play elsewhere.
+static MIXER: Mutex<Option<(String, bool, mixer::Routes)>> = Mutex::new(None);
 
 #[derive(Default)]
 pub(super) struct Runtime {
@@ -53,12 +61,21 @@ pub(super) struct Runtime {
     pub(super) headset: Option<bool>,
     headset_pending: Option<Instant>,
     batteries: desk::Batteries,
+    /// Why the lights are dark now, whether the keyboard is too, and when that was looked at.
+    pub(super) rest: Option<Why>,
+    rest_keys: bool,
+    rest_look: Option<Instant>,
+    /// Someone wants light at night, or tries how a rest looks.
+    woken: bool,
+    trial: Option<Instant>,
+    /// When a controller was last used. Windows does not count that.
+    pad: Option<Instant>,
     spectrum: Option<(Option<String>, Spectrum)>,
     spectrum_retry: Option<Instant>,
     pub(super) mixer: Vec<mixer::App>,
     mixer_set: Option<Instant>,
     apps: Vec<String>,
-    scene_rows: Rc<VecModel<SceneRow>>,
+
     rule_rows: Rc<VecModel<RuleRow>>,
     mixer_rows: Rc<VecModel<MixerRow>>,
     dots: Rc<VecModel<Dot>>,
@@ -76,19 +93,17 @@ impl Runtime {
     }
 }
 
-fn about(s: &DeskScene) -> String {
-    let mut parts = vec![];
-    if let Some(p) = &s.sound {
-        parts.push(s.profile.clone().unwrap_or_else(|| p.eq.preset.clone()));
-    }
+/// What a profile keeps besides its sound.
+pub(super) fn about(s: &DeskScene) -> String {
+    let mut parts: Vec<String> = vec![];
     parts.extend(s.output.iter().map(|d| d.name.clone()));
     parts.extend(s.input.iter().map(|d| d.name.clone()));
     if let Some(p) = s.light {
-        parts.push(match p { Paint::Own => "own lights", Paint::Color(RAINBOW) => "rainbow lights", _ => "one light colour" }.into());
+        parts.push(match p { Paint::Own => "own lights", Paint::Color(RAINBOW) => "rainbow", _ => "one light" }.into());
     }
     parts.extend(s.look.map(|_| "theme".into()));
     parts.extend(s.mice.values().next().map(|(dpi, _)| format!("{dpi} DPI")));
-    parts.join(" · ")
+    parts.join("  ·  ")
 }
 
 impl State {
@@ -112,8 +127,15 @@ impl State {
                     });
                 }
                 // Less often while nobody looks.
-                let output = MIXER.lock().ok().and_then(|m| m.clone()).filter(|m| m.1 || round % 3 == 0).map(|m| m.0);
-                if let Some((o, Ok(list))) = output.map(|o| (o.clone(), mixer::read(&o))) {
+                let output = MIXER.lock().ok().and_then(|m| m.clone()).filter(|m| m.1 || round % 3 == 0);
+                let read = |(o, looking, routes): (String, bool, mixer::Routes)| {
+                    let list = mixer::read(&o, &routes).ok()?;
+                    // It may have been changed in Windows' own settings.
+                    let exes: Vec<String> = list.iter().map(|a| a.exe.clone()).filter(|e| !e.is_empty()).collect();
+                    let places = if looking { route::read(&exes).ok() } else { None };
+                    Some((o, list, places.map(|p| exes.into_iter().zip(p).collect::<Vec<_>>())))
+                };
+                if let Some((o, list, places)) = output.and_then(read) {
                     post(move |s| {
                         // Read from the output that was in use then.
                         if s.windows.as_ref().and_then(|w| w.output.as_ref()) == Some(&o)
@@ -124,6 +146,7 @@ impl State {
                         // Read before the slider moved.
                         if s.desk.mixer_set.is_none_or(|t| t.elapsed() > Duration::from_millis(1200)) {
                             s.desk.mixer = list;
+                            s.on_routes(places.unwrap_or_default());
                             s.sync_mixer();
                         }
                     });
@@ -178,7 +201,7 @@ impl State {
         let now = Instant::now();
         let looking = self.ui.window().is_visible() && self.ui().get_sheet() == "mixer";
         if let Ok(mut m) = MIXER.try_lock() {
-            let output = self.windows.as_ref().and_then(|w| w.output.clone()).map(|o| (o, looking));
+            let output = self.windows.as_ref().and_then(|w| w.output.clone()).map(|o| (o, looking, self.s.control.routes.clone()));
             if *m != output {
                 *m = output;
             }
@@ -189,20 +212,26 @@ impl State {
         self.follow_headset(now);
         self.control_tick();
         self.game_keys_tick(now);
+        self.rest_tick(now);
         self.music_tick();
         let online = self.name.is_some() && self.status.online;
         self.desk.facts.minute = win::today().1;
         self.desk.facts.headset_on = online;
         self.desk.facts.battery = self.status.battery.filter(|_| online && !self.status.charging);
         let d = &self.s.desk;
-        let won = if d.autopilot && !d.off { desk::winner(&d.rules, &self.desk.facts, d.active).map(|r| r.id) } else { None };
+        let mut facts = std::borrow::Cow::Borrowed(&self.desk.facts);
+        if self.s.control.front_only {
+            let front = self.front().to_string();
+            facts.to_mut().apps.retain(|a| *a == front);
+        }
+        let won = if d.autopilot && !d.off { desk::winner(&d.rules, &facts, d.active).map(|r| r.id) } else { None };
         if won == d.active {
             self.desk.pending = None;
         } else if self.desk.pending.is_none_or(|(id, _)| id != won) {
             self.desk.pending = Some((won, now));
         } else if self.desk.pending.is_some_and(|(_, since)| now - since >= STEADY) {
             self.desk.pending = None;
-            self.switch_rule(won);
+            self.alone(|s| s.switch_rule(won));
         }
     }
 
@@ -240,10 +269,18 @@ impl State {
                 Paint::Color(c) => Some(c),
             });
         }
+        let held = self.curve_of().map(|id| (id, self.eq()));
         if let Some(p) = &scene.sound {
             match scene.profile.as_ref().filter(|n| self.s.profiles.iter().any(|p| p.name == **n)) {
                 Some(n) => self.use_profile(&n.clone()),
                 None => self.use_sound(p.clone()),
+            }
+            // The sound is meant for the output of the scene. The one left behind keeps its own.
+            let there = self.windows.as_ref().zip(scene.output.as_ref()).and_then(|(w, o)| find(&w.outputs, o)).map(|d| d.id.clone());
+            if let (Some((from, old)), Some(to)) = (held, there) && from != to {
+                let new = self.eq();
+                self.s.curves.insert(from, old);
+                self.s.curves.insert(to, new);
             }
         }
         if let Some(on) = scene.voice_on.filter(|on| *on != self.voice_on) {
@@ -277,6 +314,7 @@ impl State {
         d.eq = Some(EqState { output, ..p.eq });
         d.light = p.light.or(d.light);
         d.sidetone = p.sidetone.or(d.sidetone);
+        self.keep_curve();
         (self.s.voice.preset, self.s.voice.pitch, self.s.voice.custom) = (p.voice, p.pitch, p.custom);
         self.voice_changed();
         self.apo_due.get_or_insert(Instant::now());
@@ -288,8 +326,7 @@ impl State {
         let (mut missing, mut jobs) = (vec![], vec![]);
         for (want, list, used) in [(&scene.output, &w.outputs, &w.output), (&scene.input, &w.inputs, &w.input)] {
             let Some(want) = want else { continue };
-            // In another socket the same device has another id.
-            match list.iter().find(|d| d.id == want.id).or_else(|| list.iter().find(|d| d.label() == want.name)) {
+            match find(list, want) {
                 Some(d) => jobs.push((d.id.clone(), used.as_ref() != Some(&d.id), want.volume)),
                 None => missing.push(want.name.clone()),
             }
@@ -321,8 +358,8 @@ impl State {
 
     fn tell_scene(&mut self, name: &str, missing: &[String]) {
         let text = match missing {
-            [] => format!("Scene · {name}"),
-            m => format!("Scene · {name} · {} not connected", m.join(", ")),
+            [] => format!("Profile · {name}"),
+            m => format!("Profile · {name} · {} not connected", m.join(", ")),
         };
         self.pop(text.clone(), !missing.is_empty());
         self.say(text);
@@ -332,17 +369,26 @@ impl State {
         let Some(scene) = self.s.desk.scenes.iter().find(|s| s.name == name).cloned() else { return };
         // The user decided, so a rule that ends later puts nothing back.
         self.s.desk.before = None;
-        self.s.desk.off = false;
-        if self.s.desk.scene.is_none() {
-            self.s.desk.home = Some(Box::new(self.capture("", [true; 5])));
+        self.s.desk.off &= scene.light.is_none();
+        let now = self.capture("", [true; 5]);
+        let mut next = scene;
+        match (&self.s.desk.scene, &self.s.desk.home) {
+            (None, _) => self.s.desk.home = Some(Box::new(now)),
+            // What only the one before has changed goes back first.
+            (Some(old), Some(home)) if self.s.desk.active.is_none() => {
+                if let Some(old) = self.s.desk.scenes.iter().find(|s| s.name == *old) {
+                    next = desk::over(desk::undo(home, old, &now), next);
+                }
+            }
+            _ => {}
         }
         self.s.desk.scene = Some(name.into());
-        let missing = self.apply(&scene);
+        let missing = self.apply(&next);
         self.tell_scene(name, &missing);
     }
 
     /// Put back what the scene has changed, as far as nothing else changed it since.
-    fn leave_scene(&mut self) {
+    pub(super) fn leave_scene(&mut self) {
         let home = self.s.desk.home.take();
         let Some(name) = self.s.desk.scene.take() else { return };
         // A rule that is in charge puts its things back itself.
@@ -374,17 +420,6 @@ impl State {
         self.say(if on { "Desk is on" } else { "Desk is off. Every device has its own light again." });
     }
 
-    pub(super) fn next_scene(&mut self) {
-        let d = &self.s.desk;
-        let at = d.scenes.iter().position(|s| Some(&s.name) == d.scene.as_ref()).map_or(0, |i| i + 1);
-        match d.scenes.get(at).or(d.scenes.first()).map(|s| s.name.clone()) {
-            Some(n) => self.choose_scene(&n),
-            None => {
-                self.pop("Save a scene first", false);
-                self.say("Save a scene under Desk first.");
-            }
-        }
-    }
 
     pub(super) fn set_autopilot(&mut self, on: bool) {
         self.s.desk.autopilot = on;
@@ -503,6 +538,92 @@ impl State {
         }
     }
 
+    /// Let the lights rest, or bring them back.
+    fn rest_tick(&mut self, now: Instant) {
+        let every = Duration::from_millis(if self.desk.rest.is_some() { 200 } else { 1000 });
+        if self.desk.rest_look.is_some_and(|t| now - t < every) {
+            return;
+        }
+        self.desk.rest_look = Some(now);
+        let r = self.s.desk.rest;
+        let mut idle = if r.away > 0 { win::idle() } else { Duration::ZERO };
+        if idle >= Duration::from_secs(50) {
+            if openperipherals::hardware::pad::held() {
+                self.desk.pad = Some(now);
+            }
+            idle = self.desk.pad.map_or(idle, |t| idle.min(now - t));
+        }
+        let minute = win::today().1;
+        self.desk.woken &= away::night(&r, minute);
+        let found = away::why(&r, idle, r.locked && win::locked(), minute).filter(|w| *w != Why::Night || !self.desk.woken);
+        self.desk.trial = self.desk.trial.filter(|t| *t > now);
+        let why = found.or(self.desk.trial.map(|_| Why::Trial));
+        self.rest(why, away::keyboard(&r, why, idle));
+    }
+
+    fn rest(&mut self, why: Option<Why>, keys: bool) {
+        if keys != self.desk.rest_keys {
+            self.desk.rest_keys = keys;
+            self.light_job(extras::Job::Dark(extras::KEYBOARD, keys, false));
+        }
+        let before = std::mem::replace(&mut self.desk.rest, why);
+        if before == why {
+            return;
+        }
+        let dark = why.is_some();
+        if dark != before.is_some() {
+            for kind in [extras::MOUSE, extras::ORB] {
+                self.light_job(extras::Job::Dark(kind, dark, false));
+            }
+            self.rig_job(super::rig::Job::Dark(dark));
+            if !dark {
+                // What was chosen meanwhile.
+                self.paint(false);
+            }
+            if self.caps.light {
+                self.send();
+            }
+        }
+        self.sync_desk();
+    }
+
+    /// Light again, for this night or until the next reason. True: it was dark.
+    pub(super) fn end_rest(&mut self) -> bool {
+        let dark = self.desk.rest.is_some();
+        self.desk.trial = None;
+        self.rest(None, false);
+        dark
+    }
+
+    /// Someone chooses a light and wants to see it.
+    pub(super) fn light_up(&mut self) {
+        self.desk.woken |= away::night(&self.s.desk.rest, win::today().1);
+        self.end_rest();
+    }
+
+    /// Minutes away, locked, at night, the keyboard as well.
+    fn rest_option(&mut self, what: i32, value: i32) {
+        let r = &mut self.s.desk.rest;
+        match what {
+            0 => r.away = value.clamp(0, 600) as u16,
+            1 => r.locked = value != 0,
+            2 => {
+                r.night = value != 0;
+                self.desk.woken = false;
+            }
+            _ => r.keyboard = value != 0,
+        }
+        self.dirty();
+        self.sync_desk();
+    }
+
+    fn rest_time(&mut self, end: bool, text: &str) {
+        let Some(m) = desk::minutes(text) else { return };
+        let r = &mut self.s.desk.rest;
+        *if end { &mut r.to } else { &mut r.from } = m;
+        self.dirty();
+    }
+
     /// The light followed the sound and does no longer.
     pub(super) fn repaint(&mut self) {
         self.desk.lamps = Some([1; 3]);
@@ -512,10 +633,14 @@ impl State {
 
     /// What the headset should show instead of its own light.
     pub(super) fn painted_light(&self) -> Option<Light> {
-        match self.colour_now() {
+        let light = match self.colour_now() {
             Some(l) => Some(Light { brightness: self.s.desk.levels.get("headset").copied().unwrap_or(self.light().brightness), ..l }),
             None => self.desk.painted.then(|| self.light()),
+        };
+        if self.desk.rest.is_some() && light.or(self.device().light).is_some() {
+            return Some(Light::DARK);
         }
+        light
     }
 
     /// The devices that take part keep doing so. Which ones is chosen under Desk.
@@ -527,7 +652,8 @@ impl State {
     /// It cannot follow every beat, but shows the colour of the desk meanwhile.
     fn paint_keyboard(&mut self) {
         let d = &self.s.desk;
-        let colour = d.color.or(d.music_light.then_some(RAINBOW)).filter(|_| d.keyboard_light && !d.off);
+        let follows = self.light_source().is_some();
+        let colour = d.color.or(follows.then_some(RAINBOW)).filter(|_| d.keyboard_light && !d.off);
         let want = colour.map(|c| extras::light_of(c, Light { brightness: d.level(QK), ..Light::default() }));
         if want == self.desk.keyboard {
             return;
@@ -599,6 +725,10 @@ impl State {
     /// Give every light the colour of the desk. `again` after a device came.
     pub(super) fn paint(&mut self, again: bool) {
         self.wish_music();
+        if self.desk.rest.is_some() {
+            // Painted when the lights come back.
+            return;
+        }
         self.paint_keyboard();
         self.rig_job(super::rig::Job::Dim(self.s.desk.levels.clone()));
         if self.music_plays() && !self.muted_red() {
@@ -687,10 +817,7 @@ impl State {
 
     pub(super) fn sync_desk(&self) {
         let (ui, d) = (Desk::get(&self.ui), &self.s.desk);
-        put(
-            &self.desk.scene_rows,
-            d.scenes.iter().map(|s| SceneRow { name: s.name.as_str().into(), about: about(s).into(), on: d.scene.as_ref() == Some(&s.name) }),
-        );
+
         put(
             &self.desk.rule_rows,
             d.rules.iter().map(|r| RuleRow {
@@ -709,7 +836,7 @@ impl State {
             let on = self.follows(id);
             let note = match id.as_str() {
                 QK if on && self.desk.keyboard_lost => "Does not answer. Close QwertyKey Studio",
-                QK if on && d.music_light => "Holds the colour, no beat",
+                QK if on && (d.music_light || d.screen_light || d.game_light) => "Holds the colour of the desk",
                 _ => "",
             };
             let level = if id == "headset" { d.levels.get(id).copied().unwrap_or(self.light().brightness) } else { d.level(id) };
@@ -719,18 +846,30 @@ impl State {
         let [r, g, b] = d.color.filter(|c| *c != RAINBOW).unwrap_or(COLOURS[4].1);
         ui.set_tint(slint::Color::from_rgb_u8(r, g, b));
         self.sync_mixer();
+        ui.set_resting(match self.desk.rest { None => 0, Some(Why::Locked) => 1, Some(Why::Away) => 2, Some(Why::Night) => 3, Some(Why::Trial) => 4 });
+        ui.set_rest_away(d.rest.away.into());
+        ui.set_rest_options(ModelRc::from([d.rest.locked, d.rest.night, d.rest.keyboard].as_slice()));
+        ui.set_has_keys(self.desk.lamp_ids.borrow().iter().any(|id| id == QK));
         ui.set_painted(d.color.is_some());
         ui.set_here(!d.off);
-        ui.set_scene(d.scene.as_deref().unwrap_or_default().into());
-        ui.set_options(ModelRc::from([d.popups, d.battery_alerts, d.follow, d.mute_light, d.spectrum, d.music_light].as_slice()));
+
+        ui.set_options(ModelRc::from([d.popups, d.battery_alerts, d.follow, d.mute_light, d.spectrum, d.music_light, d.screen_light, d.game_light].as_slice()));
         ui.set_autopilot(d.autopilot);
+        ui.set_front_only(self.s.control.front_only);
         ui.set_has_mouse(self.mice().next().is_some());
     }
 
-    fn sync_mixer(&self) {
+    pub(super) fn sync_mixer(&self) {
+        let outputs = self.windows.as_ref().map(|w| w.outputs.as_slice()).unwrap_or_default();
+        let place = |exe: &str| match self.s.control.routes.get(exe) {
+            None => 0,
+            // Not connected now: Windows uses the usual one meanwhile.
+            Some(id) => outputs.iter().position(|d| d.id.eq_ignore_ascii_case(id)).map_or(-1, |i| i as i32 + 1),
+        };
         put(
             &self.desk.mixer_rows,
             self.desk.mixer.iter().map(|a| MixerRow {
+                place: if a.exe.is_empty() { -2 } else { place(&a.exe) },
                 name: a.name().into(),
                 level: a.level as f32,
                 muted: a.muted,
@@ -740,41 +879,20 @@ impl State {
         );
         let ui = Desk::get(&self.ui);
         ui.set_groups(ModelRc::from(self.s.control.groups.map(f32::from).as_slice()));
+        crate::Tools::get(&self.ui).set_balance(levels::balance(&self.s.control) as f32);
+        let places: Vec<slint::SharedString> = outputs.iter().map(|d| d.label().into()).collect();
+        let there = ui.get_outputs();
+        if !slint::Model::iter(&there).eq(places.iter().cloned()) {
+            ui.set_outputs(ModelRc::from(places.as_slice()));
+        }
         ui.set_remember(self.s.control.remember);
     }
 
-    fn save_scene(&mut self, name: &str, parts: [bool; 5]) {
-        let name = name.trim();
-        if name.is_empty() {
-            return;
-        }
-        if !parts.contains(&true) {
-            return self.say("Choose what the scene should keep.");
-        }
-        let scene = self.capture(name, parts);
-        self.s.desk.put(scene);
-        self.s.desk.scene = Some(name.into());
-        self.dirty();
-        self.say(format!("Scene “{name}” saved"));
-        self.sync();
-    }
-
-    /// One scene for every profile, to start with.
-    fn starter_scenes(&mut self) {
-        for p in self.s.profiles.clone() {
-            if self.s.desk.scenes.iter().all(|s| s.name != p.name) {
-                let light = p.light.map(|l| Paint::Color(l.color));
-                self.s.desk.put(DeskScene { name: p.name.clone(), profile: Some(p.name.clone()), sound: Some(p), light, ..DeskScene::default() });
-            }
-        }
-        self.dirty();
-        self.sync();
-    }
 
     /// Returns whether it was understood.
     fn add_rule(&mut self, kind: i32, first: &str, second: &str, scene: i32, back: bool) -> bool {
-        let Some(scene) = self.s.desk.scenes.get(scene.max(0) as usize).map(|s| s.name.clone()) else {
-            self.say("Save a scene first.");
+        let Some(scene) = self.setups().get(scene.max(0) as usize).cloned() else {
+            self.say("Save a profile first.");
             return false;
         };
         let when = match kind {
@@ -788,6 +906,7 @@ impl State {
             self.say(if kind == 0 { "Choose or type an app." } else { "Type two different times, such as 22:00 and 07:00." });
             return false;
         };
+        self.rule_scene(&scene);
         self.s.desk.add(when, scene, back);
         self.dirty();
         self.sync();
@@ -804,12 +923,50 @@ impl State {
         self.desk.mixer_set = Some(Instant::now());
         self.sync_mixer();
         let Some(output) = self.windows.as_ref().and_then(|w| w.output.clone()).filter(|_| !engine::demo()) else { return };
-        if let Err(e) = mixer::set(&output, &exe, level, muted) {
+        if let Err(e) = mixer::set(&output, &self.s.control.routes, &exe, level, muted) {
             self.say(format!("The volume could not be changed: {e}"));
         }
     }
 
-    fn restore(&mut self, path: PathBuf) {
+    /// What Windows says about where programs play.
+    fn on_routes(&mut self, places: Vec<(String, Option<String>)>) {
+        if engine::demo() {
+            return;
+        }
+        for (exe, place) in places {
+            let routes = &mut self.s.control.routes;
+            let changed = match place {
+                Some(p) => routes.insert(exe, p.clone()) != Some(p),
+                None => routes.remove(&exe).is_some(),
+            };
+            if changed {
+                self.dirty();
+            }
+        }
+    }
+
+    /// The outputs an app can play on: the one Windows uses, then each of them.
+    fn send_app(&mut self, i: i32, place: i32) {
+        let Some(exe) = self.desk.mixer.get(i.max(0) as usize).map(|a| a.exe.clone()).filter(|e| !e.is_empty()) else { return };
+        let place = self.windows.as_ref().and_then(|w| w.outputs.get((place - 1).max(0) as usize).filter(|_| place > 0));
+        let (id, name) = (place.map(|d| d.id.to_lowercase()), place.map(|d| d.label()));
+        if !engine::demo() && let Err(e) = route::set(&exe, id.as_deref()) {
+            return self.say(e);
+        }
+        self.say(match &name {
+            Some(n) => format!("{} plays through {n}. Some apps move only after a restart", mixer::name(&exe)),
+            None => format!("{} follows Windows again", mixer::name(&exe)),
+        });
+        match id {
+            Some(id) => self.s.control.routes.insert(exe, id),
+            None => self.s.control.routes.remove(&exe),
+        };
+        self.desk.mixer_set = Some(Instant::now());
+        self.dirty();
+        self.sync_mixer();
+    }
+
+    pub(super) fn restore(&mut self, path: PathBuf) {
         // What is not saved yet belongs in the copy as well.
         self.save_now();
         let new = match self.store.read_backup(&path) {
@@ -829,7 +986,10 @@ impl State {
             self.restart_hotkeys();
         }
         self.paint(false);
+        self.forget_steps();
         self.dirty();
+        self.setups.alone = true;
+        self.speak();
         self.sync();
         self.tint();
         self.say("Backup restored. Your previous settings are kept in the settings folder.");
@@ -838,15 +998,26 @@ impl State {
     /// Pop-ups, battery alerts, follow the headset, red when muted, spectrum, music.
     pub(super) fn desk_option(&mut self, i: i32) {
         let d = &mut self.s.desk;
-        let all = [&mut d.popups, &mut d.battery_alerts, &mut d.follow, &mut d.mute_light, &mut d.spectrum, &mut d.music_light];
+        let all = [&mut d.popups, &mut d.battery_alerts, &mut d.follow, &mut d.mute_light, &mut d.spectrum, &mut d.music_light, &mut d.screen_light, &mut d.game_light];
         let Some(o) = all.into_iter().nth(i as usize) else { return };
         *o = !*o;
         let on = *o;
-        d.off &= !(matches!(i, 3 | 5) && on);
+        d.off &= !(matches!(i, 3 | 5..=7) && on);
         self.music_tick();
         self.paint(false);
         self.dirty();
         self.sync();
+        if i == 7 && !engine::demo() {
+            match game_state::connect(on) {
+                Ok(g) if on && g.is_empty() => self.say("No game that can do this was found in Steam. It works with Counter-Strike 2 and Dota 2."),
+                Ok(g) if on => {
+                    let dota = if g.contains(&"Dota 2") { " Dota 2 also needs -gamestateintegration in its launch options." } else { "" };
+                    self.say(format!("{} will tell this app about health and more from its next start.{dota}", g.join(" and ")));
+                }
+                Ok(_) => {}
+                Err(e) => self.say(e),
+            }
+        }
         if i == 0 && on {
             self.say("Pop-ups appear above your games and apps.");
         }
@@ -854,7 +1025,7 @@ impl State {
 
     pub(super) fn connect_desk(&self) {
         let ui = Desk::get(&self.ui);
-        ui.set_scenes(ModelRc::from(self.desk.scene_rows.clone()));
+
         ui.set_rules(ModelRc::from(self.desk.rule_rows.clone()));
         ui.set_mixer(ModelRc::from(self.desk.mixer_rows.clone()));
         ui.set_dots(ModelRc::from(self.desk.dots.clone()));
@@ -882,19 +1053,9 @@ impl State {
                 });
             };
         }
-        on!(on_choose(i) => |s| if let Some(n) = s.s.desk.scenes.get(i as usize).map(|x| x.name.clone()) {
-            // Once more switches it off again.
-            if s.s.desk.scene.as_ref() == Some(&n) { s.leave_scene() } else { s.choose_scene(&n) }
-        });
+
         on!(on_switch(v) => |s| s.switch_desk(v));
-        on!(on_save(name, sound, devices, lights, mouse, theme) => |s| s.save_scene(&name, [sound, devices, lights, mouse, theme]));
-        on!(on_delete(i) => |s| if let Some(n) = s.s.desk.scenes.get(i as usize).map(|x| x.name.clone()) {
-            s.s.desk.remove(&n);
-            s.say(format!("Scene “{n}” deleted"));
-            s.dirty();
-            s.sync()
-        });
-        on!(on_starters() => |s| s.starter_scenes());
+
         on!(on_set_autopilot(v) => |s| s.set_autopilot(v));
         ui.on_add_rule(|kind, a, b, scene, back| with(|s| s.add_rule(kind, &a, &b, scene, back)).unwrap_or(false));
         on!(on_switch_rule(i) => |s| if let Some(r) = s.s.desk.rules.get_mut(i as usize) { r.on = !r.on; s.dirty(); s.sync() });
@@ -911,10 +1072,12 @@ impl State {
         });
         on!(on_app_level(i, v) => |s| s.change_app(i, Some(v.round() as i32), None));
         on!(on_app_mute(i) => |s| { let m = s.desk.mixer.get(i as usize).is_some_and(|a| a.muted); s.change_app(i, None, Some(!m)) });
+        on!(on_send_app(i, place) => |s| s.send_app(i, place));
         on!(on_group_level(i, v) => |s| { s.set_group((i as usize).min(2), v.round() as i32); s.sync_mixer() });
         on!(on_next_group(i) => |s| if let Some(e) = s.desk.mixer.get(i as usize).map(|a| a.exe.clone()) { s.next_group(&e); s.sync_mixer() });
         on!(on_set_remember(v) => |s| { s.s.control.remember = v; s.dirty(); s.sync_mixer() });
         on!(on_paint(i) => |s| {
+            s.light_up();
             s.s.desk.off &= i < 0;
             s.choose_desk_colour((i >= 0).then(|| COLOURS.get(i as usize).map_or(RAINBOW, |c| c.1)));
             s.paint(false);
@@ -922,18 +1085,36 @@ impl State {
             s.sync()
         });
         on!(on_pick(c) => |s| {
+            s.light_up();
             s.s.desk.off = false;
             s.choose_desk_colour(Some([c.red().max(1), c.green(), c.blue()]));
             s.paint(false);
             s.dirty();
             s.sync()
         });
-        on!(on_switch_lamp(i) => |s| s.switch_lamp(i as usize));
-        on!(on_dim_lamp(i, v) => |s| s.dim_lamp(i as usize, v));
+        on!(on_switch_lamp(i) => |s| { s.light_up(); s.switch_lamp(i as usize) });
+        on!(on_dim_lamp(i, v) => |s| { s.light_up(); s.dim_lamp(i as usize, v) });
+        on!(on_rest_option(what, v) => |s| s.rest_option(what, v));
+        on!(on_rest_time(end, text) => |s| s.rest_time(end, &text));
+        on!(on_look_rest() => |s| {
+            let (ui, r) = (Desk::get(&s.ui), s.s.desk.rest);
+            ui.set_rest_from(desk::clock(r.from).into());
+            ui.set_rest_to(desk::clock(r.to).into())
+        });
+        on!(on_try_rest() => |s| {
+            s.desk.trial = Some(Instant::now() + Duration::from_secs(5));
+            s.desk.rest_look = None
+        });
+        on!(on_light_up() => |s| s.light_up());
         on!(on_option(i) => |s| s.desk_option(i));
         on!(on_copy_code() => |s| {
             let code = desk::to_code(&s.eq());
             s.say(if win::copy_text(&code) { "Code copied. Paste it to a friend." } else { "Windows did not let the code be copied. Try again." })
+        });
+        on!(on_set_front_only(on) => |s| {
+            s.s.control.front_only = on;
+            s.dirty();
+            s.sync_desk();
         });
         on!(on_paste_code() => |s| match win::pasted_text().as_deref().and_then(desk::from_code) {
             Some(e) => {
@@ -946,8 +1127,8 @@ impl State {
         });
         on!(on_backup() => |s| {
             let text = serde_json::to_string_pretty(&s.s).unwrap_or_default();
-            State::pick("Back up everything", Some("OpenPeripherals backup".into()), ("OpenPeripherals backup", "json"), |s, p| s.written(p, text))
+            State::pick("Back up everything", Some("Perimate backup".into()), ("Perimate backup", "json"), |s, p| s.written(p, text))
         });
-        on!(on_restore() => |_s| State::pick("Restore a backup", None, ("OpenPeripherals backup", "json"), State::restore));
+        on!(on_restore() => |_s| State::pick("Restore a backup", None, ("Perimate backup", "json"), State::restore));
     }
 }

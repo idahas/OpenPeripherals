@@ -1,7 +1,8 @@
-import { Label, Theme, Pill, Slide, Toggle, Scroller, Icon } from "widgets.slint";
+import { Label, Theme, Pill, Slide, Toggle, Scroller, Icon, Field } from "widgets.slint";
 import { Extras } from "extras.slint";
 
 export struct Port { value: int, label: string }
+export struct DeviceInfo { name: string, about: string }
 export struct HardwareRow {
     key: int, title: string, value: int, low: int, high: int, step: int,
     automatic: bool, switchable: bool, ports: [Port],
@@ -17,6 +18,51 @@ export global Hub {
     callback configure(bool);
     callback refresh();
     callback rumble();
+    // Saved settings of a camera.
+    in property <[string]> looks;
+    callback wear-look(int);
+    callback save-look(string);
+    callback delete-look(int);
+    // Versions, updates and pairing.
+    in property <[DeviceInfo]> devices;
+    in property <[DeviceInfo]> receivers;
+    in property <int> pairing: -1;
+    in property <string> pair-note;
+    callback look-devices();
+    callback update-device(int);
+    callback pair(int);
+    callback bluetooth();
+}
+
+export component DevicesPanel inherits VerticalLayout {
+    spacing: 12px;
+    init => { Hub.look-devices(); }
+    Label { text: @tr("Versions and updates"); font-weight: 600; }
+    if Hub.devices.length == 0: Label { text: @tr("Nothing here tells its version now. Wake your devices and open this again."); color: Theme.muted; wrap: word-wrap; }
+    Scroller {
+        height: min(4, Hub.devices.length) * 50px; content-height: Hub.devices.length * 50px;
+        for d[i] in Hub.devices: Rectangle {
+            x: 0; y: i * 50px; width: parent.width - 12px; height: 44px; border-radius: 18px; background: Theme.bg;
+            Label { x: 18px; width: parent.width * 0.42; height: 100%; text: d.name; font-weight: 600; overflow: elide; }
+            Label { x: parent.width * 0.46; width: parent.width * 0.28; height: 100%; text: d.about; color: Theme.muted; overflow: elide; }
+            Pill { x: parent.width - self.width - 6px; y: 4px; width: self.preferred-width; text: @tr("Get updates ↗"); clicked => { Hub.update-device(i); } }
+        }
+    }
+    Label { font-size: 13px; color: Theme.muted; wrap: word-wrap; text: @tr("The maker's own page brings the update. A device that gets the wrong one can stop working for good, so this app never writes it itself."); }
+    Rectangle { height: 1px; background: Theme.track; }
+    Label { text: @tr("Pair a wireless device"); font-weight: 600; }
+    for r[i] in Hub.receivers: HorizontalLayout {
+        spacing: 10px; height: 38px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Label { height: 20px; text: r.name; overflow: elide; }
+            Label { height: 17px; text: r.about; font-size: 13px; color: Theme.muted; overflow: elide; }
+        }
+        Pill { text: Hub.pairing == i ? @tr("Stop") : @tr("Pair"); strong: true; enabled: Hub.pairing < 0 || Hub.pairing == i; clicked => { Hub.pair(i); } }
+    }
+    if Hub.receivers.length == 0: Label { text: @tr("No receiver that can be paired here is plugged in."); color: Theme.muted; }
+    if Hub.pair-note != "": Label { text: Hub.pair-note; color: Hub.pairing >= 0 ? Theme.led : Theme.muted; wrap: word-wrap; }
+    HorizontalLayout { alignment: start; Pill { text: @tr("Bluetooth devices ↗"); clicked => { Hub.bluetooth(); } } }
 }
 
 component Adjust inherits Rectangle {
@@ -33,10 +79,10 @@ component Adjust inherits Rectangle {
         HorizontalLayout {
             height: 36px; spacing: 8px;
             Label { text: root.spec.title; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
-            if root.spec.switchable: Toggle { text: "Auto"; on: root.automatic; toggled(v) => { root.automatic = v; } }
+            if root.spec.switchable: Toggle { text: @tr("Auto"); on: root.automatic; toggled(v) => { root.automatic = v; } }
             if root.spec.key != 96: Label { text: root.draft + (root.spec.low == 0 ? " / " + root.spec.high : ""); color: Theme.led; }
             if root.changed-value: Pill {
-                text: root.spec.key == 96 ? "Switch" : "Apply"; strong: true; enabled: !Hub.busy;
+                text: root.spec.key == 96 ? @tr("Switch") : @tr("Apply"); strong: true; enabled: !Hub.busy;
                 clicked => { Hub.write(root.spec.key, root.draft, root.automatic); }
             }
         }
@@ -44,7 +90,7 @@ component Adjust inherits Rectangle {
             label: root.spec.title; minimum: root.spec.low; maximum: root.spec.high; step: root.spec.step; value: root.draft;
             changed-to(v) => { root.draft = round(v); }
         }
-        if root.automatic: Label { text: "Controlled by the camera"; color: Theme.muted; }
+        if root.automatic: Label { text: @tr("Controlled by the camera"); color: Theme.muted; }
         if root.spec.key == 96: HorizontalLayout {
             alignment: start; spacing: 4px;
             for port in root.spec.ports: Pill { text: port.label; on: root.draft == port.value; clicked => { root.draft = port.value; } }
@@ -118,20 +164,32 @@ export component HardwarePanel inherits Rectangle {
         if root.pad: VerticalLayout {
             spacing: 18px;
             Label { text: Hub.pad-note; wrap: word-wrap; color: Theme.led; }
-            for i in 2: Label { text: (i == 0 ? "Left" : "Right") + " stick   " + round(Hub.axes[i*2]*100) + " / " + round(Hub.axes[i*2+1]*100) + "     ·     Trigger " + round(Hub.axes[4+i]*100) + "%"; }
-            Label { text: "Test deadzone   " + root.dead + "%"; font-weight: 600; }
-            Slide { label: "Test deadzone"; minimum: 0; maximum: 50; value: root.dead; changed-to(v) => { root.dead = round(v); } }
-            Label { text: "Move each stick outside the circle to light it up. This test leaves game settings unchanged."; color: Theme.muted; wrap: word-wrap; }
-            HorizontalLayout { alignment: start; Pill { text: "Test vibration"; strong: true; enabled: !Hub.busy; clicked => { Hub.rumble(); } } }
+            for i in 2: Label { text: (i == 0 ? @tr("Left") : @tr("Right")) + " stick   " + round(Hub.axes[i*2]*100) + " / " + round(Hub.axes[i*2+1]*100) + "     ·     Trigger " + round(Hub.axes[4+i]*100) + "%"; }
+            Label { text: @tr("Test deadzone   ") + root.dead + "%"; font-weight: 600; }
+            Slide { label: @tr("Test deadzone"); minimum: 0; maximum: 50; value: root.dead; changed-to(v) => { root.dead = round(v); } }
+            Label { text: @tr("Move each stick outside the circle to light it up. This test leaves game settings unchanged."); color: Theme.muted; wrap: word-wrap; }
+            HorizontalLayout { alignment: start; Pill { text: @tr("Test vibration"); strong: true; enabled: !Hub.busy; clicked => { Hub.rumble(); } } }
         }
         if !root.pad: VerticalLayout {
             spacing: 10px;
-            Label { color: Theme.muted; wrap: word-wrap; text: root.camera ? "Camera controls · No video is recorded." : "DDC/CI · Switching inputs can disconnect this display."; }
+            Label { color: Theme.muted; wrap: word-wrap; text: root.camera ? @tr("Camera controls · No video is recorded.") : @tr("DDC/CI · Switching inputs can disconnect this display."); }
             Scroller {
-                height: min(360px, Hub.rows.length * 120px); content-height: Hub.rows.length * 120px;
+                height: min(root.camera ? 240px : 360px, Hub.rows.length * 120px); content-height: Hub.rows.length * 120px;
                 for setting[i] in Hub.rows: Adjust { y: i * 120px; width: parent.width - 14px; spec: setting; }
             }
-            HorizontalLayout { alignment: start; Pill { text: "Refresh"; on: true; enabled: !Hub.busy; clicked => { Hub.refresh(); } } }
+            if root.camera && Hub.looks.length > 0: HorizontalLayout {
+                spacing: 4px; alignment: start;
+                for l[i] in Hub.looks: HorizontalLayout {
+                    Pill { text: l; limit: 120px; on: true; enabled: !Hub.busy; clicked => { Hub.wear-look(i); } }
+                    Pill { text: "×"; width: 30px; accessible-label: @tr("Delete ") + l; clicked => { Hub.delete-look(i); } }
+                }
+            }
+            if root.camera: HorizontalLayout {
+                spacing: 8px;
+                look-name := Field { horizontal-stretch: 1; hint: @tr("Name for these settings"); accepted(t) => { Hub.save-look(t); self.text = ""; } }
+                Pill { y: 2px; text: @tr("Save"); on: true; enabled: look-name.text != "" && Hub.rows.length > 0; clicked => { Hub.save-look(look-name.text); look-name.text = ""; } }
+            }
+            HorizontalLayout { alignment: start; Pill { text: @tr("Refresh"); on: true; enabled: !Hub.busy; clicked => { Hub.refresh(); } } }
         }
         if Hub.status != "": Label { text: Hub.status; wrap: word-wrap; color: Theme.muted; }
     }

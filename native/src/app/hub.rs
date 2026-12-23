@@ -10,8 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-enum Action {
+pub(super) enum Action {
     Read,
+    /// All settings of a camera at once.
+    Many(Vec<(i32, i32, bool)>),
     Set(i32, i32, bool),
     Rumble,
 }
@@ -22,6 +24,8 @@ pub(super) struct Runtime {
     pub lights: Vec<Device>,
     pub homes: std::collections::BTreeMap<String, String>,
     selected: String,
+    /// What the camera told last.
+    pub values: Vec<(i32, i32, bool)>,
     light: String,
     serial: u64,
     next: Option<Instant>,
@@ -64,6 +68,13 @@ fn execute(id: &str, job: Action) -> Result<(Vec<hardware::Control>, &'static st
                 .ok_or("Select a controller.")?;
             pad::rumble(slot)?;
             Ok((vec![], "Vibration test finished."))
+        }
+        Action::Many(all) => {
+            let mut refused = false;
+            for one in all {
+                refused |= camera::controls(id, Some(one)).is_err();
+            }
+            Ok((camera::controls(id, None)?, if refused { "The camera did not take all of them." } else { "Read back from device." }))
         }
         Action::Read | Action::Set(..) => {
             let write = match job {
@@ -112,6 +123,7 @@ impl State {
                         p.set_busy(false);
                         match result {
                             Ok((values, note)) => {
+                                s.hub.values = values.iter().map(|v| (v.key, v.value, v.auto)).collect();
                                 p.set_rows(rows(values));
                                 p.set_status(note.into())
                             }
@@ -144,7 +156,7 @@ impl State {
             });
         });
     }
-    fn job(&mut self, job: Action) {
+    pub(super) fn job(&mut self, job: Action) {
         let id = self.ui.get_hardware_id().to_string();
         if id.is_empty() || id != self.hub.selected || openperipherals::engine::demo() {
             return;
@@ -198,6 +210,8 @@ impl State {
         if self.hub.selected != id {
             self.hub.selected = id.clone();
             self.hub.serial = self.hub.serial.wrapping_add(1);
+            self.hub.values.clear();
+            self.show_looks();
             p.set_rows(ModelRc::default());
             p.set_busy(false);
             p.set_status("".into());

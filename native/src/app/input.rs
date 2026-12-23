@@ -87,9 +87,31 @@ impl Setting {
         }
     }
 }
+/// The thresholds of the pointer and whether it accelerates at all.
+fn mouse() -> Option<[i32; 3]> {
+    let mut v = [0i32; 3];
+    let ok = unsafe { SystemParametersInfoW(SPI_GETMOUSE, 0, v.as_mut_ptr().cast(), 0) };
+    (ok != 0).then_some(v)
+}
+
+fn accelerate(old: i32, on: bool) -> i32 {
+    if mouse().map(|v| i32::from(v[2] != 0)) != Some(old) {
+        return -2;
+    }
+    // What Windows itself writes for "Enhance pointer precision".
+    let mut v = if on { [6, 10, 1] } else { [0; 3] };
+    unsafe { SystemParametersInfoW(SPI_SETMOUSE, 0, v.as_mut_ptr().cast(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+    if mouse() == Some(v) { i32::from(on) } else { -1 }
+}
+
+const ACCELERATION: i32 = 4;
+
 pub(super) fn connect(ui: &MainWindow) {
     let panel = InputPrefs::get(ui);
     panel.on_read(|id| {
+        if id == ACCELERATION {
+            return mouse().map_or(-1, |v| i32::from(v[2] != 0));
+        }
         OPTIONS
             .get(id as usize)
             .and_then(|s| s.read())
@@ -98,6 +120,9 @@ pub(super) fn connect(ui: &MainWindow) {
     panel.on_apply(|id, old, n| {
         if openperipherals::engine::demo() {
             return -1;
+        }
+        if id == ACCELERATION {
+            return accelerate(old, n == 1);
         }
         OPTIONS.get(id as usize).map_or(-1, |s| s.apply(old, n))
     });

@@ -1,5 +1,6 @@
 //! The volume of each program, as in Windows' own volume mixer.
 use crate::{sound, win};
+use std::collections::BTreeMap;
 use windows::{
     Win32::Media::Audio::{
         AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, ISimpleAudioVolume,
@@ -57,11 +58,31 @@ fn sessions(output: &str) -> Result<Vec<(String, bool, ISimpleAudioVolume)>> {
     Ok(found)
 }
 
-/// Every program with sound on this output. One with several streams is listed once.
-pub fn read(output: &str) -> Result<Vec<App>> {
+/// Programs that play somewhere else than the others: file name and output.
+pub type Routes = BTreeMap<String, String>;
+
+/// The sound of this output, and that of the programs with an output of their own.
+fn everywhere(output: &str, routes: &Routes) -> Result<Vec<(String, bool, ISimpleAudioVolume)>> {
+    let mut all = sessions(output)?;
+    let mut places: Vec<&String> = routes.values().filter(|o| !o.eq_ignore_ascii_case(output)).collect();
+    places.sort();
+    places.dedup();
+    for place in places {
+        // One that is not connected has nothing to say.
+        let there: Vec<_> = sessions(place).unwrap_or_default().into_iter().filter(|(exe, ..)| routes.get(exe) == Some(place)).collect();
+        // What it left behind on the usual output is silent.
+        all.retain(|(exe, playing, _)| *playing || !there.iter().any(|t| t.0 == *exe));
+        all.extend(there);
+    }
+    Ok(all)
+}
+
+/// Every program with sound on this output, and those sent elsewhere. One with several streams is
+/// listed once.
+pub fn read(output: &str, routes: &Routes) -> Result<Vec<App>> {
     let _com = sound::Com::new();
     let mut apps: Vec<App> = vec![];
-    for (exe, playing, v) in sessions(output)? {
+    for (exe, playing, v) in everywhere(output, routes)? {
         let (level, muted) = unsafe { ((v.GetMasterVolume()? * 100.).round() as i32, v.GetMute()?.as_bool()) };
         match apps.iter_mut().find(|a| a.exe == exe) {
             Some(a) => {
@@ -76,9 +97,9 @@ pub fn read(output: &str) -> Result<Vec<App>> {
     Ok(apps)
 }
 
-pub fn set(output: &str, exe: &str, level: Option<i32>, muted: Option<bool>) -> Result<()> {
+pub fn set(output: &str, routes: &Routes, exe: &str, level: Option<i32>, muted: Option<bool>) -> Result<()> {
     let _com = sound::Com::new();
-    for (_, _, v) in sessions(output)?.into_iter().filter(|(e, _, _)| e == exe) {
+    for (_, _, v) in everywhere(output, routes)?.into_iter().filter(|(e, _, _)| e == exe) {
         unsafe {
             if let Some(l) = level {
                 v.SetMasterVolume(l.clamp(0, 100) as f32 / 100., std::ptr::null())?;
@@ -92,12 +113,12 @@ pub fn set(output: &str, exe: &str, level: Option<i32>, muted: Option<bool>) -> 
 }
 
 /// Several programs at once: file name, level and whether it is muted.
-pub fn set_all(output: &str, all: &[(String, i32, bool)]) -> Result<()> {
+pub fn set_all(output: &str, routes: &Routes, all: &[(String, i32, bool)]) -> Result<()> {
     if all.is_empty() {
         return Ok(());
     }
     let _com = sound::Com::new();
-    for (exe, _, v) in sessions(output)? {
+    for (exe, _, v) in everywhere(output, routes)? {
         if let Some((_, level, muted)) = all.iter().find(|a| a.0 == exe) {
             unsafe {
                 v.SetMasterVolume((*level).clamp(0, 100) as f32 / 100., std::ptr::null())?;
@@ -110,6 +131,14 @@ pub fn set_all(output: &str, all: &[(String, i32, bool)]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Reads only. What plays now also plays when nothing is sent elsewhere.
+    #[test]
+    fn an_output_that_is_gone_does_no_harm() {
+        let Some(output) = crate::sound::read().and_then(|s| s.output) else { return };
+        let gone = super::Routes::from([("x.exe".to_string(), "{0.0.0.00000000}.{b1234567-0000-0000-0000-000000000002}".to_string())]);
+        assert!(super::read(&output, &gone).is_ok());
+    }
+
     #[test]
     fn programs_get_readable_names() {
         assert_eq!(["discord.exe", "", "x"].map(super::name), ["Discord", "System sounds", "X"]);

@@ -9,6 +9,22 @@ pub struct Battery {
     pub level: u8,
     pub tooltip: String,
     pub style: u8,
+    pub color: [u8; 3],
+}
+
+/// What each kind of device has until the user chooses something else.
+pub const USUAL: [[u8; 3]; 3] = [[255, 184, 59], [94, 225, 222], [196, 160, 255]];
+
+/// The colour of a battery. One that is nearly empty is always red.
+pub fn color(own: &[Option<[u8; 3]>; 3], by_charge: bool, kind: u8, level: u8) -> [u8; 3] {
+    let kind = kind.min(2) as usize;
+    match level {
+        0..=15 => [255, 100, 103],
+        16..=35 if by_charge => [255, 154, 60],
+        36..=60 if by_charge => [255, 224, 77],
+        _ if by_charge => [75, 224, 122],
+        _ => own[kind].unwrap_or(USUAL[kind]),
+    }
 }
 
 pub(super) struct Entry {
@@ -42,7 +58,7 @@ impl Entry {
 
 impl Battery {
     fn icon(&self) -> Option<Icon> {
-        Icon::from_rgba(pixels(self.style, self.kind, self.level), 32, 32).ok()
+        Icon::from_rgba(pixels(self.style, self.kind, self.level, self.color), 32, 32).ok()
     }
 }
 
@@ -61,12 +77,8 @@ const DIGITS: [[u8; 5]; 10] = [
 ];
 
 /// The picture fills all it gets, since Windows shows it no larger than its place next to the clock.
-pub fn pixels(style: u8, kind: u8, level: u8) -> Vec<u8> {
-    let accent = if level <= 15 {
-        [255, 100, 103, 255]
-    } else {
-        [[255, 184, 59, 255], [94, 225, 222, 255], [196, 160, 255, 255]][kind.min(2) as usize]
-    };
+pub fn pixels(style: u8, kind: u8, level: u8, [r, g, b]: [u8; 3]) -> Vec<u8> {
+    let accent = [r, g, b, 255];
     let ink = [12, 39, 49, 255];
     let white = [237, 251, 255, 255];
     let digits = level.min(100).to_string();
@@ -149,7 +161,18 @@ pub fn pixels(style: u8, kind: u8, level: u8) -> Vec<u8> {
 mod tests {
     use super::*;
     #[test]
+    fn colours() {
+        let own = [None, Some([1, 2, 3]), None];
+        assert_eq!(color(&own, false, 1, 62), [1, 2, 3]);
+        assert_eq!(color(&own, false, 0, 62), USUAL[0]);
+        assert_eq!(color(&own, false, 1, 9), color(&own, true, 0, 9), "nearly empty is red");
+        let by = |l| color(&own, true, 1, l);
+        assert!(by(90) != by(50) && by(50) != by(30) && by(30) != by(10));
+    }
+
+    #[test]
     fn tray_styles_and_readings_are_distinct() {
+        let pixels = |style, kind, level| pixels(style, kind, level, USUAL[kind as usize]);
         for style in 0..3 {
             let mouse = pixels(style, 1, 62);
             assert_eq!(mouse.len(), 4096);

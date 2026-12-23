@@ -1,18 +1,30 @@
-// Scenes and what chooses them, the volume of each app, and one colour for every light.
-import { Pictures, Theme, Label, Pill, Spectrum, Swatch, Slide, Toggle, Field, Scroller, Icon } from "widgets.slint";
+// What chooses a profile, the volume of each app, and one colour for every light.
+import { Pictures, Names, Theme, Label, Pill, Spectrum, Swatch, Slide, Toggle, Field, Scroller, Icon, Round } from "widgets.slint";
+import { Balance } from "tools.slint";
+import { Preference, Acceleration, Group } from "input.slint";
 
-export struct SceneRow { name: string, about: string, on: bool }
+
 export struct RuleRow { text: string, scene: string, on: bool, active: bool }
-export struct MixerRow { name: string, level: float, muted: bool, playing: bool, group: string }
+// Place: 0 for the output Windows uses, then its outputs from 1. -1: not connected, -2: cannot be chosen.
+export struct MixerRow { place: int, name: string, level: float, muted: bool, playing: bool, group: string }
 // One device with lights: whether it uses the light of the desk, and how bright.
 export struct LampRow { name: string, icon: string, on: bool, level: float, step: float, note: string }
 export struct AimResult { sensitivity: string, turn: string }
 export struct Dot { color: color, name: string, on: bool, rainbow: bool }
 
 export global Desk {
-    in-out property <int> tab;
-    in property <string> scene;
-    in property <[SceneRow]> scenes;
+    // Matching another mouse: 1 or 2 while a swipe is awaited.
+    in property <int> swiping;
+    in property <int> old-swipe;
+    in property <int> match-dpi;
+    // What to do next, once it has begun.
+    in property <string> match-note;
+    callback swipe(int);
+    callback use-match();
+    // 1 Autopilot, 2 Lights, 3 Alerts.
+    in-out property <int> tab: 2;
+    // The profiles that a rule can choose.
+    in property <[string]> profiles;
     in property <[RuleRow]> rules;
     in property <[MixerRow]> mixer;
     in property <[Dot]> dots;
@@ -30,11 +42,10 @@ export global Desk {
     // Pop-ups, battery alerts, follow the headset, red when muted, spectrum, music.
     in property <[bool]> options;
     in property <string> bars;
-    callback choose(int);
-    callback save(string, bool, bool, bool, bool, bool);
-    callback delete(int);
-    callback starters();
+
     callback set-autopilot(bool);
+    in property <bool> front-only;
+    callback set-front-only(bool);
     callback add-rule(int, string, string, int, bool) -> bool;
     callback switch-rule(int);
     callback delete-rule(int);
@@ -46,10 +57,26 @@ export global Desk {
     in property <[float]> groups;
     in property <bool> remember;
     callback group-level(int, float);
+    // Every output there is, and which one an app plays on: 0 is the one Windows uses.
+    in property <[string]> outputs;
+    callback send-app(int, int);
     callback next-group(int);
     callback set-remember(bool);
     callback paint(int);
     in property <color> tint;
+    // Lights that go dark by themselves. Resting: 0 no, 1 locked, 2 away, 3 at night, 4 only a try.
+    in property <int> resting;
+    in property <int> rest-away;
+    // While locked, at night, the keyboard as well.
+    in property <[bool]> rest-options;
+    in property <string> rest-from;
+    in property <string> rest-to;
+    in property <bool> has-keys;
+    callback rest-option(int, int);
+    callback rest-time(bool, string);
+    callback look-rest();
+    callback try-rest();
+    callback light-up();
     callback pick(color);
     callback option(int);
     callback compare(bool);
@@ -73,47 +100,6 @@ component Line inherits Rectangle {
     background: Theme.bg;
 }
 
-component Scenes inherits VerticalLayout {
-    property <bool> sound: true;
-    property <bool> devices: true;
-    property <bool> lights: true;
-    property <bool> mouse;
-    property <bool> theme;
-    spacing: 14px;
-    Note { text: "A scene is your whole desk at one moment. Choose it here, next to the clock, or with a shortcut button."; }
-    if Desk.scenes.length == 0: Pill { text: "Start with scenes from my profiles"; strong: true; clicked => { Desk.starters(); } }
-    if Desk.scenes.length > 0: Scroller {
-        height: min(4, Desk.scenes.length) * 66px;
-        content-height: Desk.scenes.length * 66px;
-        for s[i] in Desk.scenes: Line {
-            x: 0; y: i * 66px; width: parent.width - 12px;
-            background: s.on || area.has-hover ? Theme.track : Theme.bg;
-            accessible-role: button;
-            accessible-label: (s.on ? "Leave scene " : "Use scene ") + s.name;
-            accessible-action-default => { Desk.choose(i); }
-            area := TouchArea { mouse-cursor: pointer; clicked => { Desk.choose(i); } }
-            Rectangle { x: 14px; width: 4px; height: 26px; border-radius: 2px; background: s.on ? Theme.led : transparent; }
-            Label { x: 30px; y: 8px; height: 22px; width: parent.width - 150px; text: s.name; font-weight: 600; overflow: elide; }
-            Label { x: 30px; y: 30px; height: 20px; width: parent.width - 150px; text: s.on ? "In use  ·  Click to switch it off" : s.about; font-size: 13px; color: Theme.muted; overflow: elide; }
-            Pill { x: parent.width - 98px; width: 86px; text: "Delete"; clicked => { Desk.delete(i); } }
-        }
-    }
-    HorizontalLayout {
-        spacing: 6px; alignment: start;
-        Label { text: "Keep"; color: Theme.muted; }
-        Pill { text: "Sound"; on: root.sound; clicked => { root.sound = !root.sound; } }
-        Pill { text: "Devices and volume"; on: root.devices; clicked => { root.devices = !root.devices; } }
-        Pill { text: "Lights"; on: root.lights; clicked => { root.lights = !root.lights; } }
-        if Desk.has-mouse: Pill { text: "Mouse DPI"; on: root.mouse; clicked => { root.mouse = !root.mouse; } }
-        Pill { text: "Theme of this app"; on: root.theme; clicked => { root.theme = !root.theme; } }
-    }
-    HorizontalLayout {
-        spacing: 10px;
-        name := Field { horizontal-stretch: 1; hint: "Name, or an existing one to update it"; accepted(t) => { Desk.save(t, root.sound, root.devices, root.lights, root.mouse, root.theme); self.text = ""; } }
-        Pill { y: 2px; text: "Save as it is now"; on: true; enabled: name.text != ""; clicked => { Desk.save(name.text, root.sound, root.devices, root.lights, root.mouse, root.theme); name.text = ""; } }
-    }
-}
-
 component Autopilot inherits VerticalLayout {
     property <int> kind;
     property <int> scene;
@@ -122,8 +108,12 @@ component Autopilot inherits VerticalLayout {
     property <string> second;
     spacing: 12px;
     init => { Desk.look-apps(); }
-    Toggle { text: "Autopilot"; on: Desk.autopilot; toggled(v) => { Desk.set-autopilot(v); } }
-    if Desk.rules.length == 0: Note { text: "Let a game, the time or your headset choose the scene. When it ends, your desk goes back to how it was. What you changed meanwhile stays."; }
+    HorizontalLayout {
+        spacing: 26px; alignment: start;
+        Toggle { text: @tr("Autopilot"); on: Desk.autopilot; toggled(v) => { Desk.set-autopilot(v); } }
+        Toggle { text: @tr("Only while the app is in front"); on: Desk.front-only; toggled(v) => { Desk.set-front-only(v); } }
+    }
+    if Desk.rules.length == 0: Note { text: @tr("Let a game, the time or your headset choose the profile. When it ends, your desk goes back to how it was. What you changed meanwhile stays."); }
     if Desk.rules.length > 0: Scroller {
         height: min(3, Desk.rules.length) * 50px;
         content-height: Desk.rules.length * 50px;
@@ -134,23 +124,23 @@ component Autopilot inherits VerticalLayout {
             Label { x: 28px; width: parent.width - 290px; height: 100%; text: r.text + "  →  " + r.scene; overflow: elide; }
             HorizontalLayout {
                 x: parent.width - self.width - 8px; y: 4px; width: self.preferred-width; height: 36px;
-                if i > 0: Pill { text: "First"; clicked => { Desk.first-rule(i); } }
-                Pill { text: r.on ? "On" : "Off"; on: r.on; clicked => { Desk.switch-rule(i); } }
-                Pill { text: "Delete"; clicked => { Desk.delete-rule(i); } }
+                if i > 0: Pill { text: @tr("First"); clicked => { Desk.first-rule(i); } }
+                Pill { text: r.on ? @tr("On") : @tr("Off"); on: r.on; clicked => { Desk.switch-rule(i); } }
+                Pill { text: @tr("Delete"); clicked => { Desk.delete-rule(i); } }
             }
         }
     }
-    if Desk.rules.length > 1: Note { text: "If several apply, the one higher up wins."; font-size: 13px; }
-    if Desk.scenes.length == 0: Note { text: "Save a scene first, then choose when it should start."; }
-    if Desk.scenes.length > 0: HorizontalLayout {
+    if Desk.rules.length > 1: Note { text: @tr("If several apply, the one higher up wins."); font-size: 13px; }
+    if Desk.profiles.length == 0: Note { text: @tr("Save a profile first, then choose when it should start. The button in the lower left corner does it."); }
+    if Desk.profiles.length > 0: HorizontalLayout {
         spacing: 4px; alignment: start;
-        Label { text: "When"; color: Theme.muted; }
-        for t[i] in ["App runs", "Time", "Headset on", "Headset off", "Low battery"]: Pill {
+        Label { text: @tr("When"); color: Theme.muted; }
+        for t[i] in [@tr("App runs"), @tr("Time"), @tr("Headset on"), @tr("Headset off"), @tr("Low battery")]: Pill {
             text: t; on: root.kind == i;
             clicked => { root.kind = i; root.first = ""; root.second = ""; }
         }
     }
-    if Desk.scenes.length > 0 && root.kind == 0: VerticalLayout {
+    if Desk.profiles.length > 0 && root.kind == 0: VerticalLayout {
         spacing: 6px;
         for row in ceil(Desk.apps.length / 4): HorizontalLayout {
             spacing: 4px; alignment: start;
@@ -162,36 +152,53 @@ component Autopilot inherits VerticalLayout {
                 }
             }
         }
-        Field { hint: "Or type its file name, such as cs2.exe"; edited(t) => { root.first = t; } }
+        Field { hint: @tr("Or type its file name, such as cs2.exe"); edited(t) => { root.first = t; } }
     }
-    if Desk.scenes.length > 0 && root.kind == 1: HorizontalLayout {
+    if Desk.profiles.length > 0 && root.kind == 1: HorizontalLayout {
         spacing: 10px; alignment: start;
-        Field { width: 150px; hint: "From 22:00"; edited(t) => { root.first = t; } }
-        Field { width: 150px; hint: "To 07:00"; edited(t) => { root.second = t; } }
+        Field { width: 150px; hint: @tr("From 22:00"); edited(t) => { root.first = t; } }
+        Field { width: 150px; hint: @tr("To 07:00"); edited(t) => { root.second = t; } }
     }
-    if Desk.scenes.length > 0: HorizontalLayout {
+    if Desk.profiles.length > 0: HorizontalLayout {
         spacing: 8px;
         Pill {
-            property <int> at: min(root.scene, Desk.scenes.length - 1);
-            text: "Scene · " + Desk.scenes[self.at].name; on: true; limit: 230px;
-            clicked => { root.scene = mod(self.at + 1, Desk.scenes.length); }
+            property <int> at: min(root.scene, Desk.profiles.length - 1);
+            text: @tr("Profile · ") + Desk.profiles[self.at]; on: true; limit: 230px;
+            clicked => { root.scene = mod(self.at + 1, Desk.profiles.length); }
         }
-        Toggle { y: 3px; text: "Go back afterwards"; on: root.back; toggled(v) => { root.back = v; } }
+        Toggle { y: 3px; text: @tr("Go back afterwards"); on: root.back; toggled(v) => { root.back = v; } }
         Rectangle { horizontal-stretch: 1; }
         Pill {
-            text: "Add"; strong: true;
+            text: @tr("Add"); strong: true;
             clicked => {
-                if (Desk.add-rule(root.kind, root.first, root.second, min(root.scene, Desk.scenes.length - 1), root.back)) { root.first = ""; }
+                if (Desk.add-rule(root.kind, root.first, root.second, min(root.scene, Desk.profiles.length - 1), root.back)) { root.first = ""; }
             }
         }
     }
 }
 
+// One output an app can play on.
+component Place inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 32px; border-radius: 16px;
+    background: on ? Theme.led : area.has-hover ? Theme.track : Theme.panel;
+    accessible-role: button; accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    Label { x: 14px; width: parent.width - 28px; height: 100%; text: root.text; font-size: 13px; overflow: elide; color: root.on ? Theme.bg : Theme.text; }
+    area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component Mixer inherits VerticalLayout {
+    // The app whose outputs are shown.
+    property <int> open: -1;
+    property <length> more: open < 0 || open >= Desk.mixer.length ? 0px : ceil((Desk.outputs.length + 1) / 2) * 38px + 8px;
     spacing: 12px;
+    Balance { }
     HorizontalLayout {
         spacing: 20px; height: 46px;
-        for name[i] in ["Games", "Chat", "Music"]: VerticalLayout {
+        for name[i] in [@tr("Games"), @tr("Chat"), @tr("Music")]: VerticalLayout {
             horizontal-stretch: 1;
             HorizontalLayout {
                 height: 20px;
@@ -201,25 +208,71 @@ export component Mixer inherits VerticalLayout {
             Slide { label: name + " volume"; value: Desk.groups[i]; changed-to(v) => { Desk.group-level(i, v); } }
         }
     }
-    if Desk.mixer.length == 0: Note { text: "Apps appear here once they play sound on your current output."; }
+    if Desk.mixer.length == 0: Note { text: @tr("Apps appear here once they play sound on your current output."); }
     if Desk.mixer.length > 0: Scroller {
-        height: min(5, Desk.mixer.length) * 54px;
-        content-height: Desk.mixer.length * 54px;
+        height: min(290px, self.content-height);
+        content-height: Desk.mixer.length * 54px + root.more;
         for a[i] in Desk.mixer: Line {
-            x: 0; y: i * 54px; height: 48px; width: parent.width - 12px;
-            Rectangle { x: 16px; width: 8px; height: 8px; border-radius: 4px; background: a.playing ? Theme.led : Theme.track; }
-            Label { x: 36px; width: 150px; height: 100%; text: a.name; overflow: elide; }
-            Pill { x: 190px; y: 6px; width: 76px; text: a.group; clicked => { Desk.next-group(i); } }
-            Slide { x: 276px; width: parent.width - 450px; label: a.name + " volume"; value: a.level; changed-to(v) => { Desk.app-level(i, v); } }
-            Label { x: parent.width - 162px; width: 46px; height: 100%; horizontal-alignment: right; text: round(a.level) + "%"; }
-            Pill { x: parent.width - 104px; width: 92px; text: a.muted ? "Muted" : "Mute"; on: a.muted; clicked => { Desk.app-mute(i); } }
+            x: 0; y: i * 54px + (i > root.open ? root.more : 0px); height: 48px + (i == root.open ? root.more : 0px); width: parent.width - 12px;
+            Rectangle { x: 16px; y: 20px; width: 8px; height: 8px; border-radius: 4px; background: a.playing ? Theme.led : Theme.track; }
+            Label { x: 36px; y: 0; width: 130px; height: 48px; text: a.name; overflow: elide; }
+            Pill { x: 170px; y: 6px; width: 76px; text: a.group; clicked => { Desk.next-group(i); } }
+            Slide { x: 256px; y: 11px; width: parent.width - 466px; label: a.name + " volume"; value: a.level; changed-to(v) => { Desk.app-level(i, v); } }
+            Label { x: parent.width - 204px; y: 0; width: 46px; height: 48px; horizontal-alignment: right; text: round(a.level) + "%"; }
+            // Lit while the app has an output of its own.
+            if a.place != -2: Round {
+                x: parent.width - 148px; y: 6px; icon: "speakers"; name: a.name + ": " + @tr("Choose the output"); on: a.place != 0 || i == root.open;
+                clicked => { root.open = i == root.open ? -1 : i; }
+            }
+            Pill { x: parent.width - 104px; y: 6px; width: 92px; text: a.muted ? @tr("Muted") : @tr("Mute"); on: a.muted; clicked => { Desk.app-mute(i); } }
+            if i == root.open: Rectangle {
+                y: 50px; height: root.more;
+                for place in Desk.outputs.length + 1: Place {
+                    x: 16px + mod(place, 2) * (parent.width / 2 - 12px); y: floor(place / 2) * 38px; width: parent.width / 2 - 20px;
+                    text: place == 0 ? @tr("Same as Windows") : Desk.outputs[place - 1]; on: a.place == place;
+                    clicked => { Desk.send-app(i, place); }
+                }
+            }
         }
     }
-    Toggle { text: "Remember the volume of each app"; on: Desk.remember; toggled(v) => { Desk.set-remember(v); } }
-    Note { text: "Press Game, Chat, Music or Other to move an app to another group."; font-size: 13px; }
+    Toggle { text: @tr("Remember the volume of each app"); on: Desk.remember; toggled(v) => { Desk.set-remember(v); } }
+    Note { text: @tr("Press Game, Chat, Music or Other to move an app to another group, and the speaker to choose where it plays."); font-size: 13px; }
 }
 
-component Lights inherits VerticalLayout {
+// When the lights go dark by themselves.
+component Resting inherits VerticalLayout {
+    callback back();
+    spacing: 14px;
+    init => { Desk.look-rest(); }
+    HorizontalLayout {
+        spacing: 8px; alignment: start; height: 38px;
+        VerticalLayout { alignment: center; Round { icon: "left"; name: @tr("Back"); clicked => { root.back(); } } }
+        Label { text: @tr("Turn the lights off by themselves"); font-size: 17px; font-weight: 600; }
+    }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Label { text: @tr("When I am away"); width: 200px; }
+        for m in [0, 2, 5, 10, 30]: Pill { text: m == 0 ? @tr("Never") : m + " min"; on: Desk.rest-away == m; clicked => { Desk.rest-option(0, m); } }
+    }
+    Toggle { text: @tr("While the PC is locked"); on: Desk.rest-options[0]; toggled(v) => { Desk.rest-option(1, v ? 1 : 0); } }
+    HorizontalLayout {
+        spacing: 10px; alignment: start;
+        VerticalLayout { alignment: center; Toggle { text: @tr("Every day from"); on: Desk.rest-options[1]; toggled(v) => { Desk.rest-option(2, v ? 1 : 0); } } }
+        Field { width: 86px; value: Desk.rest-from; hint: "23:00"; edited(t) => { Desk.rest-time(false, t); } }
+        Label { text: @tr("until"); }
+        Field { width: 86px; value: Desk.rest-to; hint: "07:00"; edited(t) => { Desk.rest-time(true, t); } }
+    }
+    if Desk.has-keys: Toggle { text: @tr("The keyboard as well, after 10 minutes away"); on: Desk.rest-options[2]; toggled(v) => { Desk.rest-option(3, v ? 1 : 0); } }
+    Note { text: @tr("Every light you have set here goes dark and comes back as it was. Using a controller counts as being here."); }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Pill { text: @tr("Try it for 5 seconds"); icon: "moon"; enabled: Desk.resting == 0; clicked => { Desk.try-rest(); } }
+        if Desk.resting != 0: Pill { text: @tr("Lights on now"); icon: "light"; strong: true; clicked => { Desk.light-up(); } }
+    }
+}
+
+component Shared inherits VerticalLayout {
+    callback rest();
     spacing: 9px;
     HorizontalLayout {
         spacing: 10px; height: 38px; alignment: start;
@@ -227,10 +280,10 @@ component Lights inherits VerticalLayout {
             width: 32px; height: 38px;
             Swatch { colour: d.color; rainbow: d.rainbow; name: d.name; on: d.on; clicked => { Desk.paint(i); } }
         }
-        Pill { text: "Each its own"; on: !Desk.painted; clicked => { Desk.paint(-1); } }
+        Pill { text: @tr("Each its own"); on: !Desk.painted; clicked => { Desk.paint(-1); } }
     }
     Spectrum { height: 54px; value: Desk.tint; picked(c) => { Desk.pick(c); } }
-    if Desk.lamps.length == 0: Note { text: "Devices with lights appear here once they are connected."; }
+    if Desk.lamps.length == 0: Note { text: @tr("Devices with lights appear here once they are connected."); }
     if Desk.lamps.length > 0: Scroller {
         height: min(4, Desk.lamps.length) * 52px;
         content-height: Desk.lamps.length * 52px;
@@ -245,103 +298,142 @@ component Lights inherits VerticalLayout {
                 changed-to(v) => { Desk.dim-lamp(i, v); }
             }
             Label { x: parent.width - 214px; width: 46px; height: 100%; horizontal-alignment: right; text: round(d.level) + "%"; opacity: d.on ? 1 : 0.4; }
-            Toggle { x: parent.width - 150px; text: "Uses Desk"; on: d.on; toggled(v) => { Desk.switch-lamp(i); } }
+            Toggle { x: parent.width - 150px; text: @tr("Uses Desk"); on: d.on; toggled(v) => { Desk.switch-lamp(i); } }
         }
     }
-    Toggle { text: "Lights follow the music"; on: Desk.options[5]; toggled(v) => { Desk.option(5); } }
-    Toggle { text: "Red while my microphone is muted"; on: Desk.options[3]; toggled(v) => { Desk.option(3); } }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Label { text: @tr("Lights follow"); width: 100px; }
+        for t[i] in [@tr("Music"), @tr("Screen"), @tr("Games")]: Pill { text: t; icon: ["sounds", "screen", "controller"][i]; on: Desk.options[5 + i]; clicked => { Desk.option(5 + i); } }
+        if Desk.options[6] || Desk.options[7]: Label { font-size: 13px; color: Theme.muted; text: Desk.options[7] ? @tr("Health and bomb in Counter-Strike 2 and Dota 2") : @tr("The main colour of your screen"); }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Toggle { text: @tr("Red while my microphone is muted"); on: Desk.options[3]; toggled(v) => { Desk.option(3); } }
+        Rectangle { horizontal-stretch: 1; }
+        if Desk.resting != 0: Pill { text: @tr("Lights on now"); icon: "light"; strong: true; clicked => { Desk.light-up(); } }
+        Pill {
+            text: @tr("Off by themselves"); icon: "moon"; on: Desk.rest-away > 0 || Desk.rest-options[0] || Desk.rest-options[1];
+            clicked => { root.rest(); }
+        }
+    }
 }
+
+component Lights inherits VerticalLayout {
+    property <bool> rest;
+    if rest: Resting { back => { root.rest = false; } }
+    if !rest: Shared { rest => { root.rest = true; } }
+}
+
 
 component Alerts inherits VerticalLayout {
     spacing: 12px;
-    Toggle { text: "Show pop-ups over games: scene, mute, DPI"; on: Desk.options[0]; toggled(v) => { Desk.option(0); } }
-    Toggle { text: "Tell me when a battery runs low"; on: Desk.options[1]; toggled(v) => { Desk.option(1); } }
-    Toggle { text: "Move sound to the headset when I switch it on, and back when it is off"; on: Desk.options[2]; toggled(v) => { Desk.option(2); } }
-    Toggle { text: "Show what is playing behind the equalizer"; on: Desk.options[4]; toggled(v) => { Desk.option(4); } }
+    Toggle { text: @tr("Show pop-ups over games: scene, mute, DPI"); on: Desk.options[0]; toggled(v) => { Desk.option(0); } }
+    Toggle { text: @tr("Tell me when a battery runs low"); on: Desk.options[1]; toggled(v) => { Desk.option(1); } }
+    Toggle { text: @tr("Move sound to the headset when I switch it on, and back when it is off"); on: Desk.options[2]; toggled(v) => { Desk.option(2); } }
+    Toggle { text: @tr("Show what is playing behind the equalizer"); on: Desk.options[4]; toggled(v) => { Desk.option(4); } }
 }
 
-// A game and what belongs to it.
-component AimCard inherits Rectangle {
-    in property <string> title;
-    in-out property <int> game;
-    border-radius: 22px;
-    background: Theme.panel;
-    VerticalLayout {
-        padding: 14px; spacing: 6px;
-        Label { text: root.title; font-weight: 600; }
-        for row in [[0, 1, 3], [2, 4]]: HorizontalLayout {
-            spacing: 2px; alignment: start;
-            for i in row: Pill { text: Desk.games[i]; on: root.game == i; clicked => { root.game = i; } }
-        }
-        HorizontalLayout { spacing: 10px; @children }
-    }
+
+// A game to choose. The arrow opens the list.
+component GamePick inherits Rectangle {
+    in property <int> game;
+    in property <bool> open;
+    callback clicked();
+    width: 172px; height: 40px; border-radius: 20px;
+    background: open || pick-area.has-hover ? Theme.track : Theme.bg;
+    accessible-role: button; accessible-label: @tr("Game") + ", " + Desk.games[game];
+    accessible-action-default => { root.clicked(); }
+    Label { x: 16px; width: parent.width - 48px; height: 100%; text: Desk.games[root.game]; font-weight: 600; font-size: 14px; overflow: elide; }
+    Icon { x: parent.width - 32px; width: 18px; height: 18px; kind: "down"; color: Theme.muted; }
+    pick-area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// The same movement of the hand in another game.
+// Everything between the hand and the crosshair.
 export component AimPanel inherits VerticalLayout {
     in property <int> mouse-dpi;
+    in property <bool> matching;
     property <int> from;
     property <int> to: 1;
+    // 1 and 2: the list of games is open for the one I know or the new one.
+    property <int> choosing;
     property <string> sensitivity;
-    property <string> start: mouse-dpi > 0 ? mouse-dpi : "800";
-    property <string> dpi: start;
-    property <string> new-dpi: start;
+    property <string> own-dpi: mouse-dpi > 0 ? mouse-dpi : "800";
+    property <string> dpi: own-dpi;
+    property <string> new-dpi: own-dpi;
     property <AimResult> result: Desk.aim(from, sensitivity, dpi, to, new-dpi);
-    width: 455px;
-    spacing: 12px;
-    Label { text: "Aim"; font-size: 28px; font-weight: 300; }
-    AimCard {
-        title: "The game I know"; game <=> root.from;
-        Field { hint: "Sensitivity"; horizontal-stretch: 1; edited(t) => { root.sensitivity = t; } }
-        Field { width: 110px; hint: "DPI"; value: root.start; edited(t) => { root.dpi = t; } }
-        Label { text: "DPI"; color: Theme.muted; }
+    width: 462px;
+    spacing: 10px;
+    Group {
+        title: @tr("Pointer");
+        Preference { option: 0; title: @tr("Pointer speed"); low: 1; high: 20; }
+
+        Acceleration { }
     }
-    AimCard {
-        title: "The new game"; game <=> root.to;
-        Rectangle {
-            horizontal-stretch: 1; height: 40px;
-            Label {
-                x: 4px; height: 100%; width: parent.width; font-size: root.result.sensitivity == "" ? 15px : 30px; font-weight: root.result.sensitivity == "" ? 400 : 600;
-                text: root.result.sensitivity == "" ? "Type your sensitivity above" : root.result.sensitivity;
-                color: root.result.sensitivity == "" ? Theme.muted : Theme.led;
+    Group {
+        title: @tr("Same aim in another game");
+        HorizontalLayout {
+            height: 18px; spacing: 10px;
+            Rectangle { width: 172px; }
+            Label { horizontal-stretch: 1; text: @tr("Sensitivity"); font-size: 13px; color: Theme.muted; }
+            Label { width: 92px; text: "DPI"; font-size: 13px; color: Theme.muted; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            GamePick { game: root.from; open: root.choosing == 1; clicked => { root.choosing = root.choosing == 1 ? 0 : 1; } }
+            Field { horizontal-stretch: 1; hint: @tr("Yours"); edited(t) => { root.sensitivity = t; } }
+            Field { width: 92px; hint: "DPI"; value: root.own-dpi; edited(t) => { root.dpi = t; } }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            GamePick { game: root.to; open: root.choosing == 2; clicked => { root.choosing = root.choosing == 2 ? 0 : 2; } }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                Label { horizontal-stretch: 1; min-width: 60px; text: root.result.sensitivity == "" ? "–" : root.result.sensitivity; font-size: 24px; font-weight: 600; color: root.result.sensitivity == "" ? Theme.muted : Theme.led; }
+                if root.result.sensitivity != "": Round { y: 3px; icon: "copy"; name: @tr("Copy"); clicked => { Desk.copy-aim(root.result.sensitivity); } }
+            }
+            Field { width: 92px; hint: "DPI"; value: root.own-dpi; edited(t) => { root.new-dpi = t; } }
+        }
+        if root.choosing != 0: Rectangle {
+            property <length> wide: (self.width - 8px) / 2;
+            height: ceil(Desk.games.length / 2) * 42px - 6px;
+            for g[i] in Desk.games: Pill {
+                x: mod(i, 2) * (parent.wide + 8px); y: floor(i / 2) * 42px; width: parent.wide;
+                text: g; on: (root.choosing == 1 ? root.from : root.to) == i;
+                clicked => { if (root.choosing == 1) { root.from = i; } else { root.to = i; } root.choosing = 0; }
             }
         }
-        Field { width: 110px; hint: "DPI"; value: root.start; edited(t) => { root.new-dpi = t; } }
-        Label { text: "DPI"; color: Theme.muted; }
+        if root.choosing == 0 && root.result.turn != "": Label { height: 18px; text: root.result.turn; font-size: 13px; color: Theme.muted; }
     }
-    HorizontalLayout {
-        height: 36px;
-        Label { text: root.result.turn == "" ? "Your hand then moves just as far for a full turn." : root.result.turn; color: Theme.muted; horizontal-stretch: 1; }
-        if root.result.sensitivity != "": Pill { text: "Copy"; strong: true; clicked => { Desk.copy-aim(root.result.sensitivity); } }
+    // The same feel as another mouse. It makes room for the list of games.
+    if root.matching && root.choosing == 0: Group {
+        title: @tr("Same feel as another mouse");
+        HorizontalLayout {
+            height: 36px; spacing: 6px; alignment: start;
+            Pill { text: @tr("1  Move the old one"); on: Desk.swiping != 1; strong: Desk.swiping == 1; clicked => { Desk.swipe(1); } }
+            if Desk.match-dpi == 0: Pill { text: @tr("2  Move this one"); on: Desk.swiping != 2; strong: Desk.swiping == 2; enabled: Desk.old-swipe > 0; clicked => { Desk.swipe(2); } }
+            if Desk.match-dpi > 0: Pill { text: @tr("Set ") + Desk.match-dpi + " DPI"; strong: true; clicked => { Desk.use-match(); } }
+        }
+        Label { color: Desk.swiping > 0 ? Theme.led : Theme.muted; font-size: 13px; wrap: word-wrap; text: Desk.match-note != "" ? Desk.match-note : @tr("Plug in both. Press 1 and move the old one along a ruler or a card, then press 2 and move this one just as far."); }
     }
-}
-
-component Backup inherits VerticalLayout {
-    spacing: 14px;
-    Note { text: "Your settings are copied once a day. The last seven copies are in the settings folder, under backups."; }
-    HorizontalLayout {
-        spacing: 8px; alignment: start;
-        Pill { text: "Back up everything"; strong: true; clicked => { Desk.backup(); } }
-        Pill { text: "Restore a backup"; on: true; clicked => { Desk.restore(); } }
-    }
-    Label { text: "Control it from a Stream Deck or a script"; font-weight: 600; }
-    Note { text: "Start OpenPeripherals.exe with one of these. The copy that is already open does it."; }
-    for c in ["--scene \"Late night\"", "--next-scene", "--profile Gaming", "--sound \"Airhorn\"", "--mute", "--do \"volume +5\""]: Label { text: c; font-family: "Consolas"; color: Theme.led; }
 }
 
 export component DeskPanel inherits VerticalLayout {
     spacing: 16px;
     HorizontalLayout {
         spacing: 4px; alignment: start;
-        for t[i] in ["Scenes", "Autopilot", "Lights", "Alerts", "Backup"]: Pill { text: t; icon: Pictures.of(t); strong: Desk.tab == i; clicked => { Desk.tab = i; } }
+        for t[i] in ["Lights", "Autopilot", "Alerts"]: Pill {
+            property <int> at: [2, 1, 3][i];
+            text: Names.of(t); icon: Pictures.of(t); strong: Desk.tab == self.at; clicked => { Desk.tab = self.at; }
+        }
     }
     Toggle {
-        text: Desk.here ? "Desk is on" : "Desk is off  ·  No scenes, rules or shared lights"; on: Desk.here;
+        text: Desk.here ? @tr("Desk is on") : @tr("Desk is off  ·  No autopilot or shared lights"); on: Desk.here;
         toggled(v) => { Desk.switch(v); }
     }
-    if Desk.tab == 0: Scenes { }
+
     if Desk.tab == 1: Autopilot { }
     if Desk.tab == 2: Lights { }
     if Desk.tab == 3: Alerts { }
-    if Desk.tab == 4: Backup { }
+
 }

@@ -256,6 +256,27 @@ fn last(f: &Fake) -> Vec<u8> {
     all.iter().rev().find(|p| p[1] == 5).map(|p| p[4..7].to_vec()).unwrap_or_default()
 }
 #[test]
+fn a_rest_ends_with_the_same_light() {
+    let (mut r, f) = rig();
+    r.dark(true);
+    assert_eq!(r.step(), (Duration::from_secs(3600), false), "never touched, so left alone");
+    r.dark(false);
+    r.choose("a", Some(RED));
+    r.step();
+    let lit = last(&f);
+    assert_ne!(lit, [0; 3]);
+    let soon = |r: &mut Rig| {
+        std::thread::sleep(Duration::from_millis(120));
+        r.step();
+    };
+    r.dark(true);
+    soon(&mut r);
+    assert_eq!(last(&f), [0; 3]);
+    r.dark(false);
+    soon(&mut r);
+    assert_eq!(last(&f), lit);
+}
+#[test]
 fn untouched_devices_are_left_alone() {
     let (mut r, f) = rig();
     assert_eq!(r.step(), (Duration::from_secs(3600), false));

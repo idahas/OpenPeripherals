@@ -27,6 +27,8 @@ pub(super) enum Job {
     Dim(std::collections::BTreeMap<String, u8>),
     /// A colour for this moment.
     Pulse([u8; 3], Vec<String>),
+    /// Every light off for now, or as it was again.
+    Dark(bool),
     /// Something was plugged in or out.
     Look,
     /// The app ends. Whatever moves is handed back to the device.
@@ -80,6 +82,7 @@ fn work(rx: Receiver<Job>) {
                 Job::Paint(light, not) => rig.paint(light, not),
                 Job::Dim(levels) => rig.dim(levels),
                 Job::Pulse(color, not) => rig.pulse(color, not),
+                Job::Dark(on) => rig.dark(on),
                 Job::Look => look = Some(Instant::now() + SETTLE),
                 Job::Rest(done) => {
                     rig.rest();

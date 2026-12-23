@@ -34,7 +34,7 @@ pub fn without_default(devices: &mut Vec<Device>, targets: &std::collections::BT
 
 #[allow(dead_code)]
 pub fn update(ui: &MainWindow, devices: &[Device]) {
-    update_targets(ui, devices, &Default::default(), &Default::default())
+    update_targets(ui, devices, &Default::default(), &Default::default(), &Default::default())
 }
 
 /// Percent by device, and whether it charges.
@@ -45,15 +45,18 @@ pub fn update_targets(
     devices: &[Device],
     targets: &std::collections::BTreeMap<String, String>,
     levels: &Levels,
+    left: &std::collections::BTreeMap<String, String>,
 ) {
     let level = |id: &str| levels.get(id).map_or((-1, false), |(l, c)| (i32::from(*l), *c));
     let target = |id: &String, light| targets.get(id).filter(|t| t.starts_with("rgb:") == light).map_or("", String::as_str).into();
+    let left = |id: &str| left.get(id).map_or("", String::as_str).into();
     let selected = ui.get_selected_id();
     let mut index = 0;
     let mut rows = vec![Peripheral {
         kind: "Headset".into(),
         battery: level("").0,
         charging: level("").1,
+        left: left(""),
         ..Default::default()
     }];
     for d in devices {
@@ -82,7 +85,11 @@ pub fn update_targets(
             second: second.into(),
             battery: level(&d.id).0,
             charging: level(&d.id).1,
+            left: left(&d.id),
         });
     }
+    let has = |kind| devices.iter().any(|d| d.kind == kind);
+    App::get(ui).set_has_mouse(has("Mouse"));
+    App::get(ui).set_has_keyboard(has("Keyboard"));
     ui.invoke_refresh_devices(rows.as_slice().into(), index);
 }

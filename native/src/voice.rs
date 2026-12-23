@@ -208,10 +208,15 @@ fn run(stop: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-/// Only opened by the explicit Record action. CPAL's WASAPI identifier is
-/// the same IMMDevice ID that was selected in the picker.
-pub fn capture_take(id: &str, stop: &AtomicBool, mut progress: impl FnMut(usize)) -> Result<crate::tuning::Take, String> {
-    use crate::tuning::{RATE, TOTAL};
+pub fn capture_take(id: &str, stop: &AtomicBool, progress: impl FnMut(usize)) -> Result<crate::tuning::Take, String> {
+    crate::tuning::analyze(&record(id, crate::tuning::TOTAL, stop, progress)?)
+}
+
+/// So many samples from one microphone. Only opened when the user asks for it. CPAL's WASAPI
+/// identifier is the same IMMDevice ID that was selected in the picker.
+pub fn record(id: &str, count: usize, stop: &AtomicBool, mut progress: impl FnMut(usize)) -> Result<Vec<f32>, String> {
+    use crate::tuning::RATE;
+    let longest = Duration::from_secs((count / RATE) as u64 + 4);
     let host = cpal::default_host();
     let target = cpal::DeviceId::new(cpal::HostId::Wasapi, id);
     let device = host.device_by_id(&target).ok_or("The selected microphone is no longer available.")?;
@@ -219,17 +224,17 @@ pub fn capture_take(id: &str, stop: &AtomicBool, mut progress: impl FnMut(usize)
     if stop.load(Ordering::Relaxed) { return Err("Cancelled".into()); }
     let (stream, rate) = listen(&device, tx)?;
     let mut resampler = Resampler::new(rate, RATE as u32);
-    let mut samples = Vec::with_capacity(TOTAL);
+    let mut samples = Vec::with_capacity(count);
     let mut last = 0;
     let start = std::time::Instant::now();
-    while samples.len() < TOTAL {
+    while samples.len() < count {
         if stop.load(Ordering::Relaxed) { return Err("Cancelled".into()); }
-        if start.elapsed() > Duration::from_secs(17) { return Err("The microphone stopped sending audio.".into()); }
+        if start.elapsed() > longest { return Err("The microphone stopped sending audio.".into()); }
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(Message::Sound(chunk)) => {
                 for x in chunk { resampler.push(x, |sample| samples.push(sample)); }
                 if samples.len() - last >= RATE / 12 {
-                    progress(samples.len().min(TOTAL));
+                    progress(samples.len().min(count));
                     last = samples.len();
                 }
             }
@@ -239,8 +244,9 @@ pub fn capture_take(id: &str, stop: &AtomicBool, mut progress: impl FnMut(usize)
         }
     }
     drop(stream);
-    progress(TOTAL);
-    crate::tuning::analyze(&samples[..TOTAL])
+    progress(count);
+    samples.truncate(count);
+    Ok(samples)
 }
 
 pub fn audition(samples: Arc<[f32]>, stop: &AtomicBool) -> Result<(), String> {

@@ -1,6 +1,6 @@
 //! The desk as a whole: which scene the rules ask for, alerts, share codes and mouse sensitivity.
 //! Nothing here touches Windows or a device.
-use crate::model::{Band, BandKind, DeskScene, EqState, Rule, When};
+use crate::model::{Band, BandKind, DeskScene, EqState, Profile, Rule, When};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the rules look at.
@@ -178,6 +178,34 @@ pub fn to_code(e: &EqState) -> String {
     format!("{CODE}{}", text_of(&b))
 }
 
+const PROFILE: &str = "OPP1-";
+
+/// A whole profile: its equalizer as above, and the rest beside it.
+pub fn profile_code(p: &Profile) -> String {
+    let mut rest = serde_json::to_value(p).unwrap_or_default();
+    if let Some(m) = rest.as_object_mut() {
+        m.remove("eq");
+        m.retain(|_, v| !v.is_null());
+    }
+    let mut b = serde_json::to_vec(&rest).unwrap_or_default();
+    b.extend_from_slice(&check(&b).to_be_bytes());
+    format!("{PROFILE}{}.{}", text_of(&b), to_code(&p.eq))
+}
+
+pub fn from_profile_code(text: &str) -> Option<Profile> {
+    let at = text.find(PROFILE)? + PROFILE.len();
+    let code: String = text[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    let all = bytes_of(&code)?;
+    let (b, sum) = all.split_at_checked(all.len().checked_sub(2)?)?;
+    if check(b).to_be_bytes() != sum {
+        return None;
+    }
+    let mut p: Profile = serde_json::from_slice(b).ok()?;
+    p.eq = from_code(&text[at..])?;
+    p.name = p.name.chars().filter(|c| !c.is_control()).take(40).collect();
+    (!p.name.trim().is_empty()).then_some(p)
+}
+
 pub fn from_code(text: &str) -> Option<EqState> {
     // Chats like to break lines and add things around it.
     let at = text.find(CODE)? + CODE.len();
@@ -325,6 +353,16 @@ mod tests {
         assert_eq!(undo(&before, &scene, &scene.clone()).look, look(1));
         assert_eq!(undo(&before, &scene, &DeskScene { look: look(3), ..DeskScene::default() }).look, None);
         assert_eq!(undo(&before, &DeskScene::default(), &before.clone()).look, None);
+    }
+
+    #[test]
+    fn codes_bring_a_whole_profile() {
+        let p = Profile { name: "Night".into(), eq: EqState { on: true, ..EqState::from_gains("Soft", &[1.; 10]) }, sidetone: Some(30), pitch: -2, ..Profile::default() };
+        let code = profile_code(&p);
+        let got = from_profile_code(&format!("here: {code}\r\n")).unwrap();
+        assert_eq!((got.name.as_str(), got.sidetone, got.pitch, &got.eq.bands), ("Night", Some(30), -2, &p.eq.bands));
+        assert!(from_profile_code(&code[..30]).is_none() && from_profile_code("OPP1-").is_none());
+        assert!(from_code(&code).is_some(), "its equalizer alone can be taken too");
     }
 
     #[test]
