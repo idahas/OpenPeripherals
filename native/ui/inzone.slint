@@ -1,0 +1,259 @@
+import { Label, Theme, Pill, Slide, Toggle, Field } from "widgets.slint";
+
+export global Inzone {
+    in-out property <string> id;
+    in-out property <bool> online;
+    in-out property <bool> checking;
+    in-out property <int> battery;
+    in-out property <bool> charging;
+    in-out property <int> volume;
+    in-out property <int> balance;
+    in-out property <int> mode;
+    in-out property <int> ambient;
+    in-out property <bool> focus-voice;
+    in-out property <int> cycle;
+    in-out property <int> startup;
+    in-out property <int> bluetooth;
+    in-out property <int> timer;
+    in-out property <int> language;
+    in-out property <bool> alerts;
+    in-out property <string> bt;
+    in-out property <string> firmware;
+    in-out property <bool> driver;
+    in-out property <bool> immersive;
+    in-out property <bool> spatial;
+    in-out property <int> drc;
+    in-out property <[int]> gains;
+    in-out property <bool> can-compare;
+    in-out property <bool> can-return;
+    in-out property <bool> deep;
+    in-out property <int> brown-volume: 15;
+    in-out property <int> active-hit: -1;
+    in-out property <[string]> profiles;
+    in-out property <int> profile: -1;
+    in-out property <int> preset: -1;
+    out property <[string]> community: ["Deep bass","Light bass","Balanced","Tactical FPS","EDM","Movies ’25","FPS ’25","Neutral"];
+    callback change(string,int);
+    callback edit(string,int);
+    callback save(string);
+    in-out property <int> width-percent;
+    callback setup-game();
+    in-out property <bool> browsing;
+    in-out property <bool> can-restore;
+    in-out property <string> note;
+    in-out property <[string]> results;
+    callback search(string);
+}
+
+component Options inherits HorizontalLayout {
+    in property <[string]> items;
+    in property <int> current;
+    callback choose(int);
+    alignment: start;
+    spacing: 3px;
+    for name[i] in root.items: Pill {
+        text: name; on: root.current == i;
+        clicked => { root.choose(i); }
+    }
+}
+
+component Caption inherits Label { color: Theme.muted; font-size: 14px; }
+
+component CommunityRow inherits HorizontalLayout {
+    in property <string> source;
+    in property <int> first;
+    in property <int> count;
+    alignment: start;
+    spacing: 3px;
+    Caption { text: root.source; width: 124px; }
+    for offset in root.count: Pill {
+        property <int> index: root.first + offset;
+        text: Inzone.community[self.index];
+        on: Inzone.preset == self.index + 7;
+        clicked => { Inzone.edit("preset",self.index + 7); }
+    }
+}
+
+component BandFader inherits Rectangle {
+    in property <int> gain;
+    in property <string> freq;
+    callback adjust(int);
+    width: 45px; height: 190px;
+    accessible-role: slider;
+    accessible-label: freq + " Hz";
+    accessible-value: gain;
+    accessible-value-step: 1;
+    accessible-action-set-value(v) => { if (v.is-float()) { root.adjust(clamp(round(v.to-float()),-12,12)); } }
+    accessible-value-minimum: -12;
+    accessible-value-maximum: 12;
+    accessible-action-increment => { root.adjust(min(12, gain+1)); }
+    accessible-action-decrement => { root.adjust(max(-12, gain - 1)); }
+    Label { y: 0; height: 24px; width: 100%; horizontal-alignment: center; color: Theme.led; text: (root.gain > 0 ? "+" : "") + root.gain; }
+    Rectangle { y: 34px; width: 5px; height: 120px; border-radius: 3px; background: Theme.track; }
+    Rectangle { y: 94px - max(0,root.gain)*5px; height: abs(root.gain)*5px; width: 5px; background: Theme.led; }
+    Rectangle { y: 93px; height: 1px; width: 23px; background: Theme.muted; }
+    Rectangle { y: 86px - root.gain*5px; height: 16px; width: 16px; border-radius: 8px; background: Theme.led; }
+    Caption { y: 165px; height: 22px; width: 100%; horizontal-alignment: center; text: root.freq; }
+    TouchArea {
+        y: 24px; height: 140px;
+        function update() { root.adjust(clamp(round((70px - self.mouse-y)/5px),-12,12)); }
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.update(); } }
+        moved => { if (self.pressed) { self.update(); } }
+    }
+}
+
+component CompareRow inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: start;
+    Pill { text: "A/B"; enabled: Inzone.can-compare; clicked => { Inzone.edit("compare",0); } }
+    Pill { text: "Restore previous"; enabled: Inzone.can-restore; clicked => { Inzone.edit("restore",0); } }
+}
+
+export component SonyPanel inherits Rectangle {
+    in property <int> tab;
+    changed tab => { if Inzone.browsing { Inzone.edit("browse",0); } }
+    VerticalLayout {
+        x: 544px; width: 462px; height: self.preferred-height;
+        y: 334px - self.height/2;
+        spacing: 12px;
+        HorizontalLayout {
+            Label { text: "INZONE H9 II"; font-size: 31px; font-weight: 300; }
+            Label { text: Inzone.online ? (Inzone.charging ? "Charging  " : "") + Inzone.battery + "%" : Inzone.checking ? "Connecting…" : "Offline"; color: Theme.led; horizontal-alignment: right; }
+        }
+        if !Inzone.online && !Inzone.checking && root.tab != 1: Caption { text: "Turn on the headset and set the USB receiver to PC."; }
+        if root.tab == 0 && Inzone.online: VerticalLayout {
+            spacing: 9px;
+            HorizontalLayout { Label { text: "Master volume"; } Label { text: round(Inzone.volume * 100 / 30) + "%"; horizontal-alignment: right; } }
+            Slide { label: "Master volume"; value: Inzone.volume; maximum: 30; changed-to(v) => { Inzone.volume = round(v); Inzone.change("volume", Inzone.volume); } }
+            HorizontalLayout {
+                Label { text: "Game"; }
+                Pill { text: Inzone.balance == 50 ? "Balanced" : "Center mix"; on: Inzone.balance == 50; clicked => { Inzone.change("balance",50); } }
+                Label { text: "Chat"; horizontal-alignment: right; }
+            }
+            Slide { label: "Game / Chat"; step: 10; value: Inzone.balance; changed-to(v) => { Inzone.balance = round(v); Inzone.change("balance", Inzone.balance); } }
+        }
+        if root.tab == 0 && Inzone.driver: VerticalLayout {
+            spacing: 10px;
+            Caption { text: "Dynamic range control"; }
+            Options { items: ["Off","Low","High"]; current: Inzone.drc; choose(i) => { Inzone.edit("drc",i); } }
+            HorizontalLayout {
+                Toggle { text: "Spatial sound (stereo)"; on: Inzone.spatial; toggled(b) => { Inzone.edit("spatial",b ? 1 : 0); } }
+                if Inzone.spatial: Caption { text: "Width   " + Inzone.width-percent + "%"; horizontal-alignment: right; }
+            }
+            if Inzone.spatial: Slide {
+                label: "Spatial width"; value: Inzone.width-percent; minimum: 1;
+                changed-to(v) => { Inzone.edit("width", round(v)); }
+            }
+            CompareRow {}
+        }
+        if root.tab < 2 && !Inzone.driver: VerticalLayout {
+            spacing: 10px;
+            Caption { text: "Set up Perimate playback for EQ, spatial sound and dynamic range on the Game output. Windows audio will restart."; wrap: word-wrap; }
+            Pill { text: "Set up playback"; strong: true; clicked => { Inzone.setup-game(); } }
+            Pill { text: "Check again"; clicked => { Inzone.edit("reload",0); } }
+        }
+        if root.tab == 1 && Inzone.driver && Inzone.browsing: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                CompareRow {}
+                Pill { text: "Back to EQ"; clicked => { Inzone.edit("browse",0); } }
+            }
+            Caption { text: "H9 II presets  ·  A/B swaps your last two settings"; }
+            CommunityRow { source: "Majika 2026"; first: 2; count: 3; }
+            CommunityRow { source: "Majika 2025"; first: 5; count: 2; }
+            CommunityRow { source: "GadgetryTech"; first: 7; count: 1; }
+            CommunityRow { source: "Shi’s blog"; first: 0; count: 2; }
+            Caption { text: "Deep bass adds up to 12 dB. Check volume first."; }
+            Caption { text: "AutoEq measurements  ·  adapted to ten bands"; }
+            HorizontalLayout {
+                spacing: 8px;
+                query := Field { hint: "Headphone model, e.g. G733"; edited(v) => { Inzone.edit("query",0); } accepted(v) => { Inzone.search(v); } }
+                Pill { text: "Search"; strong: true; clicked => { Inzone.search(query.text); } }
+            }
+            Caption { text: Inzone.note; wrap: word-wrap; height: 38px; }
+            for result[i] in Inzone.results: Pill {
+                text: result; limit: 460px; on: Inzone.active-hit == i;
+                clicked => { Inzone.edit("download",i); }
+            }
+        }
+        if root.tab == 1 && Inzone.driver && !Inzone.browsing: VerticalLayout {
+            spacing: 9px;
+            HorizontalLayout {
+                Pill { text: "‹"; enabled: Inzone.profiles.length > 0; clicked => { Inzone.edit("prev",0); } }
+                Label { text: Inzone.profile >= 0 ? Inzone.profiles[Inzone.profile] : Inzone.preset >= 7 ? Inzone.community[Inzone.preset - 7] : Inzone.preset < 0 ? "Custom" : "Preset"; horizontal-alignment: center; overflow: elide; }
+                Pill { text: "›"; enabled: Inzone.profiles.length > 0; clicked => { Inzone.edit("next",0); } }
+                Options { items: ["Standard","Immersive"]; current: Inzone.immersive ? 1 : 0; choose(i) => { Inzone.edit("immersive",i); } }
+            }
+            HorizontalLayout {
+                Options { items: ["Flat","FPS-1","FPS-2","FPS-3"]; current: Inzone.preset; choose(i) => { Inzone.edit("preset",i); } }
+                Pill { text: "Online EQs"; on: Inzone.preset >= 7; clicked => { Inzone.edit("browse",1); } }
+            }
+            Options { items: ["RPG / Adventure","Bass boost","Music / Video"]; current: Inzone.preset - 4; choose(i) => { Inzone.edit("preset",i+4); } }
+            HorizontalLayout {
+                for f[i] in ["31.5","63","125","250","500","1k","2k","4k","8k","16k"]: BandFader {
+                    freq: f; gain: Inzone.gains[i]; adjust(v) => { Inzone.edit("band",i*25+v+12); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                name := Field { hint: "New sound profile"; accepted(v) => { Inzone.save(v); } }
+                Pill { text: "Save profile"; enabled: name.text != ""; clicked => { Inzone.save(name.text); name.text = ""; } }
+            }
+            CompareRow {}
+        }
+        if root.tab == 2 && Inzone.online: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                Toggle { text: "Deep Focus"; on: Inzone.deep; toggled(b) => { Inzone.change("deep",b ? 1 : 0); } }
+                Caption { text: "ANC + brown noise"; horizontal-alignment: right; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Caption { text: "Brown noise"; }
+                Slide { label: "Brown noise volume"; value: Inzone.brown-volume;
+                    changed-to(v) => { Inzone.brown-volume = round(v); Inzone.change("brown",Inzone.brown-volume); }
+                }
+                Label { width: 52px; text: Inzone.brown-volume + "%"; horizontal-alignment: right; }
+            }
+            Rectangle { height: 1px; background: Theme.track; }
+            Caption { text: "Noise control"; }
+            Options { items: ["Off","Noise canceling","Ambient sound"]; current: Inzone.mode; choose(i) => { Inzone.change("mode",i); } }
+            Caption { text: "Quick listening  ·  Ambient sound at 20 / 20"; }
+            HorizontalLayout {
+                alignment: start; spacing: 3px;
+                Pill { text: "Full surroundings"; on: Inzone.mode == 2 && Inzone.ambient == 20 && !Inzone.focus-voice; clicked => { Inzone.change("listen",1); } }
+                Pill { text: "Conversation"; on: Inzone.mode == 2 && Inzone.ambient == 20 && Inzone.focus-voice; clicked => { Inzone.change("listen",2); } }
+                Pill { text: "Return"; enabled: Inzone.can-return; clicked => { Inzone.change("listen",0); } }
+            }
+            if Inzone.mode == 2: VerticalLayout {
+                spacing: 8px;
+                Label { text: "Ambient sound level   " + Inzone.ambient + " / 20"; }
+                Slide { label: "Ambient sound"; maximum: 20; value: Inzone.ambient; changed-to(v) => { Inzone.ambient = round(v); Inzone.change("ambient",Inzone.ambient); } }
+                Toggle { text: "Focus on voice"; on: Inzone.focus-voice; toggled(b) => { Inzone.change("focus",b ? 1 : 0); } }
+            }
+            Caption { text: "Modes on the NC/AMB button"; }
+            HorizontalLayout {
+                alignment: start; spacing: 4px;
+                for item[i] in ["Off","Noise canceling","Ambient sound"]: Pill {
+                    property <int> bit: i == 0 ? 1 : i == 1 ? 2 : 4;
+                    text: item; on: mod(floor(Inzone.cycle / bit),2)==1;
+                    enabled: Inzone.cycle != bit;
+                    clicked => { Inzone.change("cycle",Inzone.cycle + (self.on ? -1 : 1)*bit); }
+                }
+            }
+            Caption { text: "When powered on"; }
+            Options { items: ["Off","Canceling","Ambient","Last mode"]; current: Inzone.startup; choose(i) => { Inzone.change("startup",i); } }
+        }
+        if root.tab == 3 && Inzone.online: VerticalLayout {
+            spacing: 12px;
+            Caption { text: "Automatic power off"; }
+            Options { items: ["Off","5m","15m","30m","1h","3h"]; current: Inzone.timer; choose(i) => { Inzone.change("timer",i); } }
+            Caption { text: "Bluetooth at startup   ·   " + Inzone.bt; }
+            Options { items: ["Off","On","Last mode"]; current: Inzone.bluetooth; choose(i) => { Inzone.change("bluetooth",i); } }
+            Toggle { text: "Notifications and voice guide"; on: Inzone.alerts; toggled(b) => { Inzone.change("alerts",b ? 1 : 0); } }
+            if Inzone.alerts: Options { items: ["English","Japanese","Chinese"]; current: Inzone.language; choose(i) => { Inzone.change("language",i); } }
+            Caption { text: "Firmware"; }
+            Label { text: Inzone.firmware; }
+        }
+    }
+}

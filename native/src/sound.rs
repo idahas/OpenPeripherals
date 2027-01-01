@@ -132,6 +132,7 @@ fn unnumbered(maker: &str) -> Option<&str> {
 fn kind(form: u32, input: bool, name: &str, maker: &str) -> Kind {
     let text = format!("{name} {maker}").to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if !input && says(&["inzone h9 ii - game"]) { return Kind::Headphones; }
     let hyperx = says(&["hyperx"]);
     // HyperX names the sound of some real headsets "Virtual Surround Sound".
     let surround = hyperx && says(&["virtual surround"]);

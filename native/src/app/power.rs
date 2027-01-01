@@ -71,6 +71,9 @@ impl State {
         if id.is_empty() {
             return (format!("headset:{}", self.key), self.name.clone().unwrap_or_default(), "headset");
         }
+        if crate::Inzone::get(&self.ui).get_id() == id.as_str() {
+            return (id, "INZONE H9 II".into(), "headset");
+        }
         if let Some((d, _)) = self.bluetooth.iter().find(|(d, _)| d.id == id) {
             let icon = match d.kind { "Keyboard" => "keyboard", "Mouse" => "mouse", "Controller" => "controller", "Headset" => "headset", "Headphones" => "headphones", "Speakers" => "speakers", _ => "battery" };
             return (id, d.name.clone(), icon);

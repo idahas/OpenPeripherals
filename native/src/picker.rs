@@ -28,7 +28,7 @@ pub fn audio_headset(ui: &MainWindow, sound: &Sound) {
 #[allow(dead_code)]
 pub fn without_default(devices: &mut Vec<Device>, targets: &std::collections::BTreeMap<String, String>, sound: Option<&Sound>) {
     if let Some(out) = sound.and_then(|s| s.output.as_ref()) {
-        devices.retain(|d| d.id != *out || targets.contains_key(&d.id));
+        devices.retain(|d| d.id != *out || targets.contains_key(&d.id) || is_inzone(&d.name));
     }
 }
 
@@ -39,6 +39,10 @@ pub fn update(ui: &MainWindow, devices: &[Device]) {
 
 /// Percent by device, and whether it charges.
 pub type Levels = std::collections::BTreeMap<String, (u8, bool)>;
+
+pub fn is_inzone(name:&str)->bool {
+    name.to_ascii_lowercase().contains("inzone h9 ii - game")
+}
 
 pub fn update_targets(
     ui: &MainWindow,
@@ -79,7 +83,7 @@ pub fn update_targets(
             id: d.id.as_str().into(),
             kind: d.kind.into(),
             icon: d.kind.to_ascii_lowercase().into(),
-            model: d.name.as_str().into(),
+            model: if d.kind=="Headphones" && is_inzone(&d.name) { "INZONE H9 II".into() } else { d.name.as_str().into() },
             receiver: d.receiver,
             first: first.into(),
             second: second.into(),

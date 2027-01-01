@@ -225,6 +225,19 @@ mod tests {
     }
 
     #[test]
+    fn inzone_generations_are_not_interchangeable() {
+        let list = parse_index(
+            "- [Sony INZONE H9](./Rtings/a) by Rtings\n\
+             - [Sony INZONE H7](./Rtings/b) by Rtings",
+        );
+        assert!(all(&list, "Sony INZONE H9 II").is_empty());
+        assert_eq!(search(&list, "H9", 5)[0].name, "Sony INZONE H9");
+        let updated = parse_index("- [Sony INZONE H9 II](./Rtings/c) by Rtings");
+        assert_eq!(all(&updated, "Sony INZONE H9 II").len(), 1);
+        assert!(all(&updated, "Sony INZONE H9").is_empty());
+    }
+
+    #[test]
     fn search_finds_by_words_and_their_beginnings() {
         let i = parse_index(
             "- [HyperX Cloud III](./Rtings/h) by Rtings on HMS II.3\n\

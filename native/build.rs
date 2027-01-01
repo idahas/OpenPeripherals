@@ -3,6 +3,11 @@ use std::{env, fs, path::Path, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets");
     addon();
+    println!("cargo:rerun-if-changed=playback.rs");
+    let dst=Path::new(&env::var("OUT_DIR").unwrap()).join("playback.dll");
+    assert!(Command::new(env::var_os("RUSTC").unwrap())
+        .args(["playback.rs","--edition=2024","--crate-type=cdylib","-Copt-level=3","-Ctarget-feature=+crt-static","-Cstrip=symbols","-o"])
+        .arg(dst).status().expect("build playback processor").success());
     let config = slint_build::CompilerConfiguration::new()
         .with_bundled_translations(translations())
         .with_default_translation_context(slint_build::DefaultTranslationContext::None);

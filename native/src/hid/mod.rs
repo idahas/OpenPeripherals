@@ -2,6 +2,7 @@
 #[cfg(debug_assertions)]
 pub mod demo;
 pub mod hyperx;
+pub mod inzone;
 pub mod gear;
 pub mod onboard;
 pub mod pair;

@@ -198,6 +198,10 @@ impl State {
             }
         }
         all.extend(self.bluetooth.iter().map(|(d, b)| (d.id.clone(), (*b, false))));
+        let sony = crate::Inzone::get(&self.ui);
+        if sony.get_online() {
+            all.insert(sony.get_id().to_string(), (sony.get_battery() as u8, sony.get_charging()));
+        }
         all
     }
 
@@ -260,6 +264,16 @@ impl State {
                 style,
                 color: color(0, level),
                 tooltip: format!("{name} · {level}%{charging}"),
+            });
+        }
+        let sony = crate::Inzone::get(&self.ui);
+        if p.headset_icon && sony.get_online() {
+            let level = sony.get_battery() as u8;
+            let charging = if sony.get_charging() { " · Charging" } else { "" };
+            devices.push(Battery {
+                id: sony.get_id().to_string(), kind: 0, level, style,
+                color: color(0, level),
+                tooltip: format!("INZONE H9 II · {level}%{charging}"),
             });
         }
         if p.mouse_icon {

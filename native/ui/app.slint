@@ -1,4 +1,6 @@
 // The Stage: one peripheral at a time.
+import { Inzone, SonyPanel } from "inzone.slint";
+export { Inzone }
 import { PeripheralShape, MapButton } from "peripherals.slint";
 import { Endpoint, AudioPanel, MicTest, MicCheck } from "audio.slint";
 import { Gear, MousePanel, ButtonControls } from "gear.slint";
@@ -1605,7 +1607,8 @@ export component MainWindow inherits Window {
     out property <bool> audio-view: page == "preview" && (playback || device.kind == "Microphone");
     property <bool> hardware-page: device.kind == "Camera" || device.kind == "Display" || device.kind == "Controller";
     out property <string> hardware-id: page != "preview" ? "" : hardware-page ? device.id : menu == "display" ? device.hardware : "";
-    out property <bool> speaker-eq: audio-view && effects && playback && menu == "";
+    property <bool> sony: device.kind == "Headphones" && device.model == "INZONE H9 II";
+    out property <bool> speaker-eq: audio-view && !sony && effects && playback && menu == "";
     in-out property <bool> effects;
     property <int> part: 0;
     property <string> headset-page: "eq";
@@ -1625,7 +1628,7 @@ export component MainWindow inherits Window {
         if (App.page == "keys") { App.page = App.headset-here ? "device" : "eq"; }
         if (menu == "buttons") { menu = generic-mouse ? "aim" : ""; }
     }
-    out property <[string]> menus: device.g502 ? ["Mouse", "Buttons", "Aim", "Wheel", "Lighting"]
+    out property <[string]> menus: sony ? ["Sound", "Equalizer", "Noise", "Device"] : device.g502 ? ["Mouse", "Buttons", "Aim", "Wheel", "Lighting"]
         : generic-mouse ? (device.light != "" ? ["Aim", "Buttons", "Wheel", "Lighting"] : ["Aim", "Buttons", "Wheel"])
         : qk ? ["Keyboard", "Shortcuts", "Typing", "Triggers", "Lighting"]
         : keyboard ? (device.light != "" ? ["Keyboard", "Shortcuts", "Typing", "Lighting"] : ["Keyboard", "Shortcuts", "Typing"])
@@ -1636,10 +1639,11 @@ export component MainWindow inherits Window {
         : hardware-page ? [device.kind == "Controller" ? "Test" : device.kind]
         : playback ? ["Equalizer", "Volume"]
         : [device.kind, device.first, device.second];
-    out property <int> menu-at: page == "voice" ? 1 : menu == "display" ? 2 : menu == "buttons" ? 1 : menu == "input" ? 2 : menu == "triggers" ? 3 : menu == "aim" ? (device.g502 ? 2 : 0) : menu == "wheel" ? (device.g502 ? 3 : 2) : menu == "lighting" ? menus.length - 1
+    out property <int> menu-at: sony ? part : page == "voice" ? 1 : menu == "display" ? 2 : menu == "buttons" ? 1 : menu == "input" ? 2 : menu == "triggers" ? 3 : menu == "aim" ? (device.g502 ? 2 : 0) : menu == "wheel" ? (device.g502 ? 3 : 2) : menu == "lighting" ? menus.length - 1
         : device.kind == "Microphone" ? (effects ? 2 : 0) : playback ? (effects ? 0 : 1)
         : device.g502 || keyboard ? 0 : part;
     public function choose-menu(i: int) {
+        if (sony) { part = i; return; }
         if (page == "voice" && menus[i] != "Voice") { App.page = "preview"; }
         if (menus[i] == "Voice") {
             // The voice changer, which works in whatever microphone Windows uses.
@@ -1706,7 +1710,7 @@ export component MainWindow inherits Window {
         selected = index;
         part = 0;
         menu = generic-mouse ? "aim" : "";
-        effects = playback;
+        effects = playback && !sony;
         App.page = selected == 0 ? home() : "preview";
     }
     property <string> page: App.page;
@@ -1837,7 +1841,8 @@ export component MainWindow inherits Window {
             animate opacity { duration: Theme.slow / 2; }
         }
         if root.speaker-eq && Endpoint.id == root.selected-id: SpeakerEq {}
-        if root.audio-view && root.menu == "": AudioPanel {
+        if root.audio-view && root.sony: SonyPanel { tab: root.part; }
+        if root.audio-view && !root.sony && root.menu == "": AudioPanel {
             model: root.device.model;
             device-id: root.selected-id;
             mic: root.device.kind == "Microphone";

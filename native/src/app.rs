@@ -13,6 +13,9 @@ mod shortcuts;
 mod input;
 mod wheel;
 mod hub;
+mod inzone;
+mod deep_focus;
+mod sony_audio;
 mod care;
 mod hands;
 mod studio;
@@ -286,6 +289,7 @@ struct State {
     hide_at: Option<Instant>,
     sized: bool,
     last_frame: Instant,
+    sony: inzone::Panel,
     timer: Timer,
 }
 
@@ -378,6 +382,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
         hide_at: None,
         sized: false,
         last_frame: now,
+        sony: Default::default(),
         timer: Timer::default(),
         ui,
     };
@@ -473,6 +478,7 @@ impl State {
 
     /// The last things to do, before the program or Windows ends.
     fn leave(&mut self) {
+        self.stop_inzone();
         self.hands_off();
         self.gear.stop();
         self.calibration = None;
@@ -1428,6 +1434,9 @@ impl State {
                     let all = s.windows.iter_mut().flat_map(|w| w.outputs.iter_mut().chain(&mut w.inputs));
                     all.for_each(|d| d.equalizer = true);
                 }
+                if !s.setup_failed && !crate::Inzone::get(&s.ui).get_id().is_empty() {
+                    s.sony_edit("reload",0);
+                }
                 s.ui().set_setup_step(3);
                 s.ui().set_sheet("setup".into());
                 s.write_apo(true);
@@ -1460,7 +1469,8 @@ impl State {
         if !self.ui().get_headset_here() {
             crate::picker::without_default(&mut devices, &targets, self.windows.as_ref());
         }
-        crate::picker::update_targets(&self.ui,&devices,&targets,&self.battery_levels(),&self.battery_left());
+        let levels = self.battery_levels();
+        crate::picker::update_targets(&self.ui,&devices,&targets,&levels,&self.battery_left());
     }
 
     fn selected_audio(&self) -> Option<&Device> {
@@ -1593,11 +1603,13 @@ impl State {
         let changed = |f: fn(&Sound) -> &Option<String>| self.windows.as_ref().is_some_and(|w| f(w) != f(&now));
         let (output, input) = (changed(|s| &s.output), changed(|s| &s.input));
         crate::picker::audio_headset(&self.ui, &now);
+        let initial = self.windows.is_none();
         self.windows = Some(now);
         self.join_default_output();
         self.meet_output();
         self.show_mic();
         self.refresh_picker();
+        self.inzone_audio(initial);
         // Another device may not be set up yet.
         self.apo_text = None;
         self.apo_due.get_or_insert(Instant::now());
@@ -2351,7 +2363,10 @@ impl State {
         self.sync_desk();
         self.sync_board();
         self.sync_tools();
+        let sony = crate::Inzone::get(&self.ui);
         let headset = match &self.name {
+            _ if sony.get_online() && (!self.status.online || self.ui.get_selected_id() == sony.get_id()) =>
+                format!("INZONE H9 II · {}%{}", sony.get_battery(), if sony.get_charging() { " · Charging" } else { "" }),
             Some(n) if state.is_empty() => n.clone(),
             Some(n) => format!("{n}: {state}"),
             None => "No headset connected".into(),
@@ -2395,6 +2410,7 @@ impl State {
     /// Wire up every control once.
     fn connect(&mut self) {
         self.connect_hub();
+        self.connect_inzone();
         self.connect_gear();
         input::connect(&self.ui);
         self.desk.lights = Some(self.connect_extras());

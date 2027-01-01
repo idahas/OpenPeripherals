@@ -175,6 +175,23 @@ pub fn switch_on(guid: &str, place: Place) -> io::Result<Undo> {
     })
 }
 
+/// Leave the original CLSIDs in the rollback record, but don't cascade the
+/// manufacturer's processor behind the independent Game processor.
+pub fn detach_inzone(guid:&str)->io::Result<bool>{
+    with_keys(guid, |_,backups,mic|{
+        if mic || !is_on(guid){return Err(io::ErrorKind::InvalidInput.into())}
+        let key=backups.open_subkey_with_flags(guid,KEY_READ|KEY_SET_VALUE)?;
+        let mut changed=false;
+        for (name,clsid) in [("PreMixChild","{91E0E40B-B337-4FBA-B5D6-A2A6A5ECC93D}"),("PostMixChild","{C3E23499-5356-4092-A10A-9821EF789E01}")]{
+            if text(&key,name)?.is_some_and(|s|s.eq_ignore_ascii_case(clsid)){
+                key.set_value(name,&"")?;
+                changed=true;
+            }
+        }
+        Ok(changed)
+    })
+}
+
 pub fn undo(guid: &str, u: &Undo) -> io::Result<()> {
     with_keys(guid, |device, backups, _| take_back(device, backups, guid, u))
 }

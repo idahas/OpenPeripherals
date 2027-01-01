@@ -24,6 +24,15 @@ static ADDON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/addon.dll"));
 
 pub const ADMIN: &str = "--setup-as-admin";
 const EQUALIZER_ARG: &str = "--install-equalizer";
+pub const PLAYBACK:&str="perimate-playback-1.dll";
+const PLAYBACK_ARG:&str="--inzone-playback";
+static PLAYBACK_DLL:&[u8]=include_bytes!(concat!(env!("OUT_DIR"),"/playback.dll"));
+pub fn playback_ready()->bool{
+    apo::install_dir().is_some_and(|dir|dir.join("VSTPlugins").join(PLAYBACK).is_file())
+}
+pub fn inzone_game(d:&Device)->bool{
+    d.id.starts_with("{0.0.0.") && d.label().to_ascii_lowercase().contains("inzone h9 ii - game")
+}
 const VOICE_ARG: &str = "--voice";
 const RAW_ARG: &str = "--raw-too";
 const ON_ARG: &str = "--on=";
@@ -102,6 +111,7 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
     for d in &devices {
         arguments += &format!(" {ON_ARG}{}", d.guid());
     }
+    if wanted.on.as_ref().is_some_and(inzone_game){ arguments += &format!(" {PLAYBACK_ARG}"); }
     if wanted.voice.is_some() {
         arguments += &format!(" {VOICE_ARG}");
         if wanted.raw {
@@ -122,6 +132,7 @@ pub fn run(wanted: Wanted, progress: &dyn Fn(String)) -> Result<String, String> 
     if code & EQUALIZER_FAILED as u32 != 0 {
         return Err("Equalizer APO setup failed. Try again from Settings → Sound setup.".into());
     }
+    if code & 8 !=0 {return Err("Perimate could not set up the H9 II playback processor.".into())}
     let there = installed();
     if !there.equalizer {
         return Err("Equalizer APO was not installed.".into());
@@ -207,14 +218,29 @@ pub fn admin(arguments: &[String]) -> i32 {
     }
     if there {
         let raw = arguments.iter().any(|a| a == RAW_ARG);
+        let h9=if arguments.iter().any(|a|a==PLAYBACK_ARG){
+            let Some(game)=sound::read().and_then(|s|s.outputs.into_iter().find(|d|inzone_game(d)&&on.iter().any(|g|g.eq_ignore_ascii_case(d.guid())))) else{return 8};
+            let file=apo::install_dir().unwrap().join("VSTPlugins").join(PLAYBACK);
+            if install_library(&file,PLAYBACK_DLL).is_err(){return 8}
+            Some(game)
+        }else{None};
         switch_on(&on, if raw { Place::Device } else { Place::Program });
+        if let Some(game)=h9 {
+            match apo_device::detach_inzone(game.guid()){
+                Ok(true)=>{if !win::restart_audio(){return 8}},
+                Ok(false)=>{},
+                Err(_)=>return 8,
+            }
+        }
     }
     code
 }
 
 /// Put the add-on into Equalizer APO's folder, which only administrators can change.
-fn install_addon(file: &Path) -> std::io::Result<()> {
-    if fs::read(file).is_ok_and(|old| old == ADDON) {
+fn install_addon(file: &Path) -> std::io::Result<()> { install_library(file,ADDON) }
+
+fn install_library(file:&Path,bytes:&[u8])->std::io::Result<()>{
+    if fs::read(file).is_ok_and(|old| old == bytes) {
         return Ok(());
     }
     let dir = file.parent().ok_or(std::io::ErrorKind::NotFound)?;
@@ -225,7 +251,7 @@ fn install_addon(file: &Path) -> std::io::Result<()> {
     if file.exists() {
         fs::rename(file, &old)?;
     }
-    let done = fs::write(file, ADDON);
+    let done = fs::write(file, bytes);
     if done.is_err() {
         let _ = fs::remove_file(file);
         let _ = fs::rename(&old, file);

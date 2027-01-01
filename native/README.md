@@ -7,6 +7,31 @@ Start `Perimate.exe`. Closing the window keeps it running next to the clock; qui
 icon's menu or from Settings. It starts with Windows, in the background, unless you switch that off
 in Settings.
 
+## Sony INZONE H9 II
+
+Connect the USB transceiver in PC mode. Choose **INZONE H9 II** in the device picker. The headset's Game endpoint provides the device page even when it is the default output. Chat remains separately routable in Windows.
+
+- **Sound** controls headset volume and the hardware Game/Chat mix. Use the center button to return to an even mix. Perimate uses adjustable stereo crossfeed for spatial sound and linked stereo compression for dynamic range.
+- **Equalizer** has ten bands from 31.5 Hz to 16 kHz, Standard and Immersive modes, and seven built-in presets. All playback edits take effect immediately. **Online EQs** stays open as you try presets and search results. **A/B** swaps the last two playback settings. **Restore previous** returns to the settings from before the first change in this session and resets the comparison.
+- **Online EQs** includes eight H9 II community presets that work offline. These use Standard mode and preserve your spatial sound and dynamic range settings. Check volume before applying large boosts.
+  - [Hitohashi Majika](https://note.com/hitohashimajika/n/n1c9c7cbd5a41) published Balanced for everyday use, Tactical FPS for Valorant and Rainbow Six Siege, and EDM for electronic music in 2026. The author recommends turning off spatial sound and dynamic range control for these three. Movies ’25 and FPS ’25 are the earlier general and competitive curves.
+  - Neutral uses the [community transcription](https://www.reddit.com/r/playstation/comments/1rdvcao/) of the [GadgetryTech H9 II review](https://www.youtube.com/watch?v=Fpg0DpBCsGo).
+  - Deep bass and Light bass come from [Shi's H9 II review](https://shi-blogdayo.com/inzone-h9-ii/), including the lighter Sound Connect curve adapted for PC.
+  - The separate [AutoEq catalog](https://github.com/jaakkopasanen/AutoEq/blob/master/results/INDEX.md) shows exact matches when opened. Search any model to try its measurement mapped to ten bands. The original H9 and H9 II are different headphones.
+- **Settings → Battery icons → Headset** controls the H9 II tray indicator. Windows may put the icon in the overflow area.
+- **Noise** selects noise cancellation, ambient sound or off. In ambient mode, adjust the level and Focus on Voice. Choose which modes the NC/AMB button cycles through and which starts with the headset.
+  - **Deep Focus** pairs noise cancellation with locally generated brown noise on the H9 II Game output. Its slider controls only the noise. At 0% the headset still cancels noise. The slider starts at 15% each time Perimate launches, and playback starts only when you turn it on. Switching Deep Focus off or quitting Perimate restores the previous noise mode while the headset is connected. If you choose a different mode, playback stops and your new choice takes priority.
+  - **Full surroundings** sets ambient sound to 20 with voice focus off. **Conversation** uses the same level with voice focus on. **Return** restores the mode, level and voice focus from before the first shortcut. These shortcuts leave startup settings alone. The receiver exposes no separate noise cancellation strength setting.
+- **Device** sets the idle timer, Bluetooth startup behavior, alerts and voice guide language. Both firmware versions are read only.
+
+Headset controls take effect immediately. Perimate checks the receiver's response and refreshes the displayed values. The supported USB ID is 054c:0fa8. Bluetooth alone does not provide these controls.
+
+INZONE Hub is optional. For playback effects, route audio to **INZONE H9 II - Game** and choose **Set up playback** if prompted. Setup installs Equalizer APO and Perimate's processor for Game. It restarts Windows audio and sets `DisableProtectedAudioDG=1` system-wide, reducing audio process isolation and potentially affecting protected playback. If removing Hub creates a new Game output, restart Perimate and repeat setup for that output.
+
+On first use, Perimate can import an existing Sony Game configuration. Playback changes are saved automatically in `inzone-sound.json`. Named profiles live in `inzone-profiles.json`. Stereo processing does not reproduce Sony's personalized 7.1 sound field. The H9 II page leaves microphone processing and sidetone alone.
+
+Protocol reference: [ZoneOut's H9 II report documentation](https://github.com/marcinjakubowski/zoneout/blob/main/SPECS.md).
+
 ## Controls across brands
 
 Open **Aim** and **Wheel** on a mouse or **Typing** on a keyboard. On laptops or receivers that do not identify their individual devices they are in **Settings** instead. The app groups HID collections under USB or Bluetooth devices. Windows may expose only the receiver, so power detection depends on the device.

@@ -767,6 +767,10 @@ impl State {
             }
         }
         now.extend(self.bluetooth.iter().map(|(d, level)| (d.id.clone(), d.name.clone(), *level, false)));
+        let sony = crate::Inzone::get(&self.ui);
+        if sony.get_online() {
+            now.push((sony.get_id().to_string(), "INZONE H9 II".into(), sony.get_battery() as u8, sony.get_charging()));
+        }
         for (id, name, level, charging) in now {
             if self.desk.batteries.check(&id, level, charging) && self.s.desk.battery_alerts {
                 let text = format!("{name} · {level}% battery left");
