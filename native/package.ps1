@@ -21,7 +21,7 @@ try {
     finally { $env:RUSTFLAGS, $env:CFLAGS = $before; $env:ADDON_RUSTFLAGS = $null }
     if ($LASTEXITCODE -ne 0) { throw 'Perimate build failed.' }
     $exe = 'target/package/release/Perimate.exe'
-    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PSScriptRoot/$exe"))
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$PSScriptRoot/$exe"))
     if ($text.Contains($env:USERPROFILE) -or $text.Contains($env:USERPROFILE.Replace('\', '/'))) {
         throw 'The program contains the path of your user folder.'
     }
