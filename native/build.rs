@@ -2,6 +2,9 @@ use std::{env, fs, path::Path, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=assets");
+    for f in ["ui/app.slint", "ui/widgets.slint", "ui/inzone.slint", "ui/power.slint"] {
+        println!("cargo:rerun-if-changed={f}");
+    }
     addon();
     println!("cargo:rerun-if-changed=playback.rs");
     let dst=Path::new(&env::var("OUT_DIR").unwrap()).join("playback.dll");

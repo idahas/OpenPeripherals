@@ -138,6 +138,24 @@ impl State {
             });
         });
         ui.on_at(|row, x| with(|s| s.battery_at(row, x)).flatten().unwrap_or_default());
+        ui.on_export(|| {
+            with(|s| {
+                let Some(h) = &s.power.history else { return };
+                let text = h.csv(win::local_offset());
+                State::pick("Export battery history", Some("battery-history".into()), ("CSV", "csv"), move |s, path| {
+                    s.written(path, text);
+                });
+            });
+        });
+        ui.on_clear(|| {
+            with(|s| {
+                s.power.history = Some(History::default());
+                s.power.new = true;
+                s.keep_history(true);
+                s.show_batteries();
+                s.say("Battery history cleared.");
+            });
+        });
     }
 }
 

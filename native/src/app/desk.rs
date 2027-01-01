@@ -14,6 +14,7 @@ use openperipherals::{
 };
 use slint::{ComponentHandle, Global, ModelRc, SharedString, VecModel};
 use std::{
+    fmt::Write as _,
     path::PathBuf,
     rc::Rc,
     sync::{Mutex, mpsc::Sender},
@@ -72,6 +73,8 @@ pub(super) struct Runtime {
     pad: Option<Instant>,
     spectrum: Option<(Option<String>, Spectrum)>,
     spectrum_retry: Option<Instant>,
+    /// The bars of the last picture, kept so every frame reuses the same memory.
+    spectrum_path: String,
     pub(super) mixer: Vec<mixer::App>,
     mixer_set: Option<Instant>,
     apps: Vec<String>,
@@ -661,7 +664,7 @@ impl State {
         self.desk.keyboard = want;
         self.light_job(extras::Job::Paint(extras::KEYBOARD, want));
         if want.is_none() && let Some((mode, level, speed, rainbow, rgb)) = self.s.desk.keyboard_before.take() {
-            self.light_job(extras::Job::Board(mode, level, speed, rainbow, rgb));
+            self.light_job(extras::Job::Board(extras::qk::LightChange { mode, level, speed, rainbow, rgb: Some(rgb), bg: None, direction: None }));
             self.dirty();
         }
     }
@@ -806,10 +809,11 @@ impl State {
             self.desk.spectrum = None;
             return false;
         };
-        let mut path = String::new();
+        let path = &mut self.desk.spectrum_path;
+        path.clear();
         for (i, h) in bars.iter().enumerate().filter(|(_, h)| **h > 0.01) {
             let x = 90. + 900. * i as f32 / (spectrum::BARS - 1) as f32;
-            path += &format!("M {x:.1} {BOTTOM} L {x:.1} {:.1} ", BOTTOM - h * 300.);
+            let _ = write!(path, "M {x:.1} {BOTTOM} L {x:.1} {:.1} ", BOTTOM - h * 300.);
         }
         if ui.get_bars() != path.as_str() {
             ui.set_bars(path.as_str().into());

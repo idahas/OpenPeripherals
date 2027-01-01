@@ -36,6 +36,9 @@ pub(super) struct Runtime {
     codes: Vec<u16>,
     buttons: Option<[Rc<VecModel<bool>>; 2]>,
     deepest: (usize, u16),
+    /// Reused every frame, so showing the keys costs no new memory while it moves.
+    now: Vec<KeyNow>,
+    seen: Vec<u8>,
 }
 
 fn down(key: u16) -> bool {
@@ -77,22 +80,27 @@ impl State {
         let front = self.ui.window().is_visible() && win::in_front();
         let keyboard = self.watch_keys();
         let live = LIVE.load(Ordering::Relaxed);
-        let mut seen: Vec<u8> = vec![];
         if let Some(list) = &self.live.keys {
             let slots = qk::ROWS.iter().flat_map(|r| r.iter()).map(|k| k.0);
             let mut deepest = (0, 0);
-            let now: Vec<KeyNow> = slots.zip(&self.live.codes).enumerate().map(|(i, (slot, code))| {
+            self.live.now.clear();
+            for (i, (slot, code)) in slots.zip(&self.live.codes).enumerate() {
                 let depth = if live && slot != 0 { DEPTH[slot as usize].load(Ordering::Relaxed) } else { 0 };
                 if depth > deepest.1 {
                     deepest = (i, depth);
                 }
                 // The last key of this keyboard is Fn, which Windows never sees.
                 let down = keyboard && !(live && slot == 0) && down(*code);
-                KeyNow { depth: if depth > 0 { (f32::from(depth) / BOTTOM).min(1.) } else { f32::from(down) }, down }
-            }).collect();
-            let pressed = now[deepest.0].down && deepest.1 > 0;
-            seen = qk::ROWS.iter().flat_map(|r| r.iter()).zip(&now).filter(|(k, n)| n.down && k.0 != 0).map(|(k, _)| k.0).collect();
-            show(list, now.into_iter());
+                self.live.now.push(KeyNow { depth: if depth > 0 { (f32::from(depth) / BOTTOM).min(1.) } else { f32::from(down) }, down });
+            }
+            let pressed = self.live.now[deepest.0].down && deepest.1 > 0;
+            self.live.seen.clear();
+            for (k, n) in qk::ROWS.iter().flat_map(|r| r.iter()).zip(&self.live.now) {
+                if n.down && k.0 != 0 {
+                    self.live.seen.push(k.0);
+                }
+            }
+            show(list, self.live.now.iter().cloned());
             if extras.get_live() != live {
                 extras.set_live(live);
             }
@@ -104,8 +112,10 @@ impl State {
             }
             extras.set_deepest_down(pressed);
         }
-        if !seen.is_empty() {
-            self.test_keys(seen.into_iter());
+        if !self.live.seen.is_empty() {
+            let seen = std::mem::take(&mut self.live.seen);
+            self.test_keys(seen.iter().copied());
+            self.live.seen = seen;
         }
         if let Some([mouse, headset]) = &self.live.buttons {
             let held = |headset: bool, b: u8| self.gear.down.contains(&(headset, b));
@@ -191,7 +201,7 @@ impl State {
         }
         self.dirty();
         if self.ui.get_trigger_view() {
-            post(|s| s.show_extras(true));
+            post(|s| s.show_extras(super::extras::qk::View::Triggers));
         }
     }
 }

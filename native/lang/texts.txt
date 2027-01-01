@@ -84,6 +84,7 @@ Hold after|Halten nach|Mantener tras|Maintien après|Segurar após|Ținut după
 Import|Importieren|Importar|Importer|Importar|Importă
 Import file|Datei importieren|Importar archivo|Importer un fichier|Importar arquivo|Importă fișier
 In headset|Im Headset|En los auriculares|Dans le casque|No headset|În căști
+Keep above other windows|Über anderen Fenstern bleiben|Mantener encima de las demás ventanas|Rester au-dessus des autres fenêtres|Manter acima das outras janelas|Rămâi deasupra celorlalte ferestre
 Keyboard|Tastatur|Teclado|Clavier|Teclado|Tastatură
 Language|Sprache|Idioma|Langue|Idioma|Limbă
 Notes and messages stay in English.|Hinweise und Meldungen bleiben englisch.|Las notas y los mensajes siguen en inglés.|Les notes et messages restent en anglais.|As notas e mensagens continuam em inglês.|Notele și mesajele rămân în engleză.
@@ -395,3 +396,133 @@ Microphone tone|Mikrofonklang|Tono del micrófono|Tonalité du micro|Tom do micr
 Microphone lights|Mikrofonlicht|Luces del micrófono|Lumières du micro|Luzes do microfone|Luminile microfonului
 Quick panel|Schnellmenü|Panel rápido|Panneau rapide|Painel rápido|Panou rapid
 Sound|Klang|Sonido|Son|Som|Sunet
+A/B|A/B|A/B|A/B|A/B|A/B
+Ambient|Umgebung|Ambiente|Ambiance|Ambiente|Ambient
+Ambient sound|Umgebungsklang|Sonido ambiente|Son ambiant|Som ambiente|Sunet ambiental
+Ambient sound level|Umgebungslautstärke|Nivel de sonido ambiente|Niveau du son ambiant|Nível do som ambiente|Nivelul sunetului ambiental
+ANC + brown noise|ANC + braunes Rauschen|ANC + ruido marrón|ANC + bruit brun|ANC + ruído castanho|ANC + zgomot brun
+AutoEq measurements  ·  adapted to ten bands|AutoEq-Messungen  ·  für zehn Bänder angepasst|Mediciones de AutoEq  ·  adaptadas a diez bandas|Mesures AutoEq  ·  adaptées à dix bandes|Medições AutoEq  ·  adaptadas a dez bandas|Măsurători AutoEq  ·  adaptate la zece benzi
+Automatic power off|Automatische Abschaltung|Apagado automático|Extinction automatique|Desligar automaticamente|Oprire automată
+Back to EQ|Zurück zum Equalizer|Volver al ecualizador|Retour à l’égaliseur|Voltar ao equalizador|Înapoi la egalizator
+Bass boost|Bassverstärkung|Refuerzo de graves|Renfort des basses|Reforço de graves|Intensificare bass
+Bluetooth at startup|Bluetooth beim Start|Bluetooth al iniciar|Bluetooth au démarrage|Bluetooth ao iniciar|Bluetooth la pornire
+Brown noise|Braunes Rauschen|Ruido marrón|Bruit brun|Ruído castanho|Zgomot brun
+Brown noise volume|Lautstärke des braunen Rauschens|Volumen del ruido marrón|Volume du bruit brun|Volume do ruído castanho|Volumul zgomotului brun
+Canceling|Unterdrückung|Cancelación|Réduction|Cancelamento|Anulare
+Center mix|Mittige Mischung|Mezcla centrada|Mixage centré|Mistura centrada|Mixaj centrat
+Check again|Erneut prüfen|Comprobar de nuevo|Vérifier à nouveau|Verificar novamente|Verifică din nou
+Check for updates ↗|Nach Updates suchen ↗|Buscar actualizaciones ↗|Rechercher des mises à jour ↗|Procurar atualizações ↗|Caută actualizări ↗
+Chinese|Chinesisch|Chino|Chinois|Chinês|Chineză
+Clear|Löschen|Borrar|Effacer|Limpar|Șterge
+Click a key to set a Windows shortcut · Win and Fn stay reserved|Klicke eine Taste, um eine Windows-Verknüpfung zu setzen · Win und Fn bleiben reserviert|Haz clic en una tecla para asignar un atajo de Windows · Win y Fn quedan reservadas|Cliquez sur une touche pour définir un raccourci Windows · Win et Fn restent réservées|Clique numa tecla para definir um atalho do Windows · Win e Fn ficam reservadas|Apasă o tastă pentru a seta o comandă rapidă Windows · Win și Fn rămân rezervate
+Click again to clear|Zum Löschen nochmal klicken|Haz clic otra vez para borrar|Recliquez pour effacer|Clique de novo para limpar|Apasă din nou ca să ștergi
+Conversation|Gespräch|Conversación|Conversation|Conversa|Conversație
+Custom|Benutzerdefiniert|Personalizado|Personnalisé|Personalizado|Particularizat
+Deep bass|Tiefer Bass|Graves profundos|Basses profondes|Graves profundos|Bass profund
+Deep bass adds up to 12 dB. Check volume first.|Tiefer Bass verstärkt um bis zu 12 dB. Prüfe zuerst die Lautstärke.|Los graves profundos añaden hasta 12 dB. Comprueba antes el volumen.|Les basses profondes ajoutent jusqu’à 12 dB. Vérifiez d’abord le volume.|Os graves profundos acrescentam até 12 dB. Verifica primeiro o volume.|Bassul profund adaugă până la 12 dB. Verifică mai întâi volumul.
+Deep Focus|Deep Focus|Deep Focus|Deep Focus|Deep Focus|Deep Focus
+Device detected · Select a part to preview it|Gerät erkannt · Wähle einen Teil für die Vorschau|Dispositivo detectado · Selecciona una parte para verla|Appareil détecté · Choisissez une partie à prévisualiser|Dispositivo detetado · Escolhe uma parte para pré-visualizar|Dispozitiv detectat · Alege o parte pentru previzualizare
+Dynamic range control|Dynamikbereichsregelung|Control de rango dinámico|Contrôle de la plage dynamique|Controlo do intervalo dinâmico|Controlul intervalului dinamic
+EDM|EDM|EDM|EDM|EDM|EDM
+English|Englisch|Inglés|Anglais|Inglês|Engleză
+Export CSV|CSV exportieren|Exportar CSV|Exporter CSV|Exportar CSV|Exportă CSV
+Firmware|Firmware|Firmware|Firmware|Firmware|Firmware
+Flat|Flach|Plano|Plat|Plano|Plat
+Focus on voice|Fokus auf Stimme|Enfocar la voz|Cibler la voix|Focar a voz|Concentrare pe voce
+FPS ’25|FPS ’25|FPS ’25|FPS ’25|FPS ’25|FPS ’25
+Full surroundings|Volle Umgebung|Entorno completo|Environnement complet|Envolvente total|Împrejurimi complete
+Game / Chat|Spiel / Chat|Juego / Chat|Jeu / Chat|Jogo / Chat|Joc / Chat
+H9 II presets  ·  A/B swaps your last two settings|H9-II-Presets  ·  A/B tauscht deine letzten zwei Einstellungen|Ajustes del H9 II  ·  A/B intercambia tus dos últimas configuraciones|Préréglages H9 II  ·  A/B échange vos deux derniers réglages|Predefinições do H9 II  ·  A/B troca as tuas duas últimas definições|Presetări H9 II  ·  A/B schimbă ultimele două setări
+Headphone model, e.g. G733|Kopfhörermodell, z. B. G733|Modelo de auriculares, p. ej. G733|Modèle de casque, p. ex. G733|Modelo de auscultadores, p. ex. G733|Model de căști, de ex. G733
+Immersive|Immersiv|Inmersivo|Immergé|Imersivo|Imersiv
+Japanese|Japanisch|Japonés|Japonais|Japonês|Japoneză
+Last mode|Letzter Modus|Último modo|Dernier mode|Último modo|Ultimul mod
+Light bass|Leichter Bass|Graves ligeros|Basses légères|Graves leves|Bass ușor
+Master volume|Hauptlautstärke|Volumen principal|Volume principal|Volume principal|Volum principal
+Modes on the NC/AMB button|Modi der NC/AMB-Taste|Modos del botón NC/AMB|Modes du bouton NC/AMB|Modos do botão NC/AMB|Modurile butonului NC/AMB
+Movies ’25|Filme ’25|Películas ’25|Films ’25|Filmes ’25|Filme ’25
+Music / Video|Musik / Video|Música / Vídeo|Musique / Vidéo|Música / Vídeo|Muzică / Video
+New sound profile|Neues Klangprofil|Nuevo perfil de sonido|Nouveau profil de son|Novo perfil de som|Profil de sunet nou
+Noise canceling|Geräuschunterdrückung|Cancelación de ruido|Réduction du bruit|Cancelamento de ruído|Anularea zgomotului
+Noise control|Geräuschsteuerung|Control de ruido|Contrôle du bruit|Controlo de ruído|Controlul zgomotului
+Notifications and voice guide|Benachrichtigungen und Sprachführung|Notificaciones y guía de voz|Notifications et guide vocal|Notificações e guia de voz|Notificări și ghid vocal
+Offline|Offline|Sin conexión|Hors ligne|Offline|Deconectat
+Online EQs|Online-Equalizer|Ecualizadores en línea|Égaliseurs en ligne|Equalizadores online|Egalizoare online
+Preset|Voreinstellung|Ajuste|Préréglage|Predefinição|Presetare
+Quick listening  ·  Ambient sound at 20 / 20|Schnelles Hören  ·  Umgebungsklang mit 20 / 20|Escucha rápida  ·  Sonido ambiente a 20 / 20|Écoute rapide  ·  Son ambiant à 20 / 20|Escuta rápida  ·  Som ambiente a 20 / 20|Ascultare rapidă  ·  Sunet ambiental la 20 / 20
+Restore previous|Vorherige wiederherstellen|Restaurar anterior|Rétablir le précédent|Restaurar anterior|Restabilește anteriorul
+Return|Zurück|Volver|Retour|Voltar|Înapoi
+RPG / Adventure|RPG / Abenteuer|RPG / Aventura|RPG / Aventure|RPG / Aventura|RPG / Aventură
+Save profile|Profil speichern|Guardar perfil|Enregistrer le profil|Guardar perfil|Salvează profilul
+Set up Perimate playback for EQ, spatial sound and dynamic range on the Game output. Windows audio will restart.|Perimate-Wiedergabe für Equalizer, Raumklang und Dynamikbereich am Game-Ausgang einrichten. Windows startet die Audioausgabe neu.|Configura la reproducción de Perimate para el ecualizador, el sonido espacial y el rango dinámico en la salida Game. El audio de Windows se reiniciará.|Configurer la lecture Perimate pour l’égaliseur, le son spatial et la plage dynamique sur la sortie Game. L’audio Windows va redémarrer.|Configura a reprodução do Perimate para o equalizador, som espacial e intervalo dinâmico na saída Game. O áudio do Windows será reiniciado.|Configurează redarea Perimate pentru egalizator, sunet spațial și interval dinamic pe ieșirea Game. Audio-ul Windows va reporni.
+Set up playback|Wiedergabe einrichten|Configurar reproducción|Configurer la lecture|Configurar reprodução|Configurează redarea
+Spatial sound (stereo)|Raumklang (Stereo)|Sonido espacial (estéreo)|Son spatial (stéréo)|Som espacial (estéreo)|Sunet spațial (stereo)
+Spatial width|Raumbreite|Amplitud espacial|Largeur spatiale|Largura espacial|Lățime spațială
+Tactical FPS|Taktisches FPS|FPS táctico|FPS tactique|FPS tático|FPS tactic
+Turn on the headset and set the USB receiver to PC.|Schalte das Headset ein und stelle den USB-Empfänger auf PC.|Enciende los auriculares y pon el receptor USB en PC.|Allumez le casque et réglez le récepteur USB sur PC.|Liga os auscultadores e coloca o recetor USB em PC.|Pornește căștile și setează receptorul USB pe PC.
+USB receiver detected · Wireless status unknown · Preview|USB-Empfänger erkannt · Funkstatus unbekannt · Vorschau|Receptor USB detectado · Estado inalámbrico desconocido · Vista previa|Récepteur USB détecté · État sans fil inconnu · Aperçu|Recetor USB detetado · Estado sem fios desconhecido · Pré-visualização|Receptor USB detectat · Stare fără fir necunoscută · Previzualizare
+When powered on|Beim Einschalten|Al encender|À l’allumage|Ao ligar|La pornire
+Width|Breite|Anchura|Largeur|Largura|Lățime
+↑ ↓ choose · Enter opens · Esc clears|↑ ↓ wählen · Enter öffnet · Esc leert|↑ ↓ elegir · Enter abre · Esc borra|↑ ↓ choisir · Entrée ouvre · Échap efface|↑ ↓ escolher · Enter abre · Esc limpa|↑ ↓ alege · Enter deschide · Esc șterge
+6-key rollover|6-Tasten-Rollover|Rollover de 6 teclas|Rollover 6 touches|Rollover de 6 teclas|Rollover 6 taste
+Alt + F4|Alt + F4|Alt + F4|Alt + F4|Alt + F4|Alt + F4
+Alt + Tab|Alt + Tab|Alt + Tab|Alt + Tab|Alt + Tab|Alt + Tab
+Shift + Tab|Shift + Tab|Shift + Tab|Shift + Tab|Shift + Tab|Shift + Tab
+Win|Win|Win|Win|Win|Win
+Apply deadband|Totzone anwenden|Aplicar zona muerta|Appliquer la zone morte|Aplicar zona morta|Aplică zona moartă
+Auto Ripple|Auto-Ripple|Onda automática|Ondulation auto|Onda automática|Undă automată
+Background|Hintergrund|Fondo|Arrière-plan|Fundo|Fundal
+Background colour|Hintergrundfarbe|Color de fondo|Couleur d’arrière-plan|Cor da fundo|Culoare fundal
+Bottom deadband|Untere Totzone|Zona muerta inferior|Zone morte basse|Zona morta inferior|Zonă moartă inferioară
+Breath|Atmen|Respiración|Respiration|Respiração|Respirație
+Calibrated|Kalibriert|Calibrado|Calibré|Calibrado|Calibrat
+Choose a key for the rule|Taste für die Regel wählen|Elige una tecla para la regla|Choisissez une touche pour la règle|Escolhe uma tecla para a regra|Alege o tastă pentru regulă
+Click the key this rule uses.|Klicke die Taste, die diese Regel nutzt.|Haz clic en la tecla que usa esta regla.|Cliquez sur la touche utilisée par cette règle.|Clica na tecla que esta regra usa.|Apasă tasta folosită de această regulă.
+Cross|Kreuz|Cruz|Croix|Cruz|Cruce
+Deadband|Totzone|Zona muerta|Zone morte|Zona morta|Zonă moartă
+Deepest wins|Tiefer gewinnt|Gana la más profunda|La plus profonde gagne|A mais funda ganha|Cea mai adâncă câștigă
+Deselect|Auswahl aufheben|Deseleccionar|Désélectionner|Desmarcar|Deselectează
+Direction|Richtung|Dirección|Direction|Direção|Direcție
+Dual RT|Dual-RT|RT doble|Double RT|RT duplo|RT dublu
+Fireworks|Feuerwerk|Fuegos artificiales|Feux d’artifice|Fogos de artifício|Artificii
+First: |Erste: |Primera: |Première : |Primeira: |Prima: 
+Game lock|Spielsperre|Bloqueo de juego|Verrou de jeu|Bloqueio de jogo|Blocare joc
+Gather|Sammeln|Concentrar|Rassembler|Juntar|Adună
+Hairline|Haarfein|Finísima|Fil de fer|Finíssima|Fir de păr
+Key 1 wins|Taste 1 gewinnt|Gana la tecla 1|Touche 1 gagne|Tecla 1 ganha|Tasta 1 câștigă
+Key 1: |Taste 1: |Tecla 1: |Touche 1 : |Tecla 1: |Tasta 1: 
+Key 2 wins|Taste 2 gewinnt|Gana la tecla 2|Touche 2 gagne|Tecla 2 ganha|Tasta 2 câștigă
+Key 2: |Taste 2: |Tecla 2: |Touche 2 : |Tecla 2: |Tasta 2: 
+Laser|Laser|Láser|Laser|Laser|Laser
+Marquee|Lauflicht|Marquesina|Défilant|Letreiro|Bulină
+Neon|Neon|Neón|Néon|Néon|Neon
+New rule|Neue Regel|Nueva regla|Nouvelle règle|Nova regra|Regulă nouă
+No saved rules yet.|Noch keine Regeln gespeichert.|Aún no hay reglas guardadas.|Aucune règle enregistrée.|Ainda sem regras guardadas.|Încă nicio regulă salvată.
+Not calibrated yet|Noch nicht kalibriert|Aún sin calibrar|Pas encore calibré|Ainda não calibrado|Încă necalibrat
+Off · press Fn + Win|Aus · Fn + Win drücken|Apagado · pulsa Fn + Win|Désactivé · appuyez sur Fn + Win|Desligado · prima Fn + Win|Oprit · apasă Fn + Win
+On · Fn + Win|An · Fn + Win|Activado · Fn + Win|Activé · Fn + Win|Ligado · Fn + Win|Pornit · Fn + Win
+Opposite keys (SOCD)|Gegentasten (SOCD)|Teclas opuestas (SOCD)|Touches opposées (SOCD)|Teclas opostas (SOCD)|Taste opuse (SOCD)
+Performance|Leistung|Rendimiento|Performances|Desempenho|Performanță
+Radar|Radar|Radar|Radar|Radar|Radar
+Rapid Trigger|Rapid Trigger|Rapid Trigger|Rapid Trigger|Rapid Trigger|Rapid Trigger
+Read deadband|Totzone lesen|Leer zona muerta|Lire la zone morte|Ler zona morta|Citește zona moartă
+Reset deadband|Totzone zurücksetzen|Restablecer zona muerta|Réinitialiser la zone morte|Repor zona morta|Resetează zona moartă
+Reset triggers|Auslöser zurücksetzen|Restablecer disparadores|Réinitialiser les déclencheurs|Repor gatilhos|Resetează declanșatoarele
+Resolve two opposite keys pressed together. Up to 20 rules.|Zwei gegeneinander gedrückte Tasten auflösen. Bis zu 20 Regeln.|Resuelve dos teclas opuestas pulsadas a la vez. Hasta 20 reglas.|Résout deux touches opposées pressées ensemble. Jusqu’à 20 règles.|Resolve duas teclas opostas premidas juntas. Até 20 regras.|Rezolvă două taste opuse apăsate împreună. Până la 20 de reguli.
+Rule |Regel |Regla |Règle |Regra |Regula 
+SOCD|SOCD|SOCD|SOCD|SOCD|SOCD
+SOCD enabled|SOCD aktiviert|SOCD activado|SOCD activé|SOCD ativado|SOCD activat
+Save rule|Regel speichern|Guardar regla|Enregistrer la règle|Guardar regra|Salvează regula
+Second: |Zweite: |Segunda: |Deuxième : |Segunda: |A doua: 
+Select all|Alle auswählen|Seleccionar todo|Tout sélectionner|Selecionar tudo|Selectează tot
+Single|Einzeln|Individual|Unique|Único|Unic
+Single RT|Single-RT|RT simple|RT simple|RT simples|RT simplu
+Spread|Verteilen|Expandir|Étaler|Espalhar|Împrăștie
+Stable|Stabil|Estable|Stable|Estável|Stabil
+Stars|Sterne|Estrellas|Étoiles|Estrelas|Stele
+Static|Statisch|Estático|Statique|Estático|Static
+Top deadband|Obere Totzone|Zona muerta superior|Zone morte haute|Zona morta superior|Zonă moartă superioară
+←|←|←|←|←|←
+↑|↑|↑|↑|↑|↑
+→|→|→|→|→|→
+↓|↓|↓|↓|↓|↓

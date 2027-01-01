@@ -154,7 +154,7 @@ impl State {
     /// The page of a device with lights was opened.
     pub(super) fn show_rig(&self) {
         if self.ui.get_light_kind() == extras::RGB {
-            self.show_extras(false);
+            self.show_extras(super::extras::qk::View::Light);
         }
     }
 }

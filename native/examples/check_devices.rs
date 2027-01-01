@@ -10,8 +10,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     unsafe {
         RoInitialize(RO_INIT_MULTITHREADED)?;
     }
-    println!("Keyboard: {:?}", qk::inspect(true));
-    println!("RGB: {:?}", qk::inspect(false));
+    println!("Keyboard: {:?}", qk::inspect(qk::View::Triggers));
+    println!("RGB: {:?}", qk::inspect(qk::View::Light));
+    println!("Device: {:?}", qk::inspect(qk::View::Device));
     let devices =
         DeviceInformation::FindAllAsyncAqsFilter(&LampArray::GetDeviceSelector()?)?.join()?;
     for i in 0..devices.Size()? {

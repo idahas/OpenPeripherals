@@ -127,22 +127,23 @@ export component StudioPanel inherits VerticalLayout {
         if Studio.tab == 1: Pill { text: @tr("Tap or hold"); on: Studio.kind == 0; clicked => { Studio.kind = 0; } }
         if Studio.tab == 1: Pill { text: @tr("By depth"); on: Studio.kind == 1; clicked => { Studio.kind = 1; } }
         if Studio.tab == 1: Pill { text: @tr("On / off"); on: Studio.kind == 2; clicked => { Studio.kind = 2; Studio.part = 0; } }
+        if Studio.tab == 1: Pill { text: @tr("Deepest wins"); on: Studio.kind == 3; clicked => { Studio.kind = 3; } }
         if Studio.selected != 0 && Studio.assigned != "": Pill { text: @tr("Back to normal"); enabled: !Studio.busy; clicked => { Studio.normal(); } }
     }
     if Studio.tab == 1: HorizontalLayout {
         height: 36px; spacing: 6px;
         Pill {
-            text: (Studio.kind == 0 ? @tr("Tap: ") : Studio.kind == 1 ? @tr("A little: ") : @tr("Stays down: ")) + (Studio.first == "" ? "choose" : Studio.first);
+            text: (Studio.kind == 0 ? @tr("Tap: ") : Studio.kind == 1 ? @tr("A little: ") : Studio.kind == 2 ? @tr("Stays down: ") : @tr("First: ")) + (Studio.first == "" ? "choose" : Studio.first);
             on: Studio.part == 0; clicked => { Studio.part = 0; }
         }
         if Studio.kind != 2: Pill {
-            text: (Studio.kind == 0 ? @tr("Hold: ") : @tr("Deeper: ")) + (Studio.second == "" ? "choose" : Studio.second);
+            text: (Studio.kind == 0 ? @tr("Hold: ") : Studio.kind == 1 ? @tr("Deeper: ") : @tr("Second: ")) + (Studio.second == "" ? "choose" : Studio.second);
             on: Studio.part == 1; clicked => { Studio.part = 1; }
         }
         if Studio.kind == 0: Amount { y: 5px; title: @tr("Hold after"); maximum: 100; amount <=> Studio.time; shown: Studio.time * 10 + " ms"; }
         if Studio.kind == 1: Amount { y: 5px; title: @tr("At"); maximum: 32; amount <=> Studio.near; shown: Studio.near / 10 + " mm"; }
         if Studio.kind == 1: Amount { y: 5px; title: "and"; maximum: 33; amount <=> Studio.far; shown: Studio.far / 10 + " mm"; }
-        if Studio.kind == 2: Rectangle { horizontal-stretch: 1; }
+        if Studio.kind >= 2: Rectangle { horizontal-stretch: 1; }
         Pill { text: @tr("Save"); strong: true; enabled: !Studio.busy && Studio.selected != 0; clicked => { Studio.save-special(); } }
     }
     if Studio.tab < 2: Offers { hint: Studio.tab == 0 ? @tr("Search what it should do: Esc, Volume up, Ctrl + C …") : @tr("Search a key for the marked part"); }

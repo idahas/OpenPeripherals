@@ -2,6 +2,7 @@
 //! Firmware layout and command formats follow https://he.qwertykey.eu/.
 use hidapi::{HidApi, HidDevice};
 use openperipherals::model::KeysBefore;
+use std::time::{Duration, Instant};
 type Result<T> = std::result::Result<T, &'static str>;
 type Report = [u8; 63];
 /// A key is row × 22 + column. The table is that of the maker for this model.
@@ -23,32 +24,114 @@ pub const ROWS: [&[Key]; 5] = [
 pub fn keys() -> impl Iterator<Item = &'static Key> {
     ROWS.iter().flat_map(|r| r.iter()).filter(|k| k.0 != 0)
 }
+/// The HID usage of each key that Windows sees, in the keyboard's numbering.
+pub(super) const HID: [(u8, u8); 60] = [
+    (22, 41), (23, 30), (24, 31), (25, 32), (26, 33), (27, 34), (28, 35), (29, 36), (30, 37), (31, 38), (32, 39), (33, 45), (34, 46), (36, 42),
+    (44, 43), (45, 20), (46, 26), (47, 8), (48, 21), (49, 23), (50, 28), (51, 24), (52, 12), (53, 18), (54, 19), (55, 47), (56, 48), (58, 49),
+    (66, 57), (68, 4), (69, 22), (70, 7), (71, 9), (72, 10), (73, 11), (74, 13), (75, 14), (76, 15), (77, 51), (78, 52), (80, 40),
+    (88, 225), (90, 29), (91, 27), (92, 6), (93, 25), (94, 5), (95, 17), (96, 16), (97, 54), (98, 55), (99, 56), (100, 229),
+    (110, 224), (111, 227), (112, 226), (116, 44), (119, 230), (120, 101), (121, 228),
+];
+/// What Windows calls a key, by its HID usage, for the SOCD rules.
+pub fn hid_of(slot: u8) -> Option<u8> {
+    HID.iter().find(|(s, _)| *s == slot).map(|(_, h)| *h)
+}
+pub fn slot_of_hid(hid: u8) -> Option<u8> {
+    HID.iter().find(|(_, h)| *h == hid).map(|(s, _)| *s)
+}
+pub fn hid_name(hid: u8) -> &'static str {
+    ROWS.iter().flat_map(|r| r.iter()).find(|(slot, ..)| hid_of(*slot) == Some(hid)).map_or("", |k| k.1)
+}
+
+/// The lighting effects the keyboard runs, in the order they are shown. The second value is the
+/// firmware's own number for it.
+pub const LIGHTING: [(&str, i32); 17] = [
+    ("Wave", 2), ("Breath", 1), ("Neon", 3), ("Stars", 9), ("Radar", 4), ("Static", 0), ("Auto Ripple", 14),
+    ("Mode 15", 15), ("Single", 6), ("Laser", 7), ("Cross", 11), ("Speed", 12), ("Fireworks", 16), ("Ripple", 8),
+    ("Marquee", 5), ("Music", 100), ("Custom", 10),
+];
+/// The index that means the lights are off. All other indices are those of `LIGHTING`.
+pub const LIGHT_OFF: i32 = 17;
+/// The lighting layer that shows the colours painted on the keys.
+pub const LIGHT_CUSTOM: i32 = 16;
+/// The directions of the effects, in the order they are shown.
+
+/// The ways two opposite keys can be resolved.
+pub const SOCD_MODES: [(&str, u8); 4] = [("Last wins", 0), ("Key 1 wins", 1), ("Key 2 wins", 2), ("Neutral", 3)];
+pub const SOCD_SLOTS: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Rule {
+    pub slot: u8,
+    /// 0 last wins, 1 key 1 wins, 2 key 2 wins, 3 neutral.
+    pub mode: u8,
+    /// HID usage codes.
+    pub key1: u8,
+    pub key2: u8,
+}
+
+/// Which part of the keyboard is being read or changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum View {
+    Light = 0,
+    Triggers = 1,
+    Device = 2,
+}
+
+/// The game lock settings the keyboard stores, besides the Fn + Win switch itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct WinLock {
+    pub win: bool,
+    pub shift_tab: bool,
+    pub alt_tab: bool,
+    pub alt_f4: bool,
+    pub six: bool,
+}
+
+impl WinLock {
+    fn from_info(r: &[u8; 18]) -> Self {
+        let f = r[15];
+        WinLock { win: f & 1 != 0, shift_tab: f & 2 != 0, alt_tab: f & 8 != 0, alt_f4: f & 4 != 0, six: r[17] & 1 != 0 }
+    }
+    fn mask(&self) -> u8 {
+        u8::from(self.win) | u8::from(self.shift_tab) << 1 | u8::from(self.alt_tab) << 2 | u8::from(self.alt_f4) << 3
+    }
+}
+
 const BUSY: &str = "Keyboard unavailable. Close Studio and check the USB connection.";
 const UNKNOWN: &str = "Unexpected keyboard response. Check your settings in Studio.";
 const VERIFY: &str = "Could not confirm all changes. Check the keyboard in Studio.";
-pub(super) struct Board(HidDevice);
+pub(super) struct Board {
+    dev: HidDevice,
+    /// 0: a keyboard, 1: Xbox controller, 2: classic controller.
+    pub pad: i32,
+    pub firmware: String,
+}
 
 impl Board {
     pub(super) fn open() -> Result<Self> {
         let api = HidApi::new().map_err(|_| BUSY)?;
         let mut targets = api.device_list().filter(|d| {
             d.vendor_id() == 0x2e3c
-                && d.product_id() == 0xc368
+                && matches!(d.product_id(), 0xc368 | 0xc366 | 0xc367)
                 && d.usage_page() == 0xff1b
                 && d.usage() == 0x91
-                && d.product_string() == Some("QK61HE-AL")
         });
         let d = targets.next().ok_or(BUSY)?;
+        let pid = d.product_id();
         if targets.next().is_some() {
             return Err("Connect only one QK61HE-AL.");
         }
-        let board = Self(d.open_device(&api).map_err(|_| BUSY)?);
+        let dev = d.open_device(&api).map_err(|_| BUSY)?;
+        let mut board = Self { dev, pad: if pid == 0xc366 { 1 } else if pid == 0xc367 { 2 } else { 0 }, firmware: String::new() };
         let id = board.read(&[13], 0)?;
-        if !id[5..]
-            .split(|&x| x == b',')
-            .any(|s| s == b"QK61USQMJDLHEARGB")
-        {
+        let fields: Vec<&[u8]> = id[5..].split(|&x| x == b',').collect();
+        if !fields.iter().any(|s| *s == b"QK61USQMJDLHEARGB") {
             return Err(UNKNOWN);
+        }
+        if let Some(f) = fields.get(5) {
+            let text: String = f.iter().filter(|b| (0x20..0x7f).contains(*b)).map(|&b| b as char).collect();
+            board.firmware = text.replace('V', "").replace('_', ".");
         }
         Ok(board)
     }
@@ -56,7 +139,7 @@ impl Board {
     #[allow(dead_code)]
     pub(super) fn event(&self, wait: i32) -> Result<Option<Report>> {
         let mut frame = [0; 64];
-        match self.0.read_timeout(&mut frame, wait) {
+        match self.dev.read_timeout(&mut frame, wait) {
             Ok(0) => Ok(None),
             Ok(_) => Ok(Some(frame[1..].try_into().unwrap())),
             Err(_) => Err(BUSY),
@@ -67,9 +150,9 @@ impl Board {
     pub(super) fn stream(&self, ask: [u8; 2], pages: u8) -> Result<Vec<Report>> {
         self.send(&ask)?;
         let mut all: Vec<Option<Report>> = vec![None; pages as usize];
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let end = Instant::now() + Duration::from_secs(2);
         while all.iter().any(Option::is_none) {
-            if std::time::Instant::now() > end {
+            if Instant::now() > end {
                 return Err(UNKNOWN);
             }
             let Some(p) = self.event(350)? else { return Err(UNKNOWN) };
@@ -83,7 +166,7 @@ impl Board {
         let mut frame = [0; 64];
         frame[0] = 1;
         frame[1..=data.len()].copy_from_slice(data);
-        if self.0.write(&frame).map_err(|_| BUSY)? != 64 {
+        if self.dev.write(&frame).map_err(|_| BUSY)? != 64 {
             return Err(BUSY);
         }
         Ok(())
@@ -96,7 +179,7 @@ impl Board {
         }
         for _ in 0..12 {
             let mut frame = [0; 64];
-            if self.0.read_timeout(&mut frame, 350).map_err(|_| BUSY)? != 64 {
+            if self.dev.read_timeout(&mut frame, 350).map_err(|_| BUSY)? != 64 {
                 return Err(UNKNOWN);
             }
             let p = &frame[1..];
@@ -148,7 +231,7 @@ impl Board {
         }
         self.send(&[36, 3, 0, 0, 1, on as u8])?;
         for wait in [20, 60, 150] {
-            std::thread::sleep(std::time::Duration::from_millis(wait));
+            std::thread::sleep(Duration::from_millis(wait));
             if self.power()? == on {
                 return Ok(());
             }
@@ -166,51 +249,153 @@ impl Board {
         }
         Ok(())
     }
-    fn apply_pair(&self, choice: i32) -> Result<()> {
-        let mut pages = self.pairs()?;
-        let power = self.power()?;
-        if let Some(i) = edit(&mut pages, choice, power)? {
-            let mut p = [36, 0, 0, i as u8, 40].to_vec();
-            p.extend_from_slice(&pages[i * 40..i * 40 + 40]);
-            self.send(&p)?;
-            if self.pairs()? != pages {
-                return Err(VERIFY);
-            }
-        }
-        if choice != 0 && !power {
-            self.send(&[36, 3, 0, 0, 1, 1])?;
-        }
-        if choice != 0 && !self.power()? {
+    fn write_rule(&self, pages: &mut [u8; 80], slot: usize, rule: [u8; 4]) -> Result<()> {
+        pages[slot * 4..slot * 4 + 4].copy_from_slice(&rule);
+        let page = slot / 10;
+        let mut p = vec![36, 0, 0, page as u8, 40];
+        p.extend_from_slice(&pages[page * 40..page * 40 + 40]);
+        self.send(&p)?;
+        std::thread::sleep(Duration::from_millis(40));
+        if self.pairs()? != *pages {
             return Err(VERIFY);
         }
         Ok(())
     }
-}
-fn edit(pages: &mut [u8; 80], choice: i32, power: bool) -> Result<Option<usize>> {
-    let mut target = None;
-    let mut empty = None;
-    for (i, row) in pages.chunks_exact(4).enumerate() {
-        match row {
-            [0, 0, 0, 0] => {
-                empty.get_or_insert(i);
+    fn read_poll(&self) -> Result<i32> {
+        self.send(&[33, 0, 0, 0, 1, 9])?;
+        for _ in 0..8 {
+            let mut frame = [0; 64];
+            if self.dev.read_timeout(&mut frame, 350).map_err(|_| BUSY)? != 64 {
+                return Err(UNKNOWN);
             }
-            [1, _, 4, 7] | [1, _, 7, 4] if target.is_none() => target = Some(i),
-            [1, _, 4 | 7, _] | [1, _, _, 4 | 7] => {
-                return Err("A or D belongs to another rule. Edit it in Studio.");
+            let p = &frame[1..];
+            if frame[0] == 1 && p[0] == 33 && p[5] == 9 {
+                return Ok(match p[6] {
+                    1 | 2 | 4 | 8 => i32::from(p[6]),
+                    _ => 4,
+                });
             }
-            [1, _, _, _] if power || choice == 0 => (),
-            _ => return Err("Other rules may be affected. Use Studio for this layout."),
+        }
+        Err(UNKNOWN)
+    }
+    fn write_poll(&self, rate: i32) -> Result<()> {
+        if ![1, 2, 4, 8].contains(&rate) {
+            return Err(UNKNOWN);
+        }
+        self.send(&[33, 0, 0, 0, 0, 9, 1, rate as u8])?;
+        std::thread::sleep(Duration::from_millis(80));
+        if self.read_poll()? == rate {
+            Ok(())
+        } else {
+            Err(VERIFY)
         }
     }
-    if choice == 0 && target.is_none() {
-        return Ok(None);
+    /// The deadband of every key, in hundredths of a millimetre.
+    fn read_deadband(&self) -> Result<Vec<(u8, u16, u16)>> {
+        self.send(&[38, 0])?;
+        let mut pages: [Option<Report>; 5] = [None; 5];
+        let end = Instant::now() + Duration::from_secs(2);
+        while pages.iter().any(Option::is_none) && Instant::now() < end {
+            let mut frame = [0; 64];
+            match self.dev.read_timeout(&mut frame, 200) {
+                Ok(64) => {
+                    let p = &frame[1..];
+                    if frame[0] == 1 && p[0] == 38 && p[1] == 1 && p[4] <= 58 {
+                        let page = (usize::from(p[2]) << 8) | usize::from(p[3]);
+                        if page < pages.len() && pages[page].is_none() {
+                            pages[page] = Some(p.try_into().unwrap());
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => return Err(BUSY),
+            }
+        }
+        let mut out = Vec::new();
+        for (page, p) in pages.into_iter().enumerate() {
+            let Some(p) = p else { continue };
+            let len = usize::from(p[4]).min(58);
+            let data = &p[5..5 + len];
+            for s in 0..len / 2 {
+                let slot = page * 29 + s;
+                if slot < 132 {
+                    out.push((slot as u8, u16::from(data[s * 2]), u16::from(data[s * 2 + 1])));
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err(UNKNOWN);
+        }
+        Ok(out)
     }
-    let i = target.or(empty).ok_or("No empty SOCD slot.")?;
-    let mode = *[0, 0, 3, 1, 2].get(choice as usize).ok_or(UNKNOWN)?;
-    let rule = if choice == 0 { [0; 4] } else { [1, mode, 4, 7] };
-    pages[i * 4..i * 4 + 4].copy_from_slice(&rule);
-    Ok(Some(i / 10))
+    /// The same deadband for every key of the keyboard.
+    fn write_deadband(&self, top: u16, bottom: u16) -> Result<()> {
+        let (top, bottom) = (top.min(100) as u8, bottom.min(100) as u8);
+        let mut all = [0u8; 264];
+        for &(slot, ..) in keys() {
+            let at = slot as usize * 2;
+            all[at] = top;
+            all[at + 1] = bottom;
+        }
+        let page = 58usize;
+        let pages = all.len().div_ceil(page);
+        let shown = all.len() % page;
+        for f in 0..pages {
+            let last = f + 1 == pages;
+            let len = if shown > 0 && last { shown } else { page };
+            let mut p = [0u8; 63];
+            p[0] = 38;
+            p[1] = 1;
+            p[2] = (f >> 8) as u8;
+            p[3] = f as u8;
+            p[4] = len as u8;
+            p[5..5 + len].copy_from_slice(&all[f * page..f * page + len]);
+            self.send(&p)?;
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let back = self.read_deadband()?;
+        if keys().all(|(k, ..)| back.iter().any(|(s, t, b)| *s == *k && *t == u16::from(top) && *b == u16::from(bottom))) {
+            Ok(())
+        } else {
+            Err(VERIFY)
+        }
+    }
+    /// The feature report of the keyboard, 18 bytes.
+    fn device_info(&self) -> Result<[u8; 18]> {
+        self.send(&[1])?;
+        for _ in 0..12 {
+            let mut frame = [0; 64];
+            if self.dev.read_timeout(&mut frame, 350).map_err(|_| BUSY)? != 64 {
+                return Err(UNKNOWN);
+            }
+            let p = &frame[1..];
+            if frame[0] == 1 && p[0] == 1 {
+                return Ok(p[5..23].try_into().unwrap());
+            }
+        }
+        Err(UNKNOWN)
+    }
+    fn write_win_lock(&self, lock: WinLock) -> Result<()> {
+        let mut p = [0u8; 63];
+        p[0] = 20;
+        p[4] = 1;
+        p[12] = u8::from(lock.win);
+        p[13] = u8::from(lock.shift_tab);
+        p[14] = u8::from(lock.alt_tab);
+        p[15] = u8::from(lock.alt_f4);
+        p[18] = u8::from(lock.six);
+        self.send(&p)?;
+        std::thread::sleep(Duration::from_millis(100));
+        let back = WinLock::from_info(&self.device_info()?);
+        if back.mask() == lock.mask() && back.six == lock.six {
+            Ok(())
+        } else {
+            Err(VERIFY)
+        }
+    }
 }
+
 /// The keys as the keyboard counts them, one bit for each.
 fn raw(mode: u8, values: [u8; 8], keys: &[u8]) -> Report {
     let mut p = [0; 63];
@@ -223,13 +408,21 @@ fn raw(mode: u8, values: [u8; 8], keys: &[u8]) -> Report {
     p[28..36].copy_from_slice(&values);
     p
 }
-fn trigger(rapid: bool, travel: i32, reset: i32, keys: &[u8]) -> Result<Report> {
-    if !(1..=33).contains(&travel) || !(1..=15).contains(&reset) {
+
+/// The trigger bytes for one or more keys. Mode 0 is normal, 12 is single Rapid Trigger and 13 is
+/// dual Rapid Trigger, which is the only one with a reset distance of its own.
+fn trigger(mode: i32, travel: i32, reset: i32, keys: &[u8]) -> Result<Report> {
+    if !(1..=33).contains(&travel) {
         return Err(UNKNOWN);
     }
+    let step = match mode {
+        0 | 12 => 0,
+        13 if (1..=15).contains(&reset) => reset as u8 * 10,
+        13 => return Err(UNKNOWN),
+        _ => return Err(UNKNOWN),
+    };
     let [lo, hi] = (travel as u16 * 10).to_le_bytes();
-    let step = if rapid { reset as u8 * 10 } else { 0 };
-    Ok(raw(if rapid { 13 } else { 0 }, [lo, lo, step, step, hi, hi, 0, 0], keys))
+    Ok(raw(mode as u8, [lo, lo, step, step, hi, hi, 0, 0], keys))
 }
 
 /// The keyboard says how far its keys are pressed as long as this lives. They type all the while.
@@ -245,7 +438,7 @@ impl Live {
     pub fn read(&self, wait: i32) -> Result<Option<(u8, u16)>> {
         loop {
             let mut frame = [0; 64];
-            match self.0.0.read_timeout(&mut frame, wait) {
+            match self.0.dev.read_timeout(&mut frame, wait) {
                 Ok(0) => return Ok(None),
                 Ok(_) => {
                     if let Some(k) = moved(&frame) {
@@ -298,7 +491,7 @@ pub(super) fn game(plan: u8, (travel, reset): (u8, u8), rapid: &[u8], before: &m
             h.set_keys(0, [v[0], v[0], 0, 0, v[4], v[4], 0, 0], &plain)?;
         }
         if !fast.is_empty() {
-            let p = trigger(true, travel.into(), reset.into(), &fast)?;
+            let p = trigger(13, travel.into(), reset.into(), &fast)?;
             h.set_keys(p[5], p[28..36].try_into().unwrap(), &fast)?;
         }
     }
@@ -322,19 +515,36 @@ pub(super) fn restore(before: &KeysBefore) -> Result<()> {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Settings {
+    /// For lights: the index in `LIGHTING`, or `LIGHT_OFF`. For triggers: 0 normal, 1 single, 2 dual Rapid Trigger.
     pub mode: i32,
     pub level: i32,
-    pub travel: i32,
-    pub reset: i32,
-    pub pair: i32,
+    pub speed: i32,
     pub rgb: [u8; 3],
+    pub bg: [u8; 3],
+    pub direction: i32,
     /// All colours instead of one.
     pub rainbow: bool,
-    pub speed: i32,
+    // Triggers
+    pub travel: i32,
+    pub reset: i32,
     /// The keys with Rapid Trigger.
     pub rapid: Vec<u8>,
     /// Where each key acts, in hundredths of a millimetre.
     pub acts: Vec<(u8, u16)>,
+    // Opposite keys
+    pub socd: bool,
+    pub rules: Vec<Rule>,
+    // Device
+    pub firmware: String,
+    pub poll: i32,
+    /// Top and bottom deadband of every key, in hundredths of a millimetre.
+    pub deadband: Vec<(u8, u16, u16)>,
+    /// 0 keyboard, 1 Xbox controller, 2 classic controller.
+    pub pad: i32,
+    pub win: WinLock,
+    /// The Fn + Win game lock switch is on.
+    pub locked: bool,
+    pub calibrated: bool,
     pub status: String,
 }
 impl Default for Settings {
@@ -342,14 +552,24 @@ impl Default for Settings {
         Self {
             mode: 0,
             level: 75,
-            travel: 17,
-            reset: 3,
-            pair: 0,
-            rgb: [82, 218, 218],
-            rainbow: false,
             speed: 50,
+            rgb: [82, 218, 218],
+            bg: [5, 5, 5],
+            direction: 0,
+            rainbow: false,
+            travel: 15,
+            reset: 5,
             rapid: vec![],
             acts: vec![],
+            socd: false,
+            rules: vec![],
+            firmware: String::new(),
+            poll: 4,
+            deadband: vec![],
+            pad: 0,
+            win: WinLock::default(),
+            locked: false,
+            calibrated: true,
             status: String::new(),
         }
     }
@@ -360,7 +580,6 @@ impl Settings {
         match op {
             "light" => (self.mode, self.level, self.rainbow, self.rgb) = (a, b, c == 1, rgb),
             "keys" => (self.mode, self.travel, self.reset) = (a, b, c),
-            "pair" => self.pair = a,
             _ => {}
         }
     }
@@ -372,102 +591,136 @@ fn config(h: &Board) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn inspect(performance: bool) -> Result<Settings> {
+fn rules_of(pages: &[u8; 80]) -> Vec<Rule> {
+    pages
+        .chunks_exact(4)
+        .enumerate()
+        .filter_map(|(i, r)| match r {
+            [1, mode, k1, k2] if *mode <= 3 && *k1 != 0 && *k2 != 0 => Some(Rule { slot: i as u8, mode: *mode, key1: *k1, key2: *k2 }),
+            _ => None,
+        })
+        .collect()
+}
+fn light_from(p: &Report) -> Settings {
+    let mut s = Settings::default();
+    if p[16] != 0 {
+        s.mode = LIGHT_OFF;
+        s.status = "Lights are off.".into();
+    } else {
+        s.mode = LIGHTING.iter().position(|e| e.1 == i32::from(p[5])).map_or(-1, |i| i as i32);
+        s.status = if s.mode < 0 { "Custom effect. Choose an effect to replace it." } else { "Read from the keyboard." }.into();
+    }
+    s.level = i32::from(p[6].min(4)) * 25;
+    s.speed = i32::from(p[7].min(4)) * 25;
+    s.rgb.copy_from_slice(&p[8..11]);
+    s.bg.copy_from_slice(&p[11..14]);
+    s.direction = if p[14] < 6 { i32::from(p[14]) } else { 0 };
+    s.rainbow = p[15] == 1;
+    // Wave can report a black foreground while the firmware generates its own colors.
+    if s.rainbow && s.rgb == [0; 3] {
+        s.rgb = [82, 218, 218];
+    }
+    s
+}
+pub(super) fn inspect(view: View) -> Result<Settings> {
     let h = Board::open()?;
     let mut s = Settings::default();
-    if !performance {
-        let p = h.read(&[7, 1], 0)?;
-        s.mode = match p[5] {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            8 => 3,
-            10 => 5,
-            _ => -1,
-        };
-        s.level = i32::from(p[6].min(4)) * 25;
-        s.speed = i32::from(p[7].min(4)) * 25;
-        s.rgb.copy_from_slice(&p[8..11]);
-        s.rainbow = p[15] == 1;
-        // Wave can report a black foreground while the firmware generates its own colors.
-        if s.rainbow && s.rgb == [0; 3] {
-            s.rgb = [82, 218, 218];
+    s.firmware = h.firmware.clone();
+    s.pad = h.pad;
+    match view {
+        View::Light => {
+            let p = h.read(&[7, 1], 0)?;
+            Ok(light_from(&p))
         }
-        if p[16] != 0 {
-            s.mode = 4;
+        View::Triggers => {
+            config(&h)?;
+            let w = h.key(WASD[0])?;
+            let pages = h.pairs()?;
+            s.socd = h.power()?;
+            s.rules = rules_of(&pages);
+            let travel = u16::from_le_bytes([w[7], w[11]]);
+            s.travel = ((travel as i32 + 5) / 10).clamp(1, 33);
+            s.mode = match w[6] {
+                0 => 0,
+                12 => 1,
+                _ => 2,
+            };
+            s.reset = if s.mode == 2 { ((u16::from_le_bytes([w[9], w[13]]) as i32 + 5) / 10).clamp(1, 15) } else { 5 };
+            for (k, ..) in keys() {
+                let q = h.key(*k)?;
+                if matches!(q[6], 12 | 13) {
+                    s.rapid.push(*k);
+                }
+                s.acts.push((*k, u16::from_le_bytes([q[7], q[11]])));
+            }
+            let name = match s.mode { 0 => "Normal", 1 => "Single RT", _ => "Dual RT" };
+            s.status = format!("{name}: {:.2} mm on {} of {} keys.", travel as f32 / 100., s.rapid.len(), keys().count());
+            Ok(s)
         }
-        s.status = if p[16] != 0 {
-            "Lights are off."
-        } else if s.mode < 0 {
-            "Custom effect. Choose an effect to replace it."
-        } else {
-            "Read from the keyboard."
+        View::Device => {
+            config(&h)?;
+            s.poll = h.read_poll()?;
+            s.deadband = h.read_deadband()?;
+            let info = h.device_info()?;
+            s.locked = info[0] == 1;
+            s.calibrated = info[14] == 1;
+            s.win = WinLock::from_info(&info);
+            s.pad = h.pad;
+            s.status = "Read from the keyboard.".into();
+            Ok(s)
         }
-        .into();
-        return Ok(s);
     }
-    config(&h)?;
-    let w = h.key(WASD[0])?;
-    let pages = h.pairs()?;
-    if h.power()? {
-        s.pair = pages
-            .chunks_exact(4)
-            .find_map(|p| match p {
-                [1, 0, 4, 7] | [1, 0, 7, 4] => Some(1),
-                [1, 3, 4, 7] | [1, 3, 7, 4] => Some(2),
-                [1, 1, 4, 7] | [1, 2, 7, 4] => Some(3),
-                [1, 2, 4, 7] | [1, 1, 7, 4] => Some(4),
-                _ => None,
-            })
-            .unwrap_or(0);
-    }
-    let travel = u16::from_le_bytes([w[7], w[11]]);
-    s.travel = ((travel as i32 + 5) / 10).clamp(1, 33);
-    s.mode = i32::from(matches!(w[6], 12 | 13));
-    if s.mode == 1 {
-        s.reset = ((u16::from_le_bytes([w[9], w[13]]) as i32 + 5) / 10).clamp(1, 15);
-    }
-    for (k, ..) in keys() {
-        let q = h.key(*k)?;
-        if matches!(q[6], 12 | 13) {
-            s.rapid.push(*k);
-        }
-        s.acts.push((*k, u16::from_le_bytes([q[7], q[11]])));
-    }
-    s.status = format!("Rapid Trigger is on for {} of {} keys. W acts at {:.2} mm.", s.rapid.len(), keys().count(), travel as f32 / 100.);
-    Ok(s)
 }
-pub(super) fn light(
-    mode: i32,
-    level: i32,
-    speed: i32,
-    rainbow: bool,
-    rgb: [u8; 3],
-) -> Result<String> {
+
+pub(crate) struct LightChange {
+    pub mode: i32,
+    pub level: i32,
+    pub speed: i32,
+    pub rainbow: bool,
+    /// None leaves the foreground colour as it is.
+    pub rgb: Option<[u8; 3]>,
+    /// None leaves the background colour as it is.
+    pub bg: Option<[u8; 3]>,
+    /// None leaves the direction as it is.
+    pub direction: Option<i32>,
+}
+
+pub(super) fn light(c: &LightChange) -> Result<String> {
     let h = Board::open()?;
     let mut p = h.read(&[7, 1], 0)?;
     p[..5].copy_from_slice(&[7, 0, 0, 0, 14]);
-    p[16] = u8::from(mode == 4);
-    if mode != 4 {
-        p[5] = *[0, 1, 2, 8, 0, 10]
-            .get(mode as usize)
-            .ok_or("Select a lighting effect first.")?;
-        p[6] = step(level);
-        p[7] = step(speed);
-        p[8..11].copy_from_slice(&rgb);
-        if p[14] >= 6 {
+    let off = c.mode == LIGHT_OFF;
+    p[16] = u8::from(off);
+    if !off {
+        let fw = LIGHTING.get(c.mode as usize).map(|e| e.1).ok_or("Select a lighting effect first.")?;
+        p[5] = fw as u8;
+        p[6] = step(c.level);
+        p[7] = step(c.speed);
+        if let Some(rgb) = c.rgb {
+            p[8..11].copy_from_slice(&rgb);
+        }
+        if let Some(bg) = c.bg {
+            p[11..14].copy_from_slice(&bg);
+        }
+        if let Some(d) = c.direction {
+            p[14] = d.clamp(0, 5) as u8;
+        } else if p[14] >= 6 {
             p[14] = 0;
         }
-        p[15] = u8::from(rainbow && mode != 0);
+        p[15] = u8::from(c.rainbow && fw != 0);
     }
     h.send(&p)?;
     // A write acknowledgement may arrive before the new lighting state.
     for wait in [55, 110, 200] {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
+        std::thread::sleep(Duration::from_millis(wait));
         if let Ok(q) = h.read(&[7, 1], 0) {
             if q[16] == p[16]
-                && (mode == 4
-                    || (q[5..8] == p[5..8] && q[15] == p[15] && (rainbow || q[8..11] == p[8..11])))
+                && (off
+                    || (q[5..8] == p[5..8]
+                        && q[15] == p[15]
+                        && q[11..14] == p[11..14]
+                        && q[14] == p[14]
+                        && (c.rainbow || c.rgb.is_none_or(|rgb| q[8..11] == rgb))))
             {
                 return Ok("Confirmed by the keyboard.".into());
             }
@@ -486,7 +739,7 @@ pub(super) fn dark(on: bool) -> Result<bool> {
     p[16] = u8::from(on);
     h.send(&p)?;
     for wait in [55, 110, 200] {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
+        std::thread::sleep(Duration::from_millis(wait));
         if h.read(&[7, 1], 0).is_ok_and(|q| q[16] == p[16]) {
             return Ok(true);
         }
@@ -498,12 +751,26 @@ fn step(percent: i32) -> u8 {
 }
 /// Returns what to tell, and the keys that were set.
 pub(super) fn run(op: &str, a: i32, b: i32, c: i32, wanted: &[u8]) -> Result<(String, Vec<u8>)> {
-    if op == "keys" && wanted.is_empty() {
+    // Everything at once, for the device page.
+    let all: Vec<u8>;
+    let (op, wanted) = if op == "reset-all" {
+        all = keys().map(|k| k.0).collect();
+        ("reset", &all[..])
+    } else {
+        (op, wanted)
+    };
+    if matches!(op, "keys" | "reset") && wanted.is_empty() {
         return Err("Choose at least one key first.");
     }
     let h = Board::open()?;
     match op {
-        "keys" => {
+        "keys" | "reset" => {
+            let (mode, travel, reset) = if op == "reset" {
+                (2, 15, 5)
+            } else {
+                (a.clamp(0, 2), b, c)
+            };
+            let protocol = [0, 12, 13][mode as usize];
             config(&h)?;
             // A key with a function of its own, set in Studio, keeps that.
             let mut keys = vec![];
@@ -515,14 +782,14 @@ pub(super) fn run(op: &str, a: i32, b: i32, c: i32, wanted: &[u8]) -> Result<(St
             if keys.is_empty() {
                 return Err("These keys have functions of their own. Use Studio.");
             }
-            let p = trigger(a == 1, b, c, &keys)?;
+            let p = trigger(protocol, travel, reset, &keys)?;
             h.send(&p)?;
             for key in &keys {
                 let q = h.key(*key)?;
                 if q[6] != p[5]
                     || q[7] != p[28]
                     || q[11] != p[32]
-                    || (a == 1 && q[9..11] != p[30..32])
+                    || (protocol == 13 && q[9..11] != p[30..32])
                 {
                     return Err(VERIFY);
                 }
@@ -531,10 +798,61 @@ pub(super) fn run(op: &str, a: i32, b: i32, c: i32, wanted: &[u8]) -> Result<(St
             let rest = if left > 0 { format!(" {left} with functions of their own were left alone.") } else { String::new() };
             return Ok((format!("Confirmed by the keyboard for {} keys.{rest}", keys.len()), keys));
         }
-        "pair" => h.apply_pair(a)?,
-        _ => return Err(UNKNOWN),
+        "poll" => {
+            h.write_poll(a)?;
+            return Ok(("The keyboard now reports at this rate.".into(), vec![]));
+        }
+        "deadband" => {
+            h.write_deadband(a.clamp(0, 100) as u16, b.clamp(0, 100) as u16)?;
+            return Ok(("Deadband saved in the keyboard.".into(), vec![]));
+        }
+        "deadband-reset" => {
+            h.write_deadband(0, 0)?;
+            return Ok(("Deadband reset.".into(), vec![]));
+        }
+        "win" => {
+            let lock = WinLock { win: a & 1 != 0, shift_tab: a & 2 != 0, alt_tab: a & 4 != 0, alt_f4: a & 8 != 0, six: b != 0 };
+            h.write_win_lock(lock)?;
+            return Ok(("Game lock saved in the keyboard.".into(), vec![]));
+        }
+        "socd-power" => {
+            h.set_power(a != 0)?;
+            return Ok(("SOCD saved in the keyboard.".into(), vec![]));
+        }
+        "socd-put" => {
+            let mode = b.clamp(0, 3) as u8;
+            let (k1, k2) = (c.clamp(0, 255) as u8, (c >> 8).clamp(0, 255) as u8);
+            if k1 == k2 || slot_of_hid(k1).is_none() || slot_of_hid(k2).is_none() {
+                return Err("Choose two different keys for this rule.");
+            }
+            let mut pages = h.pairs()?;
+            let slot = if (0..SOCD_SLOTS as i32).contains(&a) {
+                a as usize
+            } else {
+                pages.chunks_exact(4).position(|r| r == [0; 4]).ok_or("All twenty SOCD slots are in use.")?
+            };
+            h.write_rule(&mut pages, slot, [1, mode, k1, k2])?;
+            if !h.power()? {
+                h.set_power(true)?;
+            }
+            return Ok(("SOCD saved in the keyboard.".into(), vec![]));
+        }
+        "socd-remove" => {
+            if !(0..SOCD_SLOTS as i32).contains(&a) {
+                return Err(UNKNOWN);
+            }
+            let mut pages = h.pairs()?;
+            h.write_rule(&mut pages, a as usize, [0; 4])?;
+            return Ok(("SOCD rule removed.".into(), vec![]));
+        }
+        _ => Err(UNKNOWN),
     }
-    Ok(("Confirmed by the keyboard.".into(), vec![]))
+}
+/// Read the SOCD state without reading the whole trigger page.
+pub(super) fn socd() -> Result<(bool, Vec<Rule>)> {
+    let h = Board::open()?;
+    let pages = h.pairs()?;
+    Ok((h.power()?, rules_of(&pages)))
 }
 #[cfg(test)]
 mod tests {
@@ -554,32 +872,66 @@ mod tests {
             assert!(keys().any(|x| x.0 == *k && x.1 == name));
         }
         let list: Vec<u8> = all.iter().copied().collect();
-        let p = trigger(true, 10, 2, &list).unwrap();
+        let p = trigger(13, 10, 2, &list).unwrap();
         let bits: Vec<u8> = (0..132u8).filter(|k| p[6 + (k % 22) as usize] & (1 << (k / 22)) != 0).collect();
         assert_eq!(bits, list);
         assert!(run("keys", 1, 10, 2, &[]).is_err());
     }
-    /// Reads only. Needs the keyboard: cargo test -- --ignored every_key_answers
     #[test]
-    #[ignore]
-    fn every_key_answers() {
-        let s = inspect(true).unwrap();
-        println!("{} {:?}", s.status, s.rapid);
-        let l = inspect(false).unwrap();
-        println!("{} mode {} level {} rainbow {} {:?}", l.status, l.mode, l.level, l.rainbow, l.rgb);
-        let h = Board::open().unwrap();
-        for (k, name, _) in keys() {
-            let p = h.key(*k).unwrap();
-            println!("{name} {k}: mode {} travel {}", p[6], u16::from_le_bytes([p[7], p[11]]));
-        }
+    fn every_key_has_a_hid_usage() {
+        assert_eq!(HID.len(), keys().count());
+        assert_eq!((hid_of(68), hid_of(70), slot_of_hid(4), slot_of_hid(7)), (Some(4), Some(7), Some(68), Some(70)));
+        assert_eq!((hid_of(0), slot_of_hid(0)), (None, None));
+        let mut seen: Vec<u8> = HID.iter().map(|(_, h)| *h).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), HID.len());
+        assert_eq!(hid_name(4), "A");
+        assert_eq!(hid_name(29), "Z");
     }
     #[test]
-    fn only_wasd() {
-        let p = trigger(true, 30, 3, &WASD).unwrap();
-        assert_eq!(&p[6..11], &[0, 0, 12, 8, 8]);
-        assert_eq!(&p[11..28], &[0; 17]);
-        assert_eq!(&p[28..36], &[44, 44, 30, 30, 1, 1, 0, 0]);
-        assert!(trigger(false, 40, 1, &WASD).is_err());
+    fn lighting_modes_are_known() {
+        let values: Vec<i32> = LIGHTING.iter().map(|e| e.1).collect();
+        for want in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 100] {
+            assert!(values.contains(&want), "firmware value {want}");
+        }
+        let mut p = [0u8; 63];
+        p[4] = 12;
+        p[5] = 9;
+        p[6] = 2;
+        p[7] = 1;
+        p[8..11].copy_from_slice(&[1, 2, 3]);
+        p[11..14].copy_from_slice(&[4, 5, 6]);
+        p[14] = 3;
+        p[15] = 1;
+        let s = light_from(&p);
+        assert_eq!((s.mode, s.level, s.speed, s.rgb, s.bg, s.direction, s.rainbow), (3, 50, 25, [1, 2, 3], [4, 5, 6], 3, true));
+        assert_eq!(light_from(&{ let mut q = p; q[16] = 1; q }).mode, LIGHT_OFF);
+    }
+    #[test]
+    fn trigger_modes_are_written_as_the_keyboard_expects() {
+        let p = trigger(13, 15, 5, &WASD).unwrap();
+        assert_eq!(p[5], 13);
+        assert_eq!(&p[28..36], &[150, 150, 50, 50, 0, 0, 0, 0]);
+        let single = trigger(12, 15, 5, &WASD).unwrap();
+        assert_eq!(single[5], 12);
+        assert_eq!(&single[28..36], &[150, 150, 0, 0, 0, 0, 0, 0]);
+        let normal = trigger(0, 22, 8, &WASD).unwrap();
+        assert_eq!(normal[5], 0);
+        assert_eq!(&normal[28..36], &[220, 220, 0, 0, 0, 0, 0, 0]);
+        assert!(trigger(13, 15, 0, &WASD).is_err());
+        assert!(trigger(7, 15, 5, &WASD).is_err());
+        assert!(trigger(13, 40, 1, &WASD).is_err());
+    }
+    #[test]
+    fn socd_rules_are_read_and_written() {
+        let mut pages = [0u8; 80];
+        assert!(rules_of(&pages).is_empty());
+        pages[..4].copy_from_slice(&[1, 0, 4, 7]);
+        pages[76..].copy_from_slice(&[1, 3, 82, 81]);
+        assert_eq!(rules_of(&pages), vec![Rule { slot: 0, mode: 0, key1: 4, key2: 7 }, Rule { slot: 19, mode: 3, key1: 82, key2: 81 }]);
+        let rules = rules_of(&pages);
+        assert_eq!((rules[0].key1, rules[0].key2), (4, 7));
     }
     #[test]
     fn a_moving_key_is_understood() {
@@ -598,21 +950,35 @@ mod tests {
         assert!(restore(&bad(13, 131)).is_err() && restore(&bad(7, 46)).is_err());
     }
     #[test]
-    fn keep_other_rules() {
-        let mut p = [0; 80];
-        p[..4].copy_from_slice(&[1, 0, 8, 9]);
-        p[76..].copy_from_slice(&[1, 0, 7, 4]);
-        assert!(edit(&mut p, 1, false).is_err());
-        assert_eq!(edit(&mut p, 2, true), Ok(Some(1)));
-        assert_eq!(&p[76..], &[1, 3, 4, 7]);
-        edit(&mut p, 0, true).unwrap();
-        assert_eq!(&p[..4], &[1, 0, 8, 9]);
-        assert_eq!(&p[4..], &[0; 76]);
+    fn game_lock_bits_cover_the_response() {
+        let mut r = [0u8; 18];
+        r[15] = 1 | 2 | 4 | 8;
+        r[17] = 1;
+        let lock = WinLock::from_info(&r);
+        assert_eq!(lock, WinLock { win: true, shift_tab: true, alt_tab: true, alt_f4: true, six: true });
+        assert_eq!(lock.mask(), 15);
+        r[15] = 8;
+        let lock = WinLock::from_info(&r);
+        assert_eq!((lock.win, lock.shift_tab, lock.alt_tab, lock.alt_f4), (false, false, true, false));
+        assert_eq!(lock.mask(), 4);
+    }
+    /// Reads only. Needs the keyboard: cargo test -- --ignored every_key_answers
+    #[test]
+    #[ignore]
+    fn every_key_answers() {
+        let s = inspect(View::Triggers).unwrap();
+        println!("{} {:?} {:?}", s.status, s.rapid, s.rules);
+        let l = inspect(View::Light).unwrap();
+        println!("{} mode {} level {} direction {} rainbow {} {:?} {:?}", l.status, l.mode, l.level, l.direction, l.rainbow, l.rgb, l.bg);
+        let d = inspect(View::Device).unwrap();
+        println!("firmware {} poll {} locked {} calibrated {} win {:?} deadband {}", d.firmware, d.poll, d.locked, d.calibrated, d.win, d.deadband.len());
     }
     #[test]
-    fn reject_overlap() {
-        let mut p = [0; 80];
-        p[..4].copy_from_slice(&[1, 0, 4, 9]);
-        assert!(edit(&mut p, 1, true).is_err());
+    fn only_wasd() {
+        let p = trigger(13, 30, 3, &WASD).unwrap();
+        assert_eq!(&p[6..11], &[0, 0, 12, 8, 8]);
+        assert_eq!(&p[11..28], &[0; 17]);
+        assert_eq!(&p[28..36], &[44, 44, 30, 30, 1, 1, 0, 0]);
+        assert!(trigger(13, 40, 1, &WASD).is_err());
     }
 }

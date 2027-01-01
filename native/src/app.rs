@@ -42,9 +42,10 @@ use openperipherals::{
 use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::{
     cell::RefCell,
+    io,
     path::PathBuf,
     rc::Rc,
-    sync::mpsc::{Sender, channel},
+    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
     thread,
     time::{Duration, Instant},
 };
@@ -97,6 +98,29 @@ fn post(f: impl FnOnce(&mut State) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         with(f);
     });
+}
+
+/// Writes the settings on its own thread, so the disk can take its time without holding up the window.
+struct Saver {
+    jobs: Sender<(Settings, Sender<io::Result<()>>)>,
+}
+
+impl Saver {
+    fn start(store: Store) -> Saver {
+        let (jobs, waiting) = channel::<(Settings, Sender<io::Result<()>>)>();
+        thread::spawn(move || {
+            while let Ok((settings, done)) = waiting.recv() {
+                let _ = done.send(store.save(&settings));
+            }
+        });
+        Saver { jobs }
+    }
+
+    fn save(&self, settings: Settings) -> Receiver<io::Result<()>> {
+        let (done, waited) = channel();
+        let _ = self.jobs.send((settings, done));
+        waited
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +241,9 @@ struct State {
     lists: Lists,
     tray: Option<Tray>,
     store: Store,
+    saver: Saver,
+    /// A save that is being written, and the answer still to come.
+    saving: Option<Receiver<io::Result<()>>>,
     s: Settings,
     engine: Engine,
 
@@ -288,6 +315,9 @@ struct State {
     message_until: Option<Instant>,
     hide_at: Option<Instant>,
     sized: bool,
+    /// The device and page from the last time were put back, or there was no time left to wait for them.
+    restored: bool,
+    restore_until: Option<Instant>,
     last_frame: Instant,
     sony: inzone::Panel,
     timer: Timer,
@@ -311,6 +341,7 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
     frames::start(&ui);
     let engine = Engine::spawn(|e| post(move |s| s.alone(|s| s.on_headset(e))));
     let tray = Tray::new(|a| post(move |s| s.on_tray(a)));
+    let saver = Saver::start(store.clone());
     let now = Instant::now();
     let mut state = State {
         gear: Default::default(),
@@ -328,6 +359,8 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
         lists: Lists::default(),
         tray: None,
         store,
+        saver,
+        saving: None,
         s,
         engine,
         key: NO_HEADSET.into(),
@@ -381,6 +414,8 @@ pub fn run(background: bool, asked: bool) -> Result<(), slint::PlatformError> {
         message_until: None,
         hide_at: None,
         sized: false,
+        restored: false,
+        restore_until: Some(now + Duration::from_secs(3)),
         last_frame: now,
         sony: Default::default(),
         timer: Timer::default(),
@@ -482,6 +517,8 @@ impl State {
         self.hands_off();
         self.gear.stop();
         self.calibration = None;
+        self.remember_window();
+        self.remember_view();
         self.save_now();
         self.leaving = true;
         self.keep_history(true);
@@ -517,15 +554,21 @@ impl State {
         let w = self.ui.window();
         if !w.is_visible() {
             // Only at first; later the user may have chosen a size.
-            if !std::mem::replace(&mut self.sized, true)
-                && let Some((width, height)) = win::work_area()
-            {
-                let fit = (width * 0.96 / 1080.).min((height - 40.) * 0.96 / 680.).min(1.);
-                w.set_size(slint::LogicalSize::new(1080. * fit, 680. * fit));
+            if !std::mem::replace(&mut self.sized, true) {
+                // The size it was left at, if that still fits; otherwise the widest that does.
+                let saved = self.s.prefs.window_size.filter(|(w, h)| *w >= 720 && *h >= 454);
+                let (want_w, want_h) = saved.map_or((1080., 680.), |(w, h)| (w as f32, h as f32));
+                if let Some((width, height)) = win::work_area() {
+                    let fit = (width * 0.96 / want_w).min((height - 40.) * 0.96 / want_h).min(1.);
+                    w.set_size(slint::LogicalSize::new(want_w * fit, want_h * fit));
+                } else if saved.is_some() {
+                    w.set_size(slint::LogicalSize::new(want_w, want_h));
+                }
             }
             if let Err(e) = self.ui.show() {
                 eprintln!("{e}");
             }
+            self.keep_on_top();
             self.last_frame = Instant::now();
             self.set_timer(FRAME);
         }
@@ -541,12 +584,18 @@ impl State {
         Timer::single_shot(Duration::from_millis(if tries == 100 { 1 } else { 20 }), move || {
             with(|s| {
                 if s.tint() {
+                    s.keep_on_top();
                     win::to_front(&s.ui.window().window_handle());
                 } else if tries > 0 && s.ui.window().is_visible() {
                     State::present(tries - 1);
                 }
             });
         });
+    }
+
+    /// Keep the window above the others, as chosen in the settings.
+    fn keep_on_top(&self) {
+        win::keep_on_top(&self.ui.window().window_handle(), self.s.prefs.always_on_top);
     }
 
     fn daylight(&self) -> bool {
@@ -586,10 +635,29 @@ impl State {
         win::tint(&self.ui.window().window_handle(), !theme.get_daylight(), rgb(theme.get_bg()), rgb(theme.get_text()))
     }
 
+    /// Keep how big the window is, so it opens the same way next time.
+    fn remember_window(&mut self) {
+        if !self.ui.window().is_visible() {
+            return;
+        }
+        let size = self.ui.window().size();
+        let scale = self.ui.window().scale_factor();
+        if scale <= 0. {
+            return;
+        }
+        let (w, h) = ((size.width as f32 / scale).round() as u32, (size.height as f32 / scale).round() as u32);
+        if w >= 720 && h >= 454 && self.s.prefs.window_size != Some((w, h)) {
+            self.s.prefs.window_size = Some((w, h));
+            self.dirty();
+        }
+    }
+
     fn hide(&mut self) {
         self.calibration = None;
         self.hide_at = None;
         self.noise = None;
+        self.remember_window();
+        self.remember_view();
         self.ui().set_sheet("".into());
         self.sync();
         let _ = self.ui.hide();
@@ -649,11 +717,8 @@ impl State {
         self.setups.alone |= !waiting && self.save_due.is_some();
     }
 
-    fn save_now(&mut self) {
-        if self.save_due.take().is_none() {
-            return;
-        }
-        match self.store.save(&self.s) {
+    fn on_saved(&mut self, result: io::Result<()>) {
+        match result {
             Ok(()) => {
                 self.remember();
                 self.save_failed = false;
@@ -667,6 +732,40 @@ impl State {
                 }
             }
         }
+    }
+
+    /// The answer of the writer, if it is back already.
+    fn poll_save(&mut self) {
+        let Some(waiting) = &self.saving else { return };
+        let result = match waiting.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(io::Error::other("the settings writer stopped")),
+        };
+        self.saving = None;
+        self.on_saved(result);
+    }
+
+    /// Has the settings written in the background while the window stays free.
+    fn save_soon(&mut self) {
+        if self.saving.is_some() {
+            return;
+        }
+        let Some(_) = self.save_due.take() else { return };
+        self.saving = Some(self.saver.save(self.s.clone()));
+    }
+
+    /// Writes at once, for the moments that go on without waiting for it: quitting, undo, or a backup.
+    fn save_now(&mut self) {
+        if let Some(waiting) = self.saving.take() {
+            let result = waiting.recv().unwrap_or_else(|_| Err(io::Error::other("the settings writer stopped")));
+            self.on_saved(result);
+        }
+        if self.save_due.take().is_none() {
+            return;
+        }
+        let result = self.store.save(&self.s);
+        self.on_saved(result);
     }
 
     // ---------- Headset ----------
@@ -734,14 +833,16 @@ impl State {
     fn edit(&mut self, f: impl FnOnce(&mut DeviceSettings)) {
         let before = self.device();
         f(self.s.devices.entry(self.key.clone()).or_default());
-        if before.eq.is_none() && self.own_eq() && self.device().eq.is_some() && self.s.profile.is_some() {
-            // The headset still had its own curve, so this is not a change to the profile's.
+        // The headset still had its own curve, so this is not a change to the profile's.
+        let leaving = before.eq.is_none() && self.own_eq() && self.device().eq.is_some() && self.s.profile.is_some();
+        if leaving {
             self.leave_profile();
         }
         self.s.follow(&before, &self.key);
         self.send();
         self.dirty();
-        self.sync();
+        // Leaving a profile changes its name in the corner; everything else only moves live parts.
+        if leaving { self.sync() } else { self.sync_fast() }
     }
 
     /// Whether the equalizer in the window is that of a headset with one of its own.
@@ -993,7 +1094,7 @@ impl State {
             let step = self.gain_step();
             return self.edit_band(i, |b| b.gain = ((b.gain + gain * step) / step).round() * step);
         }
-        self.sync();
+        self.sync_fast();
     }
 
     /// The row of presets: those for speakers or those for headsets, and the user's own.
@@ -1464,13 +1565,77 @@ impl State {
         self.windows.as_ref()?.listening()
     }
 
-    fn refresh_picker(&self) {
+    fn refresh_picker(&mut self) {
         let (mut devices,targets)=openperipherals::hardware::merge(discovery::inventory(&self.awake(),self.windows.as_ref()),&[&self.hub.devices[..],&self.hub.lights].concat(),&self.hub.homes,self.s.prefs.hide_screens);
         if !self.ui().get_headset_here() {
             crate::picker::without_default(&mut devices, &targets, self.windows.as_ref());
         }
         let levels = self.battery_levels();
         crate::picker::update_targets(&self.ui,&devices,&targets,&levels,&self.battery_left());
+        self.restore_view();
+    }
+
+    /// Put back the device and the headset page from last time, once the device list is there.
+    /// A device that comes in after the start has a few seconds to appear before the first row stays.
+    fn restore_view(&mut self) {
+        if self.restored {
+            return;
+        }
+        let current = self.ui.get_selected_id();
+        if !current.is_empty() && current.as_str() != self.s.prefs.last_device.as_str() {
+            // The user already chose another device: leave it.
+            self.restored = true;
+            return;
+        }
+        let rows = self.ui.get_devices();
+        let count = Model::row_count(&rows);
+        let want = self.s.prefs.last_device.clone();
+        let found = if want.is_empty() {
+            (count > 0).then_some(0)
+        } else {
+            (0..count).find(|i| Model::row_data(&rows, *i).is_some_and(|p| p.id.as_str() == want.as_str()))
+        };
+        match found {
+            Some(index) => {
+                self.restored = true;
+                self.ui.invoke_select_device(index as i32);
+                if index == 0 && !self.s.prefs.headset_page.is_empty() {
+                    self.ui.invoke_restore_page(self.s.prefs.headset_page.clone().into());
+                }
+            }
+            None if self.restore_until.is_some_and(|t| Instant::now() >= t) => {
+                // Not here now: stay on the first row rather than jump later.
+                self.restored = true;
+            }
+            None => {}
+        }
+    }
+
+    /// Keep what the user just chose, so the next start opens the same way.
+    fn remember_view(&mut self) {
+        if !self.restored {
+            // The device from last time is still being put back; do not overwrite it meanwhile.
+            if self.restore_until.is_some_and(|t| Instant::now() >= t) {
+                self.restored = true;
+            } else {
+                return;
+            }
+        }
+        let (id, page) = (self.ui.get_selected_id(), self.ui().get_page());
+        let mut changed = false;
+        if self.s.prefs.last_device.as_str() != id.as_str() {
+            self.s.prefs.last_device = id.to_string();
+            changed = true;
+        }
+        // Only the headset has pages of its own; the rest show the preview.
+        let saved_page = if self.s.prefs.headset_page.is_empty() { "eq" } else { self.s.prefs.headset_page.as_str() };
+        if id.is_empty() && page != "settings" && page != "preview" && page.as_str() != saved_page {
+            self.s.prefs.headset_page = page.to_string();
+            changed = true;
+        }
+        if changed {
+            self.dirty();
+        }
     }
 
     fn selected_audio(&self) -> Option<&Device> {
@@ -1755,7 +1920,7 @@ impl State {
         self.voice_changed();
         self.hear(false);
         self.dirty();
-        self.sync();
+        self.sync_fast();
     }
 
     /// The microphone Windows gives to call programs, if the changed voice is not in that one.
@@ -2029,8 +2194,9 @@ impl State {
         if past(&mut self.hide_at) {
             return self.hide();
         }
+        self.poll_save();
         if self.save_due.is_some_and(|t| t <= now) {
-            self.save_now();
+            self.save_soon();
         }
         if past(&mut self.saved_until) {
             self.ui().set_saved(false);
@@ -2069,6 +2235,11 @@ impl State {
         let frames = (passed.round() as u32).clamp(1, 6);
         self.last_frame = now;
         let pace = self.animate(frames);
+        // Behind another window the eye is elsewhere: half the frames, and full speed as soon as it is in front.
+        let pace = match pace {
+            Pace::Fast if !win::in_front() => Pace::Slow,
+            other => other,
+        };
         self.set_timer(match pace {
             Pace::Fast => FRAME,
             // Fingers are quicker than the eye.
@@ -2127,18 +2298,29 @@ impl State {
         if busy && pace == Pace::Still { Pace::Slow } else { pace }
     }
 
-    fn show_nodes(&self, e: &EqState) {
+    fn show_nodes(&mut self, e: &EqState) {
         let active = self.drag.map(|d| d.band).or(self.hover).or((self.editing || self.keyed).then_some(self.selected));
         // Bands of an imported curve can sit close together: show only labels that have room.
-        let mut order: Vec<usize> = (0..e.bands.len()).collect();
-        order.sort_by_key(|i| active != Some(*i));
-        let mut labels: Vec<f32> = vec![];
         let mut room = [false; 10];
-        for i in order {
+        let mut placed = [0f32; 10];
+        let mut count = 0;
+        let try_place = |i: usize, room: &mut [bool; 10], placed: &mut [f32; 10], count: &mut usize| {
+            if i >= e.bands.len() {
+                return;
+            }
             let x = stage::x_of(e.bands[i].freq);
-            if labels.iter().all(|l| (l - x).abs() > 38.) {
-                labels.push(x);
+            if (0..*count).all(|j| (placed[j] - x).abs() > 38.) {
+                placed[*count] = x;
+                *count += 1;
                 room[i] = true;
+            }
+        };
+        if let Some(i) = active {
+            try_place(i, &mut room, &mut placed, &mut count);
+        }
+        for i in 0..e.bands.len() {
+            if active != Some(i) {
+                try_place(i, &mut room, &mut placed, &mut count);
             }
         }
         put(
@@ -2180,14 +2362,27 @@ impl State {
         self.apo_due.get_or_insert(Instant::now());
     }
 
-    /// Show the current state everywhere. Unchanged values cost nothing.
+    /// Show everything, unchanged values cost nothing. Used for changes that can touch any page.
     fn sync(&mut self) {
+        self.refresh(true);
+    }
+
+    /// The quick refresh for a slider or a dragged point: the live parts move at once, while the
+    /// profiles, soundboard and tools rows are rebuilt only while a sheet shows them. A drag never
+    /// opens a sheet, so this keeps dragging smooth without ever showing stale pages.
+    fn sync_fast(&mut self) {
+        self.refresh(self.ui().get_sheet() != "");
+    }
+
+    /// Show the current state everywhere. Unchanged values cost nothing.
+    fn refresh(&mut self, pages: bool) {
         #[cfg(debug_assertions)]
         let _span = frames::span("sync");
         if self.ui.window().is_visible() {
             self.set_timer(FRAME);
         }
         self.take_turns();
+        self.remember_view();
         let (e, d, light, l) = (self.eq(), self.device(), self.light(), &self.lists);
         let ui = self.ui();
 
@@ -2341,7 +2536,9 @@ impl State {
         ui.set_has_speed(matches!(light.effect, Effect::Breathing | Effect::Cycle));
         ui.set_speed(speed_of(light.period_ms));
 
-        self.sync_setups();
+        if pages {
+            self.sync_setups();
+        }
         let l = &self.s.locks;
         ui.set_locks(ModelRc::from([l.eq, l.light, l.sidetone, l.voice].as_slice()));
 
@@ -2353,6 +2550,7 @@ impl State {
         ui.set_show_keyboard(self.s.prefs.keyboard_icon);
         ui.set_follow_windows(self.s.prefs.daylight_auto);
         ui.set_reduce_motion(self.s.prefs.reduce_motion);
+        ui.set_always_on_top(self.s.prefs.always_on_top);
         Theme::get(&self.ui).set_still(self.s.prefs.reduce_motion);
         let theme = Theme::get(&self.ui);
         theme.set_palette(i32::from(self.s.prefs.palette).min(theme.get_names().row_count() as i32 - 1));
@@ -2361,8 +2559,10 @@ impl State {
         crate::Hub::get(&self.ui).set_hide_screens(self.s.prefs.hide_screens);
 
         self.sync_desk();
-        self.sync_board();
-        self.sync_tools();
+        if pages {
+            self.sync_board();
+            self.sync_tools();
+        }
         let sony = crate::Inzone::get(&self.ui);
         let headset = match &self.name {
             _ if sony.get_online() && (!self.status.online || self.ui.get_selected_id() == sony.get_id()) =>
@@ -2678,6 +2878,7 @@ impl State {
             s.sync()
         });
         on!(on_set_reduce_motion(v) => |s| { s.s.prefs.reduce_motion = v; s.dirty(); s.sync() });
+        on!(on_set_always_on_top(v) => |s| { s.s.prefs.always_on_top = v; s.dirty(); s.keep_on_top(); s.sync() });
         on!(on_open_folder() => |s| win::open(s.store.dir()));
         on!(on_quit() => |s| s.quit());
     }

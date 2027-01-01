@@ -32,7 +32,7 @@ The device picker sorts by category and model, with the headset first. Speakers 
 | Speakers | Ten-band EQ with six listening presets, including Gaming and Footsteps, through Equalizer APO. |
 | Logitech Yeti Orb | Eight voice choices, pitch, noise reduction and **Find My Voice**. Compare your original recording with a processed preview. Closing the panel discards the recording. |
 | Keyboard shortcuts | Six Windows-wide shortcuts, available from the detected keyboard or Settings. |
-| QwertyKey QK61HE-AL | Actuation and Rapid Trigger for WASD, every key or the ones you choose, A+D SOCD rules, live key travel, other triggers while a game runs, RGB color, brightness and four effects. **Change keys and Fn** remaps keys on both layers, gives one key several actions by depth or by tap and hold, and paints each key. **Test and calibrate** checks every key. |
+| QwertyKey QK61HE-AL | **Triggers** sets Actuation and **Normal**, **Single RT** or **Dual RT** Rapid Trigger per key, with **Hairline**, **Balanced** and **Stable** presets, for WASD, the whole keyboard or the keys you choose, and shows live key travel. **SOCD** resolves up to 20 pairs of opposite keys (Last wins, Key 1 wins, Key 2 wins, Neutral). **Lighting** has all the firmware's effects, brightness, speed, direction, a foreground and a background colour and per-key painting. **Performance** shows the firmware, the 1K–8K polling rate, top and bottom deadband, the game lock and calibration. **Change keys and Fn** remaps keys on both layers, gives one key several actions by depth, by tap and hold, on/off or deepest-wins. **Test and calibrate** checks every key. |
 
 **Lighting** works directly on the headset, the G502, the Yeti Orb and the QK61, without G HUB or Windows Dynamic Lighting. Pick any colour from the spectrum, a rainbow, or an effect. A colour picked there belongs to that device. Lights without one follow the Desk colour or the music, and **Desk is on** switches Autopilot and shared lights off together. Every menu of a device opens in the same screen. Devices that are switched off are not listed and appear by themselves when they are back.
 
@@ -67,11 +67,13 @@ Profiles can keep the equalizer, lights, sidetone or voice the same everywhere, 
 
 **Undo**, the arrow in the top bar or Ctrl + Z, takes back your last changes in the window, up to 40 of them. Ctrl + Y makes them again. It leaves alone what is stored in a device, such as DPI steps, triggers and painted keys, and what changed by itself.
 
-**Settings** has a search that leads to any page of the app. **Backup** saves and restores every setting, and goes back to one of the last seven days. Soundboard files stay in the settings folder and are not part of it.
+**Settings** has a search that leads to any page of the app; Ctrl + F opens it from anywhere, the arrow keys choose a result, Enter opens it and Esc clears the search. **Backup** saves and restores every setting, and goes back to one of the last seven days. Soundboard files stay in the settings folder and are not part of it.
+
+The window opens the way it was left: the same device, the headset's last page and the size of the window. **Settings → General** has **Keep above other windows** to hold the window over a game, next to **Reduce motion**, which turns animations off. Animations also slow down while the window is behind another one, so a full-screen game keeps the frames.
 
 **Microphone sound** on the Voice page has a noise gate, a tone for your voice, a compressor and a softer S. The gate, compressor and softer S need the updated voice add-on. **Test microphone** records five seconds, says how the level is and plays it back. The recording stays in memory and is dropped afterwards.
 
-**Settings → Pairing and updates** lists versions, opens the maker's page for updates and pairs a wireless Logitech device with its receiver. The app never writes firmware itself. **Settings** also has the window in German, Spanish, French, Portuguese and Romanian. Notes and messages stay in English.
+**Settings → Pairing and updates** lists versions, opens the maker's page for updates and pairs a wireless Logitech device with its receiver. A link at the bottom opens the latest Perimate release. The app never writes firmware itself. **Settings** also has the window in German, Spanish, French, Portuguese and Romanian. Notes and messages stay in English.
 
 ## Voices and soundboard
 
@@ -96,7 +98,7 @@ Under **Control**, in the bar at the top:
 
 The device menu in the upper left shows everything that is connected with its battery and, once the app has learned it, how long that lasts. Volume, microphone and the balance between game and chat are there too.
 
-The battery button there, on the headset page and on the mouse page opens **Battery history**: the last day or week of every battery, with a bar along the bottom while it was charging. Move the pointer over it to read a moment. The app writes it down while it runs, keeps two weeks and leaves a gap for the time a device was off. It is a small file on this PC, `batteries.json` beside the settings.
+The battery button there, on the headset page and on the mouse page opens **Battery history**: the last day or week of every battery, with a bar along the bottom while it was charging. Move the pointer over it to read a moment. The app writes it down while it runs, keeps two weeks and leaves a gap for the time a device was off. **Export CSV** saves the recorded changes as a spreadsheet file, and **Clear** removes the history after a second click. It is a small file on this PC, `batteries.json` beside the settings.
 
 In **App volume**, in the lower right corner, there are volumes for games, chat and music, and every app gets its volume back when it starts again. The speaker beside an app chooses the output it plays on. Windows remembers that choice; some apps move only after a restart.
 

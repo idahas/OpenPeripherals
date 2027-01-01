@@ -28,7 +28,14 @@ export global Theme {
     // Multiplied into every duration, so "reduce motion" switches them all off.
     out property <duration> fast: still ? 0ms : 180ms;
     out property <duration> slow: still ? 0ms : 800ms;
+    // Small responses: a press, a tick, a colour change.
+    out property <duration> snap: still ? 0ms : 110ms;
+    // Things that settle back into place with a little overshoot.
+    out property <duration> bounce: still ? 0ms : 280ms;
 }
+
+// How the shared controls answer a touch: quick, with a small spring back.
+// cubic-bezier(0.34, 1.56, 0.64, 1) is the standard back-out curve.
 
 export struct Choice {
     text: string,
@@ -53,6 +60,7 @@ export component Icon inherits Path {
     stroke-width: 1.8px;
     stroke-line-cap: round;
     fill: transparent;
+    animate stroke { duration: Theme.fast; easing: ease-out; }
     commands: kind == "headset" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 13 H 7 V 19 H 5 A 1 1 0 0 1 4 18 Z M 20 13 H 17 V 19 H 19 A 1 1 0 0 0 20 18 Z M 19 19 C 19 22 16 22 12 22"
         : kind == "headphones" ? "M 4 15 V 12 A 8 8 0 0 1 20 12 V 15 M 4 14 H 7 V 20 H 5 A 1 1 0 0 1 4 19 Z M 20 14 H 17 V 20 H 19 A 1 1 0 0 0 20 19 Z"
         : kind == "speakers" ? "M 6 3 H 18 V 21 H 6 Z M 8.5 14.5 A 3.5 3.5 0 1 0 15.5 14.5 A 3.5 3.5 0 1 0 8.5 14.5 M 11 7 A 1 1 0 1 0 13 7 A 1 1 0 1 0 11 7"
@@ -146,8 +154,9 @@ export component Pill inherits Rectangle {
     border-width: on && !strong ? 1px : 0px;
     border-color: Theme.led.with-alpha(0.55);
     opacity: enabled ? 1 : 0.45;
-    transform-scale: touch.pressed ? 0.95 : 1;
-    animate background, transform-scale { duration: Theme.fast; }
+    transform-scale: touch.pressed ? 0.94 : touch.has-hover && enabled ? 1.02 : 1;
+    animate background { duration: Theme.fast; easing: ease-out; }
+    animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
     accessible-role: button;
     accessible-label: text;
     accessible-checkable: true;
@@ -166,7 +175,6 @@ export component Pill inherits Rectangle {
         text: root.text;
         color: root.strong ? Theme.bg : root.on || touch.has-hover ? Theme.text : Theme.muted;
         font-weight: root.on || root.strong ? 600 : 400;
-        animate color { duration: Theme.fast; }
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -209,15 +217,23 @@ export component Round inherits Rectangle {
     width: 34px; height: 34px; border-radius: 17px;
     background: warn ? Theme.warn : strong ? Theme.led : on || (touch.has-hover && enabled) ? Theme.track : transparent;
     opacity: enabled ? 1 : 0.45;
-    animate background { duration: Theme.fast; }
+    transform-scale: touch.pressed ? 0.88 : touch.has-hover && enabled ? 1.06 : 1;
+    animate background { duration: Theme.fast; easing: ease-out; }
+    animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
     accessible-role: button;
     accessible-label: name;
     accessible-checked: on;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
     Icon { width: 19px; height: 19px; stroke-width: 1.6px; kind: root.icon; color: root.strong || root.warn ? Theme.bg : root.on || touch.has-hover ? Theme.text : Theme.muted; }
-    if touch.has-hover && root.name != "" && !root.quiet: Rectangle {
-        x: (parent.width - self.width) / 2; y: -34px; width: tip.preferred-width + 24px; height: 28px; border-radius: 14px;
+    if root.name != "" && !root.quiet: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: touch.has-hover && enabled ? -34px : -27px;
+        width: tip.preferred-width + 24px; height: 28px; border-radius: 14px;
         background: Theme.text;
+        opacity: touch.has-hover && enabled ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Theme.fast; easing: ease-out; }
+        animate y { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
         tip := Label { x: 12px; height: 100%; text: root.name; color: Theme.bg; font-size: 13px; }
     }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } changed has-hover => { root.hover(self.has-hover); } }
@@ -240,7 +256,9 @@ export component Tile inherits Rectangle {
     callback clicked();
     height: 46px; border-radius: 17px;
     background: on ? Theme.led : touch.has-hover ? Theme.track : Theme.panel;
-    animate background { duration: Theme.fast; }
+    transform-scale: touch.pressed ? 0.97 : touch.has-hover ? 1.01 : 1;
+    animate background { duration: Theme.fast; easing: ease-out; }
+    animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
     accessible-role: button;
     accessible-label: text;
     accessible-checked: on;
@@ -322,8 +340,8 @@ export component Slide inherits Rectangle {
         height: 20px;
         border-radius: 10px;
         background: Theme.text;
-        transform-scale: touch.pressed ? 1.25 : 1;
-        animate transform-scale { duration: Theme.fast; }
+        transform-scale: touch.pressed ? 1.28 : touch.has-hover ? 1.1 : 1;
+        animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -380,15 +398,17 @@ export component Toggle inherits Rectangle {
         height: 24px;
         border-radius: 12px;
         background: root.on ? Theme.led : Theme.track;
-        animate background { duration: Theme.fast; }
+        animate background { duration: Theme.fast; easing: ease-out; }
         Rectangle {
             x: root.on ? 22px : 2px;
             width: 20px;
             height: 20px;
             border-radius: 10px;
             background: root.on ? Theme.bg : Theme.text;
-            transform-scale: toggle-area.pressed ? 0.8 : 1;
-            animate x, transform-scale { duration: Theme.fast; easing: ease-out; }
+            transform-scale: toggle-area.pressed ? 0.82 : 1;
+            animate x { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+            animate transform-scale { duration: Theme.snap; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+            animate background { duration: Theme.fast; easing: ease-out; }
         }
     }
     label := Label {
@@ -428,6 +448,9 @@ export component Field inherits Rectangle {
     init => { if (value != "") { input.text = value; } }
     callback edited(string);
     callback accepted(string);
+    // Keys handled before the text input itself, for example moving through results.
+    in property <bool> navigable;
+    callback keyed(KeyEvent) -> EventResult;
     public function take-focus() { input.focus(); }
     height: 40px;
     preferred-width: 160px;
@@ -435,6 +458,7 @@ export component Field inherits Rectangle {
     background: Theme.bg;
     border-width: 2px;
     border-color: input.has-focus ? Theme.text : Theme.track;
+    animate border-color { duration: Theme.fast; easing: ease-out; }
     clip: true;
     if input.text == "": Label {
         x: 18px;
@@ -455,6 +479,10 @@ export component Field inherits Rectangle {
         accessible-role: text-input;
         accessible-label: root.hint;
         edited => { root.edited(self.text); }
+        key-pressed(e) => {
+            if (root.navigable) { return root.keyed(e); }
+            return reject;
+        }
         accepted => {
             root.accepted(self.text);
             // What was not accepted is put back.
@@ -501,6 +529,9 @@ export component Spectrum inherits Rectangle {
         background: root.value;
         border-width: 3px; border-color: #ffffff;
         drop-shadow-blur: 6px; drop-shadow-color: #00000090;
+        transform-scale: touch.pressed ? 1.18 : touch.has-hover ? 1.06 : 1;
+        animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate background { duration: Theme.fast; easing: ease-out; }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -541,8 +572,8 @@ export component Swatch inherits Rectangle {
         property <length> size: root.on ? 24px : 30px;
         width: size; height: size; border-radius: size / 2;
         background: root.rainbow ? @linear-gradient(90deg, #ff3030 0%, #ffd020 22%, #30e050 42%, #20c8ff 60%, #5050ff 78%, #ff40d0 100%) : root.colour;
-        transform-scale: touch.has-hover ? 1.1 : 1;
-        animate transform-scale, size { duration: Theme.fast; }
+        transform-scale: touch.pressed ? 0.92 : touch.has-hover ? 1.1 : 1;
+        animate transform-scale, size { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     keys := FocusScope {
@@ -563,6 +594,10 @@ export component LightMenu inherits VerticalLayout {
     in property <bool> rainbow;
     in property <bool> dark;
     in property <[Choice]> effects;
+    // Many effects: laid out in three columns instead of one row.
+    in property <bool> wrap-effects;
+    // The keyboard panel also has a direction and a second colour: keep it near the window's size.
+    in property <bool> compact;
     in property <float> level;
     in property <float> least: 5;
     in property <float> level-step: 1;
@@ -577,6 +612,7 @@ export component LightMenu inherits VerticalLayout {
     spacing: 16px;
     Label { text: root.title; font-size: 28px; font-weight: 300; overflow: elide; }
     Spectrum {
+        height: root.compact ? 90px : 150px;
         value: root.tint;
         opacity: root.rainbow || root.dark ? 0.55 : 1;
         animate opacity { duration: Theme.fast; }
@@ -591,7 +627,35 @@ export component LightMenu inherits VerticalLayout {
         }
         Swatch { rainbow: true; name: @tr("Rainbow"); on: root.rainbow && !root.dark; clicked => { root.rainbowed(); } }
     }
-    Pills { height: 36px; model: root.effects; chosen(i) => { root.chosen(i); } }
+    if root.wrap-effects: effects-box := Rectangle {
+        property <int> rows: ceil(root.effects.length / 3);
+        clip: true;
+        height: min(2, self.rows) * 38px;
+        grid := Flickable {
+            x: 0; y: 0;
+            width: root.width;
+            height: parent.height;
+            content-width: root.width;
+            content-height: effects-box.rows * 38px;
+            for e[i] in root.effects: Pill {
+                x: mod(i, 3) * (root.width / 3);
+                y: floor(i / 3) * 38px;
+                width: root.width / 3 - 6px;
+                text: e.text;
+                on: e.on;
+                clicked => { root.chosen(i); }
+            }
+        }
+        if effects-box.rows > 2: Rectangle {
+            x: root.width - 4px;
+            y: -grid.content-y / (effects-box.rows * 38px) * effects-box.height;
+            width: 4px;
+            height: effects-box.height * effects-box.height / (effects-box.rows * 38px);
+            border-radius: 2px;
+            background: Theme.track;
+        }
+    }
+    if !root.wrap-effects: Pills { height: 36px; model: root.effects; chosen(i) => { root.chosen(i); } }
     HorizontalLayout {
         height: 26px; spacing: 12px;
         Label { width: 84px; text: @tr("Brightness"); color: Theme.muted; }
@@ -614,7 +678,7 @@ export global Pictures {
         return name == "Equalizer" ? "equalizer" : name == "Voice" ? "voice" : name == "Tone" ? "tune" : name == "Volume" || name == "Level" ? "volume" : name == "Headset" ? "headset"
             : name == "G keys" || name == "Buttons" ? "buttons" : name == "Lighting" || name == "Lights" ? "light" : name == "Mouse" ? "mouse"
             : name == "Pointer" ? "pointer" : name == "Aim" ? "aim" : name == "Wheel" ? "wheel" : name == "Keyboard" ? "keyboard" : name == "Shortcuts" ? "bolt" : name == "Typing" ? "typing"
-            : name == "Triggers" ? "triggers" : name == "Display" ? "display" : name == "Camera" ? "camera" : name == "Test" || name == "Games" ? "controller"
+            : name == "Triggers" ? "triggers" : name == "Performance" ? "tune" : name == "Display" ? "display" : name == "Camera" ? "camera" : name == "Test" || name == "Games" ? "controller"
             : name == "Scenes" ? "scenes" : name == "Autopilot" ? "autopilot" : name == "Alerts" ? "bell" : name == "Backup" ? "backup"
             : name == "Everyday" ? "grid" : name == "Macros" ? "typing" : name == "Device order" ? "order" : name == "Fix my sound" ? "wrench" : "";
     }
@@ -641,6 +705,7 @@ export global Names {
             : name == "Shortcuts" ? @tr("Shortcuts")
             : name == "Typing" ? @tr("Typing")
             : name == "Triggers" ? @tr("Triggers")
+            : name == "Performance" ? @tr("Performance")
             : name == "Display" ? @tr("Display")
             : name == "Camera" ? @tr("Camera")
             : name == "Test" ? @tr("Test")
@@ -667,13 +732,12 @@ export component TabFace inherits HorizontalLayout {
         width: 18px;
         Icon {
             width: 18px; height: 18px; stroke-width: 1.6px; kind: Pictures.of(root.text); color: root.on ? Theme.bg : Theme.text;
-            transform-scale: root.pressed ? 0.8 : 1;
-            animate color, transform-scale { duration: Theme.fast; }
+            transform-scale: root.pressed ? 0.78 : 1;
+            animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
         }
     }
     Label {
         text: Names.of(root.text); color: root.on ? Theme.bg : Theme.text; font-weight: root.on ? 600 : 400; font-size: 14px;
-        animate color { duration: Theme.fast; }
     }
 }
 
@@ -686,14 +750,16 @@ export component MenuDock inherits Rectangle {
     height: 46px;
     border-radius: 23px;
     background: Theme.panel;
-    animate width { duration: Theme.slow / 2; easing: ease-out; }
+    animate width { duration: Theme.slow * 0.46; easing: cubic-bezier(0.3, 1.15, 0.4, 1); }
     Rectangle {
         x: 5px + root.current * 118px; y: 5px; width: 118px; height: 36px; border-radius: 18px;
         background: Theme.led;
-        animate x { duration: Theme.slow * 0.56; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+        animate x { duration: Theme.slow * 0.56; easing: cubic-bezier(0.3, 1.45, 0.45, 1); }
     }
     for t[i] in root.items: Rectangle {
         x: 5px + i * 118px; y: 5px; width: 118px; height: 36px;
+        transform-scale: tab-area.pressed ? 0.96 : tab-area.has-hover ? 1.02 : 1;
+        animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
         accessible-role: tab;
         accessible-label: t;
         accessible-item-selected: root.current == i;
@@ -726,7 +792,8 @@ export component DeviceFace inherits Rectangle {
     property <angle> end: min(battery, 99.9) * 3.6deg;
     width: size; height: size; border-radius: size / 2;
     background: on ? Theme.led : Theme.bg;
-    animate background { duration: Theme.fast; }
+    animate background { duration: Theme.fast; easing: ease-out; }
+    animate end { duration: Theme.slow; easing: cubic-bezier(0.2, 0.9, 0.25, 1.08); }
     if root.battery >= 0: Path {
         width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
         stroke: root.on ? Theme.bg.with-alpha(0.25) : Theme.track; stroke-width: root.size / 12; fill: transparent;
@@ -765,7 +832,9 @@ export component Card inherits Rectangle {
     height: 66px;
     border-radius: 20px;
     background: on ? Theme.text : touch.has-hover ? Theme.track : Theme.bg;
-    animate background { duration: Theme.fast; }
+    transform-scale: touch.pressed ? 0.98 : touch.has-hover ? 1.012 : 1;
+    animate background { duration: Theme.fast; easing: ease-out; }
+    animate transform-scale { duration: Theme.bounce; easing: cubic-bezier(0.3, 1.3, 0.5, 1); }
     accessible-role: radio-button;
     accessible-label: title + ", " + about;
     accessible-checkable: true;
@@ -777,8 +846,9 @@ export component Card inherits Rectangle {
         height: 44px;
         border-radius: 22px;
         background: root.on ? Theme.led : Theme.panel;
-        transform-scale: touch.pressed ? 0.9 : 1;
-        animate background, transform-scale { duration: Theme.fast; }
+        transform-scale: touch.pressed ? 0.88 : touch.has-hover ? 1.06 : 1;
+        animate background { duration: Theme.fast; easing: ease-out; }
+        animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
         Icon { kind: root.icon; color: root.on ? Theme.bg : Theme.text; }
     }
     VerticalLayout {
@@ -846,6 +916,9 @@ export component Row inherits Rectangle {
     callback clicked();
     border-radius: self.height / 2;
     background: on ? Theme.text : touch.has-hover ? Theme.track : transparent;
+    transform-scale: touch.pressed ? 0.99 : touch.has-hover ? 1.01 : 1;
+    animate background { duration: Theme.fast; easing: ease-out; }
+    animate transform-scale { duration: Theme.fast; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
     accessible-role: list-item;
     accessible-label: text;
     accessible-item-selectable: true;

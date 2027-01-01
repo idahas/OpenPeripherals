@@ -126,6 +126,52 @@ impl History {
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         crate::store::write_atomic(&dir.join(FILE), &serde_json::to_vec(self)?)
     }
+
+    /// All recorded changes as CSV, with local times using `offset` minutes from UTC.
+    pub fn csv(&self, offset: i32) -> String {
+        let mut out = String::from("Device,Start,End,Battery %,Charging\n");
+        let cell = |value: &str| {
+            if value.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", value.replace('"', "\"\""))
+            } else {
+                value.to_string()
+            }
+        };
+        for track in self.tracks.values() {
+            for &(from, to, level, charging) in &track.runs {
+                out.push_str(&format!(
+                    "{},{},{},{},{}\n",
+                    cell(&track.name),
+                    stamp(from, offset),
+                    stamp(to, offset),
+                    level,
+                    if charging { "yes" } else { "no" },
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// A local date and time for a minute since 1970.
+fn stamp(minute: u32, offset: i32) -> String {
+    let local = (minute as i64 + i64::from(offset)).max(0) as u32;
+    let (year, month, day) = civil_from_days(local / DAY);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", local % DAY / 60, local % 60)
+}
+
+/// The year, month and day of a count of days since 1970, by Howard Hinnant's algorithm.
+fn civil_from_days(days: u32) -> (i64, u32, u32) {
+    let z = i64::from(days) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
 /// The marks below the picture: where, from 0 to 1, and the local minute.
@@ -209,5 +255,20 @@ mod tests {
         assert!((m[3].0 - (1. - 2.5 / 24.)).abs() < 1e-4);
         assert_eq!(weekday(m[3].1), 0);
         assert_eq!(marks(now + 30 * DAY, 7 * DAY, 0).len(), 7);
+    }
+
+    #[test]
+    fn csv_has_local_times_and_escapes_names() {
+        let mut h = History::default();
+        let t = 4 * DAY + 7 * 60 + 30; // 1970-01-05 07:30 UTC
+        h.add("mouse", ("Mouse", "mouse"), 80, true, t);
+        h.add("mouse", ("Mouse", "mouse"), 79, false, t + 5);
+        h.add("pad", ("Desk, \"main\" pad", "keyboard"), 50, false, t + 60);
+        let csv = h.csv(60);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(lines[0], "Device,Start,End,Battery %,Charging");
+        assert_eq!(lines[1], "Mouse,1970-01-05 08:30,1970-01-05 08:30,80,yes");
+        assert_eq!(lines[2], "Mouse,1970-01-05 08:35,1970-01-05 08:35,79,no");
+        assert_eq!(lines[3], "\"Desk, \"\"main\"\" pad\",1970-01-05 09:30,1970-01-05 09:30,50,no");
     }
 }

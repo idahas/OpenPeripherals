@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone)]
 pub struct Store {
     dir: PathBuf,
     /// The file exists but could not be read, so it must not be replaced.

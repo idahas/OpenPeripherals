@@ -174,6 +174,10 @@ impl State {
                         self.studio.parts = [a, [0; 4]];
                         ui.set_kind(2);
                     }
+                    Special::Deepest(a, b) => {
+                        self.studio.parts = [a, b];
+                        ui.set_kind(3);
+                    }
                 }
             } else {
                 let own = qk::keys().find(|k| i32::from(k.0) == slot).map(|k| k.1).unwrap_or_default();
@@ -259,7 +263,8 @@ impl State {
                 let what = match ui.get_kind() {
                     0 => Special::TapHold(a, b, ui.get_time().clamp(1, 200) as u8),
                     1 => Special::Depths(a, b, ui.get_near().clamp(1, 33) as u8, ui.get_far().clamp(1, 33) as u8),
-                    _ => Special::Toggle(a),
+                    2 => Special::Toggle(a),
+                    _ => Special::Deepest(a, b),
                 };
                 s.ask_keyboard(Ask::Special(ui.get_fun(), slot, what), "Saving…");
             });
@@ -290,7 +295,7 @@ impl State {
                 s.dirty();
                 s.sync_desk();
                 Studio::get(&s.ui).set_unsaved(false);
-                Extras::get(&s.ui).set_mode(5);
+                Extras::get(&s.ui).set_mode(qk::LIGHT_CUSTOM as i32);
                 s.ask_keyboard(Ask::Paint(keymap::colors(&s.s.key_paint), level), "Painting…");
             });
         });

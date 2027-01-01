@@ -41,6 +41,13 @@ pub(crate) enum Special {
     Depths(Does, Does, u8, u8),
     /// On with one press and off with the next.
     Toggle(Does),
+    /// Two keys that act together: the one pressed deeper wins.
+    Deepest(Does, Does),
+}
+
+/// The key's place in the keyboard's own numbering, for a plain key with no modifier.
+fn plain_slot(d: Does) -> Option<u8> {
+    (d[0] == 0 && d[2] == 0 && d[3] == 0).then(|| super::qk::slot_of_hid(d[1])).flatten()
 }
 
 impl Special {
@@ -56,6 +63,10 @@ impl Special {
             }
             Special::TapHold(tap, hold, time) => [&[2][..], hold, tap, &[*time]].concat(),
             Special::Toggle(key) => [&[3][..], key].concat(),
+            Special::Deepest(a, b) => {
+                let (Some(sa), Some(sb)) = (plain_slot(*a), plain_slot(*b)) else { return vec![] };
+                [&[4][..], a, &[sa / 22, sa % 22], b, &[sb / 22, sb % 22]].concat()
+            }
         }
     }
     fn read(d: &[u8]) -> Option<Special> {
@@ -64,6 +75,7 @@ impl Special {
             1 => Some(Special::Depths(key(5), key(13), d[1], d[2])),
             2 => Some(Special::TapHold(key(5), key(1), d[9])),
             3 => Some(Special::Toggle(key(1))),
+            4 => Some(Special::Deepest(key(1), key(7))),
             _ => None,
         }
     }
@@ -73,6 +85,7 @@ impl Special {
             Special::TapHold(a, b, t) => plain(a) && plain(b) && (1..=200).contains(t),
             Special::Depths(a, b, x, y) => plain(a) && plain(b) && *x >= 1 && x < y && *y <= 33,
             Special::Toggle(a) => plain(a),
+            Special::Deepest(a, b) => a != b && plain_slot(*a).is_some() && plain_slot(*b).is_some(),
         }
     }
 }
@@ -99,6 +112,7 @@ impl Map {
             Some(Special::TapHold(a, b, _)) => format!("{} · hold {}", name(a), name(b)),
             Some(Special::Depths(a, b, ..)) => format!("{} · deep {}", name(a), name(b)),
             Some(Special::Toggle(a)) => format!("{} on/off", name(a)),
+            Some(Special::Deepest(a, b)) => format!("{} / {} deepest", name(a), name(b)),
             None => name(self.does(fun, slot)),
         }
     }
@@ -245,7 +259,7 @@ pub(crate) fn run(ask: Ask, mut progress: impl FnMut(Vec<u8>)) -> Result<(Map, &
         }
         Ask::Special(fun, slot, what) => {
             if !what.sound() {
-                return Err("Choose every key first. The second depth has to be the deeper one.");
+                return Err("Choose every key first. For two depths, the second has to be the deeper one.");
             }
             let old = map.does(fun, slot);
             // Its own place again, unless another key shares it.
@@ -270,7 +284,9 @@ pub(crate) fn run(ask: Ask, mut progress: impl FnMut(Vec<u8>)) -> Result<(Map, &
                 return Err(FAILED);
             }
             drop(h);
-            super::qk::light(5, level, 50, false, [255; 3])?;
+            super::qk::light(&super::qk::LightChange {
+                mode: super::qk::LIGHT_CUSTOM, level, speed: 50, rainbow: false, rgb: None, bg: None, direction: None,
+            })?;
             return Ok((map, "The keyboard shows it."));
         }
         Ask::Calibrate => calibrate(&h, &mut progress)?,

@@ -51,6 +51,8 @@ pub(super) struct Manager {
     listed: Vec<String>,
     /// The batteries it showed last.
     levels: crate::picker::Levels,
+    /// The battery icons last given to the tray.
+    tray_batteries: Vec<openperipherals::tray::battery::Battery>,
     drain: openperipherals::drain::Watch,
     drain_look: Option<std::time::Instant>,
     /// The buttons that are pressed. True: of the headset.
@@ -241,9 +243,9 @@ impl State {
         if self.leaving || engine::demo() {
             return;
         }
-        let Some(tray) = &mut self.tray else {
+        if self.tray.is_none() {
             return;
-        };
+        }
         let p = &self.s.prefs;
         let style = p.battery_style.min(2);
         let color = |kind, level| openperipherals::tray::battery::color(&p.battery_colors, p.battery_by_charge, kind, level);
@@ -298,7 +300,13 @@ impl State {
                 devices.push(Battery { id: d.id.clone(), kind, level: *level, style, color: color(kind, *level), tooltip: format!("{} · {level}%", d.name) });
             }
         }
-        tray.batteries(devices);
+        if self.gear.tray_batteries == devices {
+            return;
+        }
+        self.gear.tray_batteries = devices.clone();
+        if let Some(tray) = &mut self.tray {
+            tray.batteries(devices);
+        }
     }
     pub(super) fn start_hotkeys(&mut self, window: windows_sys::Win32::Foundation::HWND) {
         self.gear.hotkeys.window = window;
@@ -843,9 +851,9 @@ impl State {
             self.gear.listed = listed;
             self.refresh_picker();
         }
-        let app = self.ui();
         let here = self.headset_here();
-        if app.get_headset_here() != here {
+        if self.ui().get_headset_here() != here {
+            let app = self.ui();
             app.set_headset_here(here);
             if here && app.get_page() == "volume" {
                 app.set_page("eq".into());
@@ -857,8 +865,8 @@ impl State {
         }
         // The voice changer belongs to the microphone. Only a headset has its own.
         let own = if self.ui.get_selected_id().is_empty() { &["device", "light", "keys", "voice"][..] } else { &["device", "light", "keys"] };
-        if !here && own.contains(&app.get_page().as_str()) {
-            app.set_page("eq".into());
+        if !here && own.contains(&self.ui().get_page().as_str()) {
+            self.ui().set_page("eq".into());
         }
         let id = self.ui.get_selected_id();
         if self.gear.shown != id.as_str() {

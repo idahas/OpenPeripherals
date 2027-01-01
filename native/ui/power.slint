@@ -12,6 +12,8 @@ export global Power {
     in property <[BatteryMark]> marks;
     in property <bool> week;
     callback look(bool);
+    callback export();
+    callback clear();
     pure callback at(int, float) -> BatteryPoint;
     out property <[string]> days: [@tr("Mon"), @tr("Tue"), @tr("Wed"), @tr("Thu"), @tr("Fri"), @tr("Sat"), @tr("Sun")];
 }
@@ -65,6 +67,7 @@ component Battery inherits Rectangle {
 
 export component BatteryPanel inherits VerticalLayout {
     spacing: 12px;
+    property <bool> sure: false;
     init => { Power.look(Power.week); }
     HorizontalLayout {
         spacing: 4px; alignment: start;
@@ -74,6 +77,21 @@ export component BatteryPanel inherits VerticalLayout {
         // What the bar along the bottom means.
         Rectangle { width: 22px; Rectangle { height: 4px; background: Theme.text; } }
         Label { text: @tr("Charging"); font-size: 13px; color: Theme.muted; }
+        Rectangle { horizontal-stretch: 1; }
+        Pill { text: @tr("Export CSV"); enabled: Power.rows.length > 0; clicked => { Power.export(); } }
+        Pill {
+            text: root.sure ? @tr("Click again to clear") : @tr("Clear");
+            on: root.sure;
+            enabled: Power.rows.length > 0;
+            clicked => {
+                if (root.sure) {
+                    root.sure = false;
+                    Power.clear();
+                } else {
+                    root.sure = true;
+                }
+            }
+        }
     }
     if Power.rows.length == 0: Label { text: @tr("This fills by itself while you use your wireless devices."); color: Theme.muted; }
     if Power.rows.length > 0: Scroller {

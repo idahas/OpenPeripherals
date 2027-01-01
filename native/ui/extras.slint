@@ -1,11 +1,14 @@
 // The lights of a mouse, a microphone or the QK61 keyboard, and the keyboard's triggers.
-import { Label, Theme, Slide, Pill, LightMenu } from "widgets.slint";
+import { Label, Theme, Slide, Pill, LightMenu, Scroller, Swatch } from "widgets.slint";
 
 // A key of the picture. `rapid`: it has Rapid Trigger now.
 export struct KeyCap { slot: int, label: string, x: float, wide: float, row: int, on: bool, rapid: bool, fixed: bool, acts: string }
 
 // How far a key is pressed, 0 to 1, and whether Windows has noticed it.
 export struct KeyNow { depth: float, down: bool }
+
+// One saved rule for a pair of opposite keys.
+export struct SocdRow { slot: int, mode: int, key1: int, key2: int, text: string, first: string, second: string }
 
 export global Extras {
     // Every key of the pictures, row by row.
@@ -24,13 +27,16 @@ export global Extras {
     // The number of a key, or "all", "letters", "wasd", "none".
     callback choose-keys(string);
     in property <bool> busy;
+    // The effect of the lights (an index of the keyboard's list), or for triggers 0 normal, 1 single and 2 dual Rapid Trigger.
     in-out property <int> mode;
     in-out property <int> level: 75;
     in-out property <int> speed: 60;
-    in-out property <int> travel: 17;
-    in-out property <int> sensitivity: 3;
-    in-out property <int> pair;
+    in-out property <int> travel: 15;
+    in-out property <int> sensitivity: 5;
     in-out property <color> tint: #52dada;
+    // The second colour of effects with two, and the direction they move in.
+    in-out property <color> background: #050505;
+    in-out property <int> direction;
     // Every colour instead of one, for the effects of the keyboard.
     in-out property <bool> rainbow;
     // The light was picked here. Otherwise the device does what it likes.
@@ -40,13 +46,38 @@ export global Extras {
     in property <string> leader;
     in property <bool> led;
     callback join();
-    // The page is opened. True: the triggers.
-    callback open(bool);
+    // The page is opened: 0 the lights, 1 the triggers, 2 the device.
+    callback open(int);
     // Something about the light above has changed.
     callback light();
     callback release();
     callback run(string, int, int, int);
+    callback socd-save(int, int, int, int);
+    callback win-save(bool, bool, bool, bool, bool);
     callback link();
+    // Opposite keys (SOCD): whether it is on, the saved rules and the rule being edited.
+    in-out property <bool> socd;
+    in property <[SocdRow]> rules;
+    in-out property <int> socd-slot: -1;
+    in-out property <int> socd-mode;
+    in-out property <int> socd-key1: 4;
+    in-out property <int> socd-key2: 7;
+    in-out property <string> socd-key1-name: "A";
+    in-out property <string> socd-key2-name: "D";
+    // 1 or 2 while a key of the picture is chosen for a rule.
+    in-out property <int> socd-pick;
+    // The device: firmware, polling, deadband and game lock.
+    in-out property <string> firmware;
+    in-out property <int> poll: 4;
+    in-out property <int> deadband-top;
+    in-out property <int> deadband-bottom;
+    in property <bool> locked;
+    in property <bool> calibrated: true;
+    in-out property <bool> win-win;
+    in-out property <bool> win-shift-tab;
+    in-out property <bool> win-alt-tab;
+    in-out property <bool> win-alt-f4;
+    in-out property <bool> win-six;
 }
 
 component Scale inherits HorizontalLayout {
@@ -68,13 +99,23 @@ export component DeviceLights inherits LightMenu {
     in property <bool> mouse;
     in property <bool> other;
     callback paint-keys();
-    property <int> off: keyboard ? 4 : 3;
+    property <int> off: keyboard ? 17 : 3;
     tint: Extras.tint;
     rainbow: root.keyboard ? Extras.rainbow : Extras.mode == 2;
     dark: Extras.mode == off;
+    wrap-effects: root.keyboard;
+    compact: root.keyboard;
+    spacing: root.keyboard ? 8px : 16px;
     effects: root.keyboard ? [
-        { text: @tr("Solid"), on: Extras.mode == 0 }, { text: @tr("Breathe"), on: Extras.mode == 1 }, { text: @tr("Wave"), on: Extras.mode == 2 },
-        { text: @tr("Ripple"), on: Extras.mode == 3 }, { text: @tr("Off"), on: Extras.mode == 4 }
+        { text: @tr("Wave"), on: Extras.mode == 0 }, { text: @tr("Breath"), on: Extras.mode == 1 },
+        { text: @tr("Neon"), on: Extras.mode == 2 }, { text: @tr("Stars"), on: Extras.mode == 3 },
+        { text: @tr("Radar"), on: Extras.mode == 4 }, { text: @tr("Static"), on: Extras.mode == 5 },
+        { text: @tr("Auto Ripple"), on: Extras.mode == 6 }, { text: "Mode 15", on: Extras.mode == 7 },
+        { text: @tr("Single"), on: Extras.mode == 8 }, { text: @tr("Laser"), on: Extras.mode == 9 },
+        { text: @tr("Cross"), on: Extras.mode == 10 }, { text: @tr("Speed"), on: Extras.mode == 11 },
+        { text: @tr("Fireworks"), on: Extras.mode == 12 }, { text: @tr("Ripple"), on: Extras.mode == 13 },
+        { text: @tr("Marquee"), on: Extras.mode == 14 }, { text: @tr("Music"), on: Extras.mode == 15 },
+        { text: @tr("Custom"), on: Extras.mode == 16 }, { text: @tr("Off"), on: Extras.mode == 17 }
     ] : [
         { text: @tr("Solid"), on: Extras.mode == 0 }, { text: @tr("Breathe"), on: Extras.mode == 1 }, { text: @tr("Rainbow"), on: Extras.mode == 2 },
         { text: @tr("Off"), on: Extras.mode == 3 }
@@ -82,19 +123,19 @@ export component DeviceLights inherits LightMenu {
     level: Extras.level;
     least: root.keyboard ? 0 : 5;
     level-step: root.keyboard ? 25 : 1;
-    has-speed: Extras.mode == 1 || Extras.mode == 2 || (root.keyboard && Extras.mode == 3);
+    has-speed: Extras.mode != root.off && (root.keyboard ? Extras.mode != 5 && Extras.mode != 16 : Extras.mode == 1 || Extras.mode == 2);
     speed: Extras.speed;
     coloured(c) => {
         Extras.tint = c;
         Extras.rainbow = false;
-        if (Extras.mode < 0 || Extras.mode == root.off || (!root.keyboard && Extras.mode == 2)) { Extras.mode = 0; }
+        if (Extras.mode < 0 || Extras.mode == root.off || (!root.keyboard && Extras.mode == 2)) { Extras.mode = root.keyboard ? 5 : 0; }
         Extras.light();
     }
     rainbowed() => {
         if (root.keyboard) {
             Extras.rainbow = true;
-            // One still colour has no rainbow.
-            if (Extras.mode <= 0 || Extras.mode == root.off) { Extras.mode = 2; }
+            // One still colour has no rainbow: a moving effect takes over.
+            if (Extras.mode <= 0 || Extras.mode == 5 || Extras.mode == root.off) { Extras.mode = 0; }
         } else {
             Extras.mode = 2;
         }
@@ -102,19 +143,40 @@ export component DeviceLights inherits LightMenu {
     }
     chosen(i) => {
         Extras.mode = i;
-        if (root.keyboard && i == 0) { Extras.rainbow = false; if (Extras.tint == #000000) { Extras.tint = #52dada; } }
+        if (root.keyboard && i == 5) { Extras.rainbow = false; }
+        if (!root.keyboard && i == 0) { Extras.rainbow = false; if (Extras.tint == #000000) { Extras.tint = #52dada; } }
         Extras.light();
     }
     leveled(v) => { Extras.level = round(v); Extras.light(); }
     sped(v) => { Extras.speed = root.keyboard ? round(v / 25) * 25 : round(v); Extras.light(); }
     note: root.keyboard ? @tr("Manual changes turn off Desk sync for this keyboard.") : Extras.led ? @tr("Follows ") + Extras.leader + ". Pick a colour here to give it a light of its own." : Extras.chosen ? "" : @tr("Pick a colour or an effect to take over these lights.");
     if Extras.status != "": Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
+    if root.keyboard: Rectangle {
+        height: 62px;
+        Label { y: 0px; text: @tr("Direction"); color: Theme.muted; }
+        for d[i] in [@tr("Right"), @tr("Left"), @tr("Up"), @tr("Down"), @tr("Spread"), @tr("Gather")]: Pill {
+            x: i * (root.width / 6);
+            y: 24px;
+            width: root.width / 6 - 4px;
+            text: d; on: Extras.direction == i;
+            clicked => { Extras.direction = i; Extras.light(); }
+        }
+    }
+    if root.keyboard: HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Label { width: 84px; text: @tr("Background"); color: Theme.muted; }
+        for c[i] in [#050505, #ffffff, #ff5a1f, #4da3ff, #4be07a, #ff7ac8, #b06bff]: Swatch {
+            colour: c; name: @tr("Background colour");
+            on: Extras.background == c;
+            clicked => { Extras.background = c; Extras.light(); }
+        }
+    }
     HorizontalLayout {
         alignment: start;
         if !root.keyboard && Extras.leader != "" && !Extras.led: Pill { text: @tr("Follow ") + Extras.leader; on: true; clicked => { Extras.join(); } }
         if root.mouse && Extras.chosen: Pill { text: @tr("Use the mouse’s own lights"); clicked => { Extras.release(); } }
         if root.other && Extras.chosen: Pill { text: @tr("Use the device’s own lights"); clicked => { Extras.release(); } }
-        if root.keyboard: Pill { text: @tr("Paint each key"); on: Extras.mode == 5; clicked => { root.paint-keys(); } }
+        if root.keyboard: Pill { text: @tr("Paint each key"); on: Extras.mode == 16; clicked => { root.paint-keys(); } }
         if root.keyboard: Pill { text: @tr("QwertyKey Studio ↗"); clicked => { Extras.link(); } }
     }
 }
@@ -149,15 +211,26 @@ export component KeyPicture inherits Rectangle {
 
 export component TriggerPanel inherits VerticalLayout {
     callback pick();
+    callback socd();
     callback studio(int);
     width: 455px;
     spacing: 12px;
     Label { text: @tr("Triggers"); font-size: 28px; font-weight: 300; }
     HorizontalLayout {
         alignment: start; spacing: 6px;
-        for title[i] in [@tr("Standard"), @tr("Rapid Trigger")]: Pill { text: title; on: Extras.mode == i; clicked => { Extras.mode = i; } }
+        for title[i] in [@tr("Normal"), @tr("Single RT"), @tr("Dual RT")]: Pill {
+            text: title; on: Extras.mode == i;
+            clicked => { Extras.mode = i; if (i != 2 && Extras.sensitivity < 1) { Extras.sensitivity = 5; } }
+        }
+    }
+    HorizontalLayout {
+        alignment: start; spacing: 6px;
+        Pill { text: @tr("Hairline"); on: Extras.mode == 2 && Extras.travel == 8 && Extras.sensitivity == 2; clicked => { Extras.mode = 2; Extras.travel = 8; Extras.sensitivity = 2; } }
+        Pill { text: @tr("Balanced"); on: Extras.mode == 2 && Extras.travel == 15 && Extras.sensitivity == 5; clicked => { Extras.mode = 2; Extras.travel = 15; Extras.sensitivity = 5; } }
+        Pill { text: @tr("Stable"); on: Extras.mode == 2 && Extras.travel == 22 && Extras.sensitivity == 8; clicked => { Extras.mode = 2; Extras.travel = 22; Extras.sensitivity = 8; } }
     }
     Scale { title: @tr("Actuation"); maximum: 33; amount <=> Extras.travel; }
+    if Extras.mode == 2: Scale { title: @tr("Rapid Trigger"); maximum: 15; amount <=> Extras.sensitivity; }
     // What the finger does, against the point where the key acts.
     HorizontalLayout {
         spacing: 12px; height: 22px;
@@ -176,7 +249,6 @@ export component TriggerPanel inherits VerticalLayout {
         }
         Label { width: 58px; horizontal-alignment: right; text: Extras.deepest-key == "" ? (Extras.live ? "press" : "–") : round(Extras.deepest * 100) / 100 + " mm"; color: Extras.deepest-down ? Theme.led : Theme.muted; }
     }
-    if Extras.mode == 1: Scale { title: @tr("Reset"); maximum: 15; amount <=> Extras.sensitivity; }
     HorizontalLayout {
         alignment: start; spacing: 4px;
         for title[i] in ["WASD", @tr("Whole keyboard"), @tr("Choose keys")]: Pill {
@@ -185,35 +257,151 @@ export component TriggerPanel inherits VerticalLayout {
         }
     }
     HorizontalLayout {
-        alignment: start; spacing: 8px;
+        alignment: start; spacing: 6px;
         Pill {
             text: Extras.scope == 0 ? @tr("Apply to WASD") : @tr("Apply to ") + Extras.count + (Extras.count == 1 ? " key" : " keys"); strong: true;
             enabled: !Extras.busy && Extras.count > 0;
             clicked => { Extras.run("keys", Extras.mode, Extras.travel, Extras.sensitivity); }
         }
+        Pill { text: @tr("Reset"); enabled: !Extras.busy && Extras.count > 0; clicked => { Extras.mode = 2; Extras.travel = 15; Extras.sensitivity = 5; Extras.run("reset", 2, 15, 5); } }
+    }
+    HorizontalLayout {
+        alignment: start; spacing: 4px;
+        Pill { text: @tr("Select all"); clicked => { Extras.choose-scope(2); Extras.choose-keys("all"); } }
+        Pill { text: @tr("Deselect"); clicked => { Extras.choose-keys("none"); } }
     }
     Rectangle { height: 1px; background: Theme.track; }
-    Label { text: "SOCD  ·  A + D"; font-weight: 600; }
-    HorizontalLayout {
-        spacing: 2px; alignment: start;
-        for title[i] in [@tr("Off"), @tr("Last wins"), @tr("Neutral"), @tr("A wins"), @tr("D wins")]: Pill {
-            text: title; on: Extras.pair == i; clicked => { Extras.pair = i; }
-        }
-    }
-    if Extras.pair > 0: Label {
-        color: Theme.warn; font-size: 12px; wrap: word-wrap;
-        text: @tr("Some games forbid this and can kick or ban you for it, Counter-Strike 2 among them. This app switches it off while that runs. For others choose it under Control, Games.");
-    }
-    HorizontalLayout {
-        alignment: start;
-        Pill { text: @tr("Apply A + D"); strong: true; enabled: !Extras.busy; clicked => { Extras.run("pair", Extras.pair, 0, 0); } }
-        Pill { text: @tr("QwertyKey Studio ↗"); clicked => { Extras.link(); } }
+    Pill {
+        text: @tr("SOCD") + "  ·  " + (Extras.socd ? @tr("On") : @tr("Off")) + "  ·  " + Extras.rules.length + "/20";
+        on: Extras.socd;
+        clicked => { root.socd(); }
     }
     Rectangle { height: 1px; background: Theme.track; }
     HorizontalLayout {
         alignment: start; spacing: 4px;
         Pill { text: @tr("Change keys and Fn"); on: true; clicked => { root.studio(0); } }
         Pill { text: @tr("Test and calibrate"); on: true; clicked => { root.studio(3); } }
+    }
+    Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
+}
+
+// Opposite keys pressed together, resolved by the keyboard (SOCD).
+export component SocdPanel inherits VerticalLayout {
+    callback pick();
+    spacing: 12px;
+    init => { Extras.open(1); }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: @tr("SOCD enabled"); font-weight: 600; horizontal-stretch: 1; }
+        Pill { text: Extras.socd ? @tr("On") : @tr("Off"); on: Extras.socd; enabled: !Extras.busy; clicked => { Extras.run("socd-power", Extras.socd ? 0 : 1, 0, 0); } }
+    }
+    Label { text: @tr("Resolve two opposite keys pressed together. Up to 20 rules."); color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    if Extras.rules.length > 0: Scroller {
+        height: min(3, Extras.rules.length) * 38px;
+        content-height: Extras.rules.length * 38px;
+        for r[i] in Extras.rules: HorizontalLayout {
+            y: i * 38px; width: 100%; spacing: 6px; alignment: start;
+            Pill {
+                text: r.text; on: Extras.socd-slot == r.slot;
+                clicked => { Extras.socd-slot = r.slot; Extras.socd-mode = r.mode; Extras.socd-key1 = r.key1; Extras.socd-key2 = r.key2; Extras.socd-key1-name = r.first; Extras.socd-key2-name = r.second; }
+            }
+            Pill { text: @tr("Remove"); clicked => { Extras.run("socd-remove", r.slot, 0, 0); } }
+        }
+    }
+    if Extras.rules.length == 0: Label { text: @tr("No saved rules yet."); color: Theme.muted; font-size: 13px; }
+    Rectangle { height: 1px; background: Theme.track; }
+    Label { text: Extras.socd-slot < 0 ? @tr("New rule") : @tr("Rule ") + (Extras.socd-slot + 1); font-weight: 600; }
+    HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Pill { text: @tr("Key 1: ") + Extras.socd-key1-name; clicked => { Extras.socd-pick = 1; root.pick(); } }
+        Pill { text: @tr("Key 2: ") + Extras.socd-key2-name; clicked => { Extras.socd-pick = 2; root.pick(); } }
+    }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        for title[i] in [@tr("Last wins"), @tr("Key 1 wins"), @tr("Key 2 wins"), @tr("Neutral")]: Pill {
+            text: title; on: Extras.socd-mode == i; clicked => { Extras.socd-mode = i; }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Pill {
+            text: @tr("New rule");
+            clicked => { Extras.socd-slot = -1; Extras.socd-mode = 0; Extras.socd-key1 = 4; Extras.socd-key2 = 7; Extras.socd-key1-name = "A"; Extras.socd-key2-name = "D"; }
+        }
+        Pill {
+            text: @tr("Save rule"); strong: true; enabled: !Extras.busy && Extras.socd-key1 != Extras.socd-key2;
+            clicked => { Extras.socd-save(Extras.socd-slot, Extras.socd-mode, Extras.socd-key1, Extras.socd-key2); }
+        }
+    }
+    Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
+}
+
+export component PerformancePanel inherits VerticalLayout {
+    callback studio(int);
+    width: 455px;
+    spacing: 10px;
+    Label { text: @tr("Performance"); font-size: 28px; font-weight: 300; }
+    HorizontalLayout {
+        spacing: 8px;
+        Label { text: @tr("Firmware"); color: Theme.muted; }
+        Label { text: Extras.firmware == "" ? "–" : Extras.firmware; font-weight: 600; }
+    }
+    Label { text: @tr("Polling rate"); font-weight: 600; }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        for r[i] in [1, 2, 4, 8]: Pill {
+            text: ["1K", "2K", "4K", "8K"][i]; on: Extras.poll == r;
+            enabled: !Extras.busy;
+            clicked => { Extras.run("poll", r, 0, 0); }
+        }
+    }
+    Label { text: @tr("Deadband"); font-weight: 600; }
+    HorizontalLayout {
+        spacing: 12px; height: 26px;
+        Label { width: 84px; text: @tr("Top deadband"); color: Theme.muted; }
+        Slide { label: @tr("Top deadband"); minimum: 0; maximum: 100; value: Extras.deadband-top; changed-to(v) => { Extras.deadband-top = round(v); } }
+        Label { width: 58px; horizontal-alignment: right; text: (Extras.deadband-top / 100) + " mm"; }
+    }
+    HorizontalLayout {
+        spacing: 12px; height: 26px;
+        Label { width: 84px; text: @tr("Bottom deadband"); color: Theme.muted; }
+        Slide { label: @tr("Bottom deadband"); minimum: 0; maximum: 100; value: Extras.deadband-bottom; changed-to(v) => { Extras.deadband-bottom = round(v); } }
+        Label { width: 58px; horizontal-alignment: right; text: (Extras.deadband-bottom / 100) + " mm"; }
+    }
+    HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Pill { text: @tr("Apply deadband"); strong: true; enabled: !Extras.busy; clicked => { Extras.run("deadband", Extras.deadband-top, Extras.deadband-bottom, 0); } }
+        Pill { text: @tr("Read deadband"); enabled: !Extras.busy; clicked => { Extras.open(2); } }
+        Pill { text: @tr("Reset deadband"); enabled: !Extras.busy; clicked => { Extras.run("deadband-reset", 0, 0, 0); } }
+    }
+    HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Pill { text: @tr("Reset triggers"); enabled: !Extras.busy; clicked => { Extras.run("reset-all", 2, 15, 5); } }
+        Pill { text: @tr("Test and calibrate"); on: true; clicked => { root.studio(3); } }
+    }
+    Rectangle { height: 1px; background: Theme.track; }
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: @tr("Game lock"); font-weight: 600; horizontal-stretch: 1; }
+        Label { text: Extras.locked ? @tr("On · Fn + Win") : @tr("Off · press Fn + Win"); color: Extras.locked ? Theme.led : Theme.muted; font-size: 13px; }
+    }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Pill { text: @tr("Win"); on: Extras.win-win; clicked => { Extras.win-save(!Extras.win-win, Extras.win-shift-tab, Extras.win-alt-tab, Extras.win-alt-f4, Extras.win-six); } }
+        Pill { text: @tr("Alt + Tab"); on: Extras.win-alt-tab; clicked => { Extras.win-save(Extras.win-win, Extras.win-shift-tab, !Extras.win-alt-tab, Extras.win-alt-f4, Extras.win-six); } }
+    }
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Pill { text: @tr("Shift + Tab"); on: Extras.win-shift-tab; clicked => { Extras.win-save(Extras.win-win, !Extras.win-shift-tab, Extras.win-alt-tab, Extras.win-alt-f4, Extras.win-six); } }
+        Pill { text: @tr("Alt + F4"); on: Extras.win-alt-f4; clicked => { Extras.win-save(Extras.win-win, Extras.win-shift-tab, Extras.win-alt-tab, !Extras.win-alt-f4, Extras.win-six); } }
+    }
+    HorizontalLayout {
+        spacing: 6px; alignment: start;
+        Pill { text: @tr("6-key rollover"); on: Extras.win-six; clicked => { Extras.win-save(Extras.win-win, Extras.win-shift-tab, Extras.win-alt-tab, Extras.win-alt-f4, !Extras.win-six); } }
+    }
+    Label {
+        text: Extras.calibrated ? @tr("Calibrated") : @tr("Not calibrated yet");
+        color: Theme.muted; font-size: 13px;
     }
     Label { text: Extras.status; color: Theme.muted; wrap: word-wrap; }
 }

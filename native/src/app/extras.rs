@@ -32,12 +32,12 @@ const AGAIN: Duration = Duration::from_secs(15);
 const TRIES: u32 = 40;
 
 pub(super) enum Job {
-    /// Read the keyboard's lights, or its triggers.
-    Inspect(bool),
+    /// Read the keyboard's lights, its triggers or its device settings.
+    Inspect(qk::View),
     /// Set the keyboard's triggers: what, and three numbers.
     Keys(String, [i32; 3], Vec<u8>),
-    /// Effect, brightness, rainbow and colour of the keyboard.
-    Board(i32, i32, i32, bool, [u8; 3]),
+    /// Effect, brightness, speed, colours and direction of the keyboard.
+    Board(qk::LightChange),
     /// The own light of a device, or whatever it does by itself.
     Choose(i32, Option<Light>),
     /// A light for the whole desk, or the own one again. Nobody waits for the answer.
@@ -223,7 +223,7 @@ impl Holder {
 fn work(rx: Receiver<Job>, kind: i32) {
     let mut lamps: Vec<_> = (kind != KEYBOARD).then(|| Holder::new(kind)).into_iter().collect();
     // A keyboard can fail to answer. The panel then shows what was last read or applied.
-    let mut known: [qk::Settings; 2] = Default::default();
+    let mut known: [qk::Settings; 3] = Default::default();
     let mut board: Option<(Instant, Job)> = None;
     let mut tries = 0;
     // The keyboard should be dark, it was the app that made it so, and when to try next.
@@ -381,12 +381,15 @@ fn paint_keyboard(l: &Light) -> bool {
     let rainbow = l.effect == Effect::Cycle;
     // It knows four steps, and the lowest one is not off.
     let level = i32::from(l.brightness).max(25);
-    let mode = if rainbow { 2 } else { 0 };
-    let before = qk::inspect(false).ok();
+    // Wave, or Static in `LIGHTING`.
+    let mode = if rainbow { 0 } else { 5 };
+    let before = qk::inspect(qk::View::Light).ok();
     let same = before.as_ref().is_some_and(|b| {
         (b.mode, b.rainbow, b.level) == (mode, rainbow, (level + 12) / 25 * 25) && (rainbow || b.rgb == l.color)
     });
-    let done = same || before.is_some() && qk::light(mode, level, 50, rainbow, l.color).is_ok();
+    let done = same
+        || before.is_some()
+            && qk::light(&qk::LightChange { mode, level, speed: 50, rainbow, rgb: Some(l.color), bg: None, direction: None }).is_ok();
     post(move |s| {
         s.desk.keyboard_lost = !done;
         if let Some(b) = before.filter(|b| done && !same && b.mode >= 0 && s.s.desk.keyboard_before.is_none()) {
@@ -406,62 +409,150 @@ fn tell(kind: i32, text: &'static str) {
     });
 }
 
-/// `known`: the lights and the triggers.
-fn keyboard(job: Job, known: &mut [qk::Settings; 2]) {
-    let (place, read, result) = match job {
-        Job::Inspect(triggers) => {
-            let place = triggers as usize;
-            let result = qk::inspect(triggers).map(|mut s| {
+fn socd_row(r: &qk::Rule) -> crate::SocdRow {
+    let mode = qk::SOCD_MODES.iter().find(|m| m.1 == r.mode).map_or("", |m| m.0);
+    crate::SocdRow {
+        slot: r.slot.into(),
+        mode: r.mode.into(),
+        key1: r.key1.into(),
+        key2: r.key2.into(),
+        text: format!("{} + {}  ·  {}", qk::hid_name(r.key1), qk::hid_name(r.key2), mode).into(),
+        first: qk::hid_name(r.key1).into(),
+        second: qk::hid_name(r.key2).into(),
+    }
+}
+
+/// `known`: the lights, the triggers and the device settings.
+fn keyboard(job: Job, known: &mut [qk::Settings; 3]) {
+    let (view, read, result) = match job {
+        Job::Inspect(view) => {
+            let place = view as usize;
+            let result = qk::inspect(view).map(|mut s| {
                 let status = std::mem::take(&mut s.status);
                 known[place] = s;
                 status
             });
-            (place, true, result)
+            (view, true, result)
         }
-        Job::Board(mode, level, speed, rainbow, rgb) => {
-            let result = qk::light(mode,level,speed,rainbow,rgb);
+        Job::Board(change) => {
+            let result = qk::light(&change);
             if result.is_ok() {
-                known[0].applied("light", mode, level, rainbow as i32, rgb);
-                known[0].speed=speed;
+                known[0].mode = change.mode;
+                known[0].level = change.level;
+                known[0].speed = change.speed;
+                known[0].rainbow = change.rainbow;
+                if let Some(rgb) = change.rgb {
+                    known[0].rgb = rgb;
+                }
+                if let Some(bg) = change.bg {
+                    known[0].bg = bg;
+                }
+                if let Some(d) = change.direction {
+                    known[0].direction = d;
+                }
             }
-            (0, false, result)
+            (qk::View::Light, false, result)
         }
         Job::Keys(op, [a, b, c], keys) => {
+            let reset = op == "reset" || op == "reset-all";
             let result = qk::run(&op, a, b, c, &keys).map(|(text, done)| {
-                known[1].applied(&op, a, b, c, [0; 3]);
-                if op == "keys" {
+                if op == "keys" && !done.is_empty() || reset {
+                    if reset {
+                        (known[1].mode, known[1].travel, known[1].reset) = (2, 15, 5);
+                    } else {
+                        known[1].applied("keys", a, b, c, [0; 3]);
+                    }
+                    let rapid = reset || a >= 1;
                     known[1].rapid.retain(|k| !done.contains(k));
-                    known[1].rapid.extend(done.iter().filter(|_| a == 1));
-                    known[1].acts.iter_mut().filter(|k| done.contains(&k.0)).for_each(|k| k.1 = b as u16 * 10);
+                    known[1].rapid.extend(done.iter().filter(|_| rapid));
+                    let travel = if reset { 15 } else { b };
+                    known[1].acts.iter_mut().filter(|k| done.contains(&k.0)).for_each(|k| k.1 = travel as u16 * 10);
                 }
                 text
             });
-            (1, false, result)
+            let view = match op.as_str() {
+                "poll" | "deadband" | "deadband-reset" | "win" => {
+                    if result.is_ok() && let Ok(s) = qk::inspect(qk::View::Device) {
+                        known[2] = s;
+                    }
+                    qk::View::Device
+                }
+                _ => {
+                    if result.is_ok() && op.starts_with("socd") && let Ok((on, rules)) = qk::socd() {
+                        known[1].socd = on;
+                        known[1].rules = rules;
+                    }
+                    qk::View::Triggers
+                }
+            };
+            let read = view == qk::View::Device && result.is_ok();
+            (view, read, result)
         }
         _ => return,
     };
-    let settings = known[place].clone();
+    let settings = known[view as usize].clone();
     post(move |s| {
-        if place == 1 {
+        if view == qk::View::Triggers {
             s.watch_keys();
             s.rapid = settings.rapid.clone();
             s.studio.acts = settings.acts.iter().copied().collect();
             s.show_keys();
         }
         let panel = Extras::get(&s.ui);
-        if s.ui.get_light_kind() != KEYBOARD || (s.ui.get_trigger_view() != (place==1)) {
+        let open = s.ui.get_light_kind() == KEYBOARD
+            && match view {
+                qk::View::Light => !s.ui.get_trigger_view() && !s.ui.get_performance_view(),
+                qk::View::Triggers => s.ui.get_trigger_view(),
+                qk::View::Device => s.ui.get_performance_view(),
+            };
+        if !open {
             return;
         }
-        if read {
-            panel.set_mode(settings.mode);
-            panel.set_pair(settings.pair);
-            panel.set_travel(settings.travel);
-            panel.set_sensitivity(settings.reset);
-            panel.set_level(settings.level);
-            panel.set_speed(settings.speed);
-            panel.set_rainbow(settings.rainbow);
-            let [r, g, b] = settings.rgb;
-            panel.set_tint(slint::Color::from_rgb_u8(r, g, b));
+        match view {
+            qk::View::Light => {
+                if read {
+                    panel.set_mode(settings.mode);
+                    panel.set_level(settings.level);
+                    panel.set_speed(settings.speed);
+                    panel.set_rainbow(settings.rainbow);
+                    let [r, g, b] = settings.rgb;
+                    panel.set_tint(slint::Color::from_rgb_u8(r, g, b));
+                    let [r, g, b] = settings.bg;
+                    panel.set_background(slint::Color::from_rgb_u8(r, g, b));
+                    panel.set_direction(settings.direction);
+                }
+            }
+            qk::View::Triggers => {
+                if read {
+                    panel.set_mode(settings.mode);
+                    panel.set_travel(settings.travel);
+                    panel.set_sensitivity(settings.reset);
+                }
+                panel.set_socd(settings.socd);
+                let rows: Vec<crate::SocdRow> = settings.rules.iter().map(socd_row).collect();
+                panel.set_rules(slint::ModelRc::from(rows.as_slice()));
+            }
+            qk::View::Device => {
+                if read {
+                    panel.set_firmware(settings.firmware.clone().into());
+                    panel.set_poll(settings.poll);
+                    panel.set_locked(settings.locked);
+                    panel.set_calibrated(settings.calibrated);
+                    panel.set_win_win(settings.win.win);
+                    panel.set_win_shift_tab(settings.win.shift_tab);
+                    panel.set_win_alt_tab(settings.win.alt_tab);
+                    panel.set_win_alt_f4(settings.win.alt_f4);
+                    panel.set_win_six(settings.win.six);
+                    let (top, bottom) = settings
+                        .deadband
+                        .iter()
+                        .find(|(k, ..)| *k == qk::WASD[0])
+                        .map(|(_, t, b)| (*t, *b))
+                        .unwrap_or((0, 0));
+                    panel.set_deadband_top(i32::from(top));
+                    panel.set_deadband_bottom(i32::from(bottom));
+                }
+            }
         }
         panel.set_busy(false);
         panel.set_status(result.unwrap_or_else(String::from).into());
@@ -487,11 +578,18 @@ impl State {
     /// Someone sets the triggers by hand while a game has its own. Those then stay afterwards.
     fn own_triggers(&mut self, op: &str, mode: i32, travel: i32, reset: i32) {
         let t = &mut self.s.triggers;
-        if op == "keys" && mode == 1 {
+        if op == "keys" && mode >= 1 {
             t.rapid = Some((travel.clamp(1, 33) as u8, reset.clamp(1, 15) as u8));
         }
+        if op == "reset" || op == "reset-all" {
+            t.rapid = Some((15, 5));
+        }
         if let Some(b) = &mut t.before {
-            if op == "pair" { b.socd = false } else { b.sets.clear() }
+            if op == "pair" || op.starts_with("socd") {
+                b.socd = false;
+            } else if matches!(op, "keys" | "reset" | "reset-all") {
+                b.sets.clear();
+            }
         }
         self.dirty();
     }
@@ -513,8 +611,12 @@ impl State {
         }
         let panel = Extras::get(&self.ui);
         panel.on_link(|| win::open("https://he.qwertykey.eu/"));
-        panel.on_open(|triggers| {
-            with(|s| s.show_extras(triggers));
+        panel.on_open(|view| {
+            with(|s| s.show_extras(match view {
+                1 => qk::View::Triggers,
+                2 => qk::View::Device,
+                _ => qk::View::Light,
+            }));
         });
         panel.on_run(|op, a, b, c| {
             with(|s| {
@@ -528,6 +630,29 @@ impl State {
                 }
             });
         });
+        panel.on_socd_save(|slot, mode, key1, key2| {
+            with(|s| {
+                let panel = Extras::get(&s.ui);
+                if !panel.get_busy() {
+                    panel.set_busy(true);
+                    panel.set_status("Working…".into());
+                    let packed = (key1 & 0xff) | ((key2 & 0xff) << 8);
+                    s.own_triggers("socd-put", 0, 0, 0);
+                    s.light_job(Job::Keys("socd-put".into(), [slot, mode, packed], Vec::new()));
+                }
+            });
+        });
+        panel.on_win_save(|win, shift, alt, f4, six| {
+            with(|s| {
+                let panel = Extras::get(&s.ui);
+                if !panel.get_busy() {
+                    panel.set_busy(true);
+                    panel.set_status("Working…".into());
+                    let mask = i32::from(win) | i32::from(shift) << 1 | i32::from(alt) << 2 | i32::from(f4) << 3;
+                    s.light_job(Job::Keys("win".into(), [mask, i32::from(six), 0], Vec::new()));
+                }
+            });
+        });
         panel.on_choose_scope(|i| {
             with(|s| {
                 s.s.triggers.scope = i.clamp(0, 2) as u8;
@@ -537,6 +662,24 @@ impl State {
         });
         panel.on_choose_keys(|what| {
             with(|s| {
+                let panel = Extras::get(&s.ui);
+                // Choosing a key for an SOCD rule instead of for the triggers.
+                if panel.get_socd_pick() != 0 {
+                    let Some(slot) = what.parse::<u8>().ok().filter(|n| qk::keys().any(|k| k.0 == *n)) else { return };
+                    let Some(hid) = qk::hid_of(slot) else { return };
+                    let name: slint::SharedString = qk::hid_name(hid).into();
+                    if panel.get_socd_pick() == 1 {
+                        panel.set_socd_key1(hid.into());
+                        panel.set_socd_key1_name(name);
+                    } else {
+                        panel.set_socd_key2(hid.into());
+                        panel.set_socd_key2_name(name);
+                    }
+                    panel.set_socd_pick(0);
+                    // Back to the rule that asked for the key.
+                    s.ui().set_sheet("socd".into());
+                    return;
+                }
                 let all = &mut s.s.triggers.keys;
                 match what.as_str() {
                     "all" => all.extend(qk::keys().map(|k| k.0)),
@@ -568,7 +711,7 @@ impl State {
                 }
                 s.dirty();
                 s.repaint();
-                s.show_extras(false);
+                s.show_extras(qk::View::Light);
             });
         });
         panel.on_release(|| {
@@ -577,7 +720,7 @@ impl State {
                 s.s.lamps.remove(&s.lamp_key(kind));
                 s.keep_own(kind);
                 s.give(kind, None);
-                s.show_extras(false);
+                s.show_extras(qk::View::Light);
             });
         });
         tx
@@ -657,14 +800,14 @@ impl State {
     }
 
     /// Fill the page with what the selected device shows.
-    pub(super) fn show_extras(&self, triggers: bool) {
+    pub(super) fn show_extras(&self, view: qk::View) {
         let kind = self.ui.get_light_kind();
         let panel = Extras::get(&self.ui);
         if kind == KEYBOARD {
             self.show_keys();
             panel.set_busy(true);
             panel.set_status("Checking device…".into());
-            return self.light_job(Job::Inspect(triggers));
+            return self.light_job(Job::Inspect(view));
         }
         let own = self.s.lamps.get(&self.lamp_key(kind));
         let l = own.copied().unwrap_or_else(first);
@@ -692,6 +835,8 @@ impl State {
             let panel = Extras::get(&self.ui);
             let speed=panel.get_speed();
             let rainbow=panel.get_rainbow();
+            let direction = panel.get_direction();
+            let bg = panel.get_background();
             panel.set_status("Saving lighting…".into());
             // The desk no longer has to put anything back.
             (self.s.desk.keyboard_before, self.desk.keyboard) = (None, None);
@@ -701,7 +846,13 @@ impl State {
                 self.dirty();
                 self.sync_desk();
             }
-            return self.light_job(Job::Board(mode, level, speed, rainbow, color));
+            let change = qk::LightChange {
+                mode, level, speed, rainbow,
+                rgb: Some(color),
+                bg: Some([bg.red(), bg.green(), bg.blue()]),
+                direction: Some(direction),
+            };
+            return self.light_job(Job::Board(change));
         }
         if !matches!(kind, MOUSE | ORB | RGB) || self.lamp_key(kind).is_empty() {
             return;
@@ -750,7 +901,7 @@ mod tests {
     }
     #[test]
     fn lights_and_triggers_are_remembered_apart() {
-        let mut known: [qk::Settings; 2] = Default::default();
+        let mut known: [qk::Settings; 3] = Default::default();
         known[0].applied("light", 2, 50, 1, [1, 2, 3]);
         known[1].applied("keys", 1, 12, 5, [0; 3]);
         assert_eq!((known[0].mode, known[0].level, known[0].rainbow, known[0].rgb), (2, 50, true, [1, 2, 3]));

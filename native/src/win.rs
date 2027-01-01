@@ -59,7 +59,7 @@ use windows_sys::Win32::{
             AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, EnumWindows, GetForegroundWindow, GWL_EXSTYLE, GetWindowLongW,
             SetWindowLongW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW, SPI_GETWORKAREA,
             SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, SystemParametersInfoW, WM_ENDSESSION,
-            WNDCLASSW,
+            WNDCLASSW, HWND_TOPMOST, HWND_NOTOPMOST, SetWindowPos, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE,
         },
     },
 };
@@ -163,6 +163,13 @@ pub fn to_front(w: &impl HasWindowHandle) {
         }
         SetForegroundWindow(h);
     }
+}
+
+/// Keep the window above the others, or let it back into the usual order.
+pub fn keep_on_top(w: &impl HasWindowHandle, on: bool) -> bool {
+    let Some(h) = hwnd(w) else { return false };
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(h, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0 }
 }
 
 /// Size of the main screen without the taskbar, in pixels at 100% scaling. The window cannot be

@@ -599,12 +599,20 @@ pub struct Prefs {
     pub setup_shown: bool,
     /// Two letters, or nothing for English.
     pub language: String,
+    /// The last size of the window, in logical pixels. None: the size it picks itself.
+    pub window_size: Option<(u32, u32)>,
+    /// The window stays above other windows.
+    pub always_on_top: bool,
+    /// The device that was chosen last, by its id; empty is the first row.
+    pub last_device: String,
+    /// The page the headset was last on. Empty: the equalizer.
+    pub headset_page: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
         Prefs { palette: 0, daylight: false, daylight_auto: false, accent: None, hide_screens: false, battery_style: 0, battery_colors: [None; 3], battery_by_charge: false, headset_icon: true, mouse_icon: true, keyboard_icon: true,
-            start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false, language: String::new() }
+            start_with_windows: true, reduce_motion: false, tray_tip_shown: false, setup_shown: false, language: String::new(), window_size: None, always_on_top: false, last_device: String::new(), headset_page: String::new() }
     }
 }
 
@@ -1296,5 +1304,26 @@ mod tests {
         e.sanitize();
         assert_eq!(e.bands.len(), 10);
         assert_eq!((e.bands[0].freq, e.bands[0].gain, e.bands[0].q), (1000., 12., 0.1));
+    }
+
+    #[test]
+    fn the_view_and_window_are_remembered() {
+        let mut s = Settings::default();
+        assert_eq!(
+            (s.prefs.window_size, s.prefs.always_on_top, s.prefs.last_device.as_str(), s.prefs.headset_page.as_str()),
+            (None, false, "", ""),
+        );
+        s.prefs.window_size = Some((1280, 800));
+        s.prefs.always_on_top = true;
+        s.prefs.last_device = "mouse:1".into();
+        s.prefs.headset_page = "light".into();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        // Settings from before they were remembered still open the usual way.
+        let old: Settings = serde_json::from_str(r#"{"prefs":{"palette":3}}"#).unwrap();
+        assert_eq!(
+            (old.prefs.palette, old.prefs.window_size, old.prefs.always_on_top, old.prefs.last_device.as_str()),
+            (3, None, false, ""),
+        );
     }
 }
