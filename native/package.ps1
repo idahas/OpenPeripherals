@@ -26,7 +26,20 @@ try {
         throw 'The program contains the path of your user folder.'
     }
     $zip = 'target/package/Perimate-Windows-x64.zip'
-    Compress-Archive -Path $exe, $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -DestinationPath $zip -Force
+    # Compress-Archive writes a zip that some scanners mistake for malware. The .NET zip writer
+    # packs the same files without that false alarm.
+    $stage = 'target/package/zip'
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    Copy-Item -Path $exe, $source, "$vendor/License.txt", '../LICENSE', 'THIRD_PARTY.md' -Destination $stage
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        (Join-Path $PSScriptRoot $stage),
+        (Join-Path $PSScriptRoot $zip),
+        [IO.Compression.CompressionLevel]::Optimal,
+        $false)
+    Remove-Item -Recurse -Force $stage
     Get-Item $zip
 } finally {
     Pop-Location
